@@ -120,7 +120,7 @@ export default function BrandConfigModal({ open, onClose, onSuccess, config, bra
       <div className="relative bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-xl flex flex-col max-h-[90vh] border border-slate-200 dark:border-slate-800 animate-in fade-in zoom-in-95 duration-200 overflow-hidden">
         
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-150 dark:border-slate-800 flex-shrink-0">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex-shrink-0">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-blue-500/10 flex items-center justify-center text-blue-600 dark:text-blue-400">
               <Sparkles size={18} />
@@ -147,7 +147,7 @@ export default function BrandConfigModal({ open, onClose, onSuccess, config, bra
           
           {/* Brand */}
           <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-350 mb-1.5">
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
               Brand <span className="text-red-500">*</span>
             </label>
             <select
@@ -170,7 +170,7 @@ export default function BrandConfigModal({ open, onClose, onSuccess, config, bra
 
           {/* Algorithm Type */}
           <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-350 mb-1.5">
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
               Algorithm Type <span className="text-red-500">*</span>
             </label>
             <select
@@ -186,7 +186,7 @@ export default function BrandConfigModal({ open, onClose, onSuccess, config, bra
           {/* Parameters Grid */}
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-350 mb-1.5">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                 Historical Days
               </label>
               <input
@@ -199,7 +199,7 @@ export default function BrandConfigModal({ open, onClose, onSuccess, config, bra
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-350 mb-1.5">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                 Recent Days
               </label>
               <input
@@ -215,7 +215,7 @@ export default function BrandConfigModal({ open, onClose, onSuccess, config, bra
 
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-350 mb-1.5">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                 Max Stock Days
               </label>
               <input
@@ -228,7 +228,7 @@ export default function BrandConfigModal({ open, onClose, onSuccess, config, bra
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-350 mb-1.5">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                 Safety Buffer Days
               </label>
               <input
@@ -245,7 +245,7 @@ export default function BrandConfigModal({ open, onClose, onSuccess, config, bra
           {/* Schedule times */}
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-350 mb-1.5">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                 Schedule Time 1
               </label>
               <input
@@ -257,7 +257,7 @@ export default function BrandConfigModal({ open, onClose, onSuccess, config, bra
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-350 mb-1.5">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                 Schedule Time 2
               </label>
               <input
@@ -272,7 +272,7 @@ export default function BrandConfigModal({ open, onClose, onSuccess, config, bra
 
           {/* Pipeline Expiry */}
           <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-350 mb-1.5">
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
               Pipeline Expiry Days
             </label>
             <input
@@ -288,12 +288,12 @@ export default function BrandConfigModal({ open, onClose, onSuccess, config, bra
         </form>
 
         {/* Footer Actions */}
-        <div className="px-6 py-4 bg-slate-50 dark:bg-slate-900/50 border-t border-slate-150 dark:border-slate-800 flex items-center justify-end gap-3 flex-shrink-0">
+        <div className="px-6 py-4 bg-slate-50 dark:bg-slate-900/50 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-3 flex-shrink-0">
           <button
             type="button"
             disabled={saving}
             onClick={onClose}
-            className="px-4 py-2 text-xs font-semibold border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-all text-slate-600 dark:text-slate-350 disabled:opacity-50"
+            className="px-4 py-2 text-xs font-semibold border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-all text-slate-600 dark:text-slate-300 disabled:opacity-50"
           >
             Cancel
           </button>

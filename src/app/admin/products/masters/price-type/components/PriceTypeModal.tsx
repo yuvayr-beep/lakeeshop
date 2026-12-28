@@ -69,18 +69,10 @@ export default function PriceTypeModal({ open, onClose, onSuccess, priceType }: 
 
     try {
       if (isEdit && priceType) {
-        await axiosInstance.put(`/prod/price-types/${priceType.priceTypeId}`, payload, {
-          headers: {
-            'X-User': '0'
-          }
-        });
+        await axiosInstance.put(`/prod/price-types/${priceType.priceTypeId}`, payload);
         toast.success('Price type updated successfully!', { id: toastId });
       } else {
-        await axiosInstance.post('/prod/price-types', payload, {
-          headers: {
-            'X-User': '0'
-          }
-        });
+        await axiosInstance.post('/prod/price-types', payload);
         toast.success('Price type created successfully!', { id: toastId });
       }
       onSuccess();
@@ -99,13 +91,13 @@ export default function PriceTypeModal({ open, onClose, onSuccess, priceType }: 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       {/* Backdrop */}
-      <div className="absolute inset-0 bg-slate-955/60 backdrop-blur-sm transition-opacity" onClick={onClose} />
+      <div className="absolute inset-0 bg-slate-950/60 backdrop-blur-sm transition-opacity" onClick={onClose} />
 
       {/* Modal Box */}
       <div className="relative bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-md flex flex-col max-h-[90vh] border border-slate-200 dark:border-slate-800 animate-in fade-in zoom-in-95 duration-200 overflow-hidden">
         
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-150 dark:border-slate-800 flex-shrink-0">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex-shrink-0">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-blue-500/10 flex items-center justify-center text-blue-600 dark:text-blue-400">
               <Sparkles size={18} />
@@ -147,7 +139,7 @@ export default function PriceTypeModal({ open, onClose, onSuccess, priceType }: 
                 }
               }}
               placeholder="e.g. Regular Price, Special Price"
-              className="w-full h-10 px-3.5 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-955/20 dark:focus:bg-slate-900 border border-slate-200 hover:border-slate-300 focus:border-blue-500 dark:border-slate-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-800 dark:text-slate-100 placeholder:text-slate-400 transition-all font-medium"
+              className="w-full h-10 px-3.5 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-200 hover:border-slate-300 focus:border-blue-500 dark:border-slate-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-800 dark:text-slate-100 placeholder:text-slate-400 transition-all font-medium"
             />
           </div>
 
@@ -163,7 +155,7 @@ export default function PriceTypeModal({ open, onClose, onSuccess, priceType }: 
               value={code}
               onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9_-]+/g, '_'))}
               placeholder="e.g. PTY1"
-              className="w-full h-10 px-3.5 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-955/20 dark:focus:bg-slate-900 border border-slate-200 hover:border-slate-300 focus:border-blue-500 dark:border-slate-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-800 dark:text-slate-100 placeholder:text-slate-400 transition-all font-medium disabled:opacity-50 disabled:bg-slate-100 dark:disabled:bg-slate-950/50 disabled:cursor-not-allowed"
+              className="w-full h-10 px-3.5 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-200 hover:border-slate-300 focus:border-blue-500 dark:border-slate-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-800 dark:text-slate-100 placeholder:text-slate-400 transition-all font-medium disabled:opacity-50 disabled:bg-slate-100 dark:disabled:bg-slate-950/50 disabled:cursor-not-allowed"
             />
           </div>
 
@@ -179,7 +171,7 @@ export default function PriceTypeModal({ open, onClose, onSuccess, priceType }: 
               value={priority}
               onChange={(e) => setPriority(Number(e.target.value))}
               placeholder="e.g. 1"
-              className="w-full h-10 px-3.5 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-955/20 dark:focus:bg-slate-900 border border-slate-200 hover:border-slate-300 focus:border-blue-500 dark:border-slate-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-800 dark:text-slate-100 placeholder:text-slate-400 transition-all font-medium"
+              className="w-full h-10 px-3.5 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-200 hover:border-slate-300 focus:border-blue-500 dark:border-slate-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-800 dark:text-slate-100 placeholder:text-slate-400 transition-all font-medium"
             />
           </div>
 
@@ -199,12 +191,12 @@ export default function PriceTypeModal({ open, onClose, onSuccess, priceType }: 
         </form>
 
         {/* Footer Actions */}
-        <div className="px-6 py-4 bg-slate-50 dark:bg-slate-900/50 border-t border-slate-150 dark:border-slate-800 flex items-center justify-end gap-3 flex-shrink-0">
+        <div className="px-6 py-4 bg-slate-50 dark:bg-slate-900/50 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-3 flex-shrink-0">
           <button
             type="button"
             disabled={saving}
             onClick={onClose}
-            className="px-4 py-2 text-xs font-semibold border border-slate-200 dark:border-slate-705 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-all text-slate-655 dark:text-slate-355 disabled:opacity-50"
+            className="px-4 py-2 text-xs font-semibold border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-all text-slate-600 dark:text-slate-300 disabled:opacity-50"
           >
             Cancel
           </button>

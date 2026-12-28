@@ -301,8 +301,8 @@ export default function RoleManagementClient() {
           ) : (
             <div className="flex-1 overflow-x-auto overflow-y-auto scrollbar-thin">
               <table className="w-full text-left border-collapse text-xs min-w-full whitespace-nowrap">
-                <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-955 border-b border-slate-100 dark:border-slate-800 shadow-2xs">
-                  <tr className="bg-slate-50 dark:bg-slate-955 text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-950 border-b border-slate-100 dark:border-slate-800 shadow-2xs">
+                  <tr className="bg-slate-50 dark:bg-slate-950 text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 whitespace-nowrap">
                     <th
                       className="py-2.5 px-3 whitespace-nowrap cursor-pointer select-none hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors w-16"
                       onClick={() => setSortAsc((prev) => !prev)}

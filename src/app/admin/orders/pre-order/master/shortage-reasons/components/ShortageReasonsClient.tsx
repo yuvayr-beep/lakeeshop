@@ -1,9 +1,19 @@
 'use client';
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { 
-  Search, Loader2, ChevronLeft, ChevronRight, FolderOpen, AlertCircle, 
-  RefreshCw, FileSpreadsheet, AlertTriangle, CheckCircle2, XCircle, Layers
+import {
+  Search,
+  Loader2,
+  ChevronLeft,
+  ChevronRight,
+  FolderOpen,
+  AlertCircle,
+  RefreshCw,
+  FileSpreadsheet,
+  AlertTriangle,
+  CheckCircle2,
+  XCircle,
+  Layers,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { PreorderShortageReason } from '@/types/preorderMaster';
@@ -15,7 +25,7 @@ export default function ShortageReasonsClient() {
   const [error, setError] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'INACTIVE'>('ALL');
-  
+
   // Pagination State
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(15);
@@ -83,7 +93,11 @@ export default function ShortageReasonsClient() {
     } else {
       pages.push(1);
       if (currentPage > 3) pages.push('...');
-      for (let i = Math.max(2, currentPage - 1); i <= Math.min(totalPages - 1, currentPage + 1); i++) {
+      for (
+        let i = Math.max(2, currentPage - 1);
+        i <= Math.min(totalPages - 1, currentPage + 1);
+        i++
+      ) {
         pages.push(i);
       }
       if (currentPage < totalPages - 2) pages.push('...');
@@ -132,7 +146,10 @@ export default function ShortageReasonsClient() {
         <div className="flex items-center gap-2.5 w-full md:flex-1 min-w-0">
           {/* Search Box */}
           <div className="relative flex-1 min-w-0">
-            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500" />
+            <Search
+              size={16}
+              className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500"
+            />
             <input
               type="text"
               placeholder="Search by reason code, name, description or ID…"
@@ -202,23 +219,39 @@ export default function ShortageReasonsClient() {
           <div className="flex flex-col items-center justify-center py-24 text-slate-400 px-4">
             <FolderOpen size={44} className="text-slate-300 dark:text-slate-700 mb-3" />
             <p className="text-sm font-medium">No shortage reasons found</p>
-            <p className="text-xs text-slate-500 mt-1">Try adjusting your search query or status filter.</p>
+            <p className="text-xs text-slate-500 mt-1">
+              Try adjusting your search query or status filter.
+            </p>
           </div>
         ) : (
           <div className="flex-1 overflow-auto scrollbar-thin">
             <table className="w-full text-left border-collapse table-fixed min-w-[900px]">
               <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-950">
                 <tr className="border-b border-slate-200 dark:border-slate-800/80">
-                  <th className="w-16 py-3 px-4 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 text-center select-none">#</th>
-                  <th className="w-20 py-3 px-4 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 text-center select-none">ID</th>
-                  <th className="w-56 py-3 px-4 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 select-none">Reason Code</th>
-                  <th className="w-72 py-3 px-4 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 select-none">Reason Name</th>
-                  <th className="py-3 px-4 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 select-none">Description</th>
-                  <th className="w-36 py-3 px-4 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 text-center select-none">Created At</th>
-                  <th className="w-32 py-3 px-4 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 text-center select-none">Status</th>
+                  <th className="w-16 py-3 px-4 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 text-center select-none">
+                    #
+                  </th>
+                  <th className="w-20 py-3 px-4 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 text-center select-none">
+                    ID
+                  </th>
+                  <th className="w-56 py-3 px-4 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 select-none">
+                    Reason Code
+                  </th>
+                  <th className="w-72 py-3 px-4 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 select-none">
+                    Reason Name
+                  </th>
+                  <th className="py-3 px-4 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 select-none">
+                    Description
+                  </th>
+                  <th className="w-36 py-3 px-4 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 text-center select-none">
+                    Created At
+                  </th>
+                  <th className="w-32 py-3 px-4 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 text-center select-none">
+                    Status
+                  </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-150 dark:divide-slate-800/80">
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800/80">
                 {paginated.map((item, idx) => (
                   <tr
                     key={item.id}
@@ -238,19 +271,26 @@ export default function ShortageReasonsClient() {
                     <td className="py-3.5 px-4 text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">
                       {item.reasonName}
                     </td>
-                    <td className="py-3.5 px-4 text-xs font-normal text-slate-600 dark:text-slate-400 leading-relaxed truncate" title={item.description}>
+                    <td
+                      className="py-3.5 px-4 text-xs font-normal text-slate-600 dark:text-slate-400 leading-relaxed truncate"
+                      title={item.description}
+                    >
                       {item.description || '-'}
                     </td>
                     <td className="py-3.5 px-4 text-xs font-medium text-slate-500 dark:text-slate-400 text-center tabular-nums">
                       {item.createdAt ? new Date(item.createdAt).toLocaleDateString() : '-'}
                     </td>
                     <td className="py-3.5 px-4 text-center">
-                      <span className={`text-[10px] font-bold px-2.5 py-1 rounded-full uppercase tracking-wider inline-flex items-center gap-1 ${
-                        item.status 
-                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/30 dark:text-emerald-400 dark:border-emerald-900/40' 
-                          : 'bg-slate-100 text-slate-600 border border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700'
-                      }`}>
-                        <span className={`w-1.5 h-1.5 rounded-full ${item.status ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+                      <span
+                        className={`text-[10px] font-bold px-2.5 py-1 rounded-full uppercase tracking-wider inline-flex items-center gap-1 ${
+                          item.status
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-950/30 dark:text-emerald-400 dark:border-emerald-900/40'
+                            : 'bg-slate-100 text-slate-600 border border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700'
+                        }`}
+                      >
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full ${item.status ? 'bg-emerald-500' : 'bg-slate-400'}`}
+                        />
                         {item.status ? 'Active' : 'Inactive'}
                       </span>
                     </td>
@@ -265,15 +305,20 @@ export default function ShortageReasonsClient() {
         {!loading && !error && filteredReasons.length > 0 && (
           <div className="px-4 py-3 bg-slate-50/50 dark:bg-slate-900/50 border-t border-slate-200 dark:border-slate-800/80 flex flex-col sm:flex-row items-center justify-between gap-4 font-sans flex-shrink-0">
             <div className="text-xs text-slate-500 dark:text-slate-400 select-none">
-              Showing <span className="font-semibold text-slate-700 dark:text-slate-300">{startIdx}</span> to{' '}
-              <span className="font-semibold text-slate-700 dark:text-slate-300">{endIdx}</span> of{' '}
-              <span className="font-semibold text-slate-700 dark:text-slate-300">{totalCount}</span> entries
+              Showing{' '}
+              <span className="font-semibold text-slate-700 dark:text-slate-300">{startIdx}</span>{' '}
+              to <span className="font-semibold text-slate-700 dark:text-slate-300">{endIdx}</span>{' '}
+              of{' '}
+              <span className="font-semibold text-slate-700 dark:text-slate-300">{totalCount}</span>{' '}
+              entries
             </div>
 
             <div className="flex items-center gap-4">
               {/* Rows Per Page */}
               <div className="flex items-center gap-1.5">
-                <span className="text-[10px] text-slate-400 dark:text-slate-500 uppercase font-bold select-none">Rows:</span>
+                <span className="text-[10px] text-slate-400 dark:text-slate-500 uppercase font-bold select-none">
+                  Rows:
+                </span>
                 <select
                   value={itemsPerPage}
                   onChange={(e) => {
@@ -301,7 +346,9 @@ export default function ShortageReasonsClient() {
                 </button>
                 {pageNumbers.map((pn, idx) =>
                   typeof pn === 'string' ? (
-                    <span key={`ellipsis-${idx}`} className="px-1 text-xs text-slate-400">…</span>
+                    <span key={`ellipsis-${idx}`} className="px-1 text-xs text-slate-400">
+                      …
+                    </span>
                   ) : (
                     <button
                       key={`page-${pn}`}

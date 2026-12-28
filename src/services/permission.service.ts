@@ -1,4 +1,12 @@
 import axiosInstance from '@/lib/axios';
+import { ALL_APP_SCREENS } from '@/constants/screenCatalog';
+import {
+  MenuModule,
+  MenuScreen,
+  DEFAULT_MODULE_ICONS,
+  MODULE_ORDER_PRIORITY,
+  formatModuleDisplayTitle,
+} from '@/constants/menuData';
 import {
   RoleDto,
   CreateRoleDto,
@@ -16,6 +24,8 @@ import {
   CreateUserDto,
   UpdateUserDto,
   ResetUserPasswordDto,
+  ChangeUserPhoneDto,
+  ChangeUserPhoneResponseDto,
 } from '@/types/permissions';
 
 // --- MOCK FALLBACK DATASETS FOR OFFLINE / PREVIEW DEV MODE ---
@@ -39,21 +49,16 @@ const INITIAL_MOCK_USER_ROLES: UserRoleMapping[] = [
   { userId: 6, name: 'Jabithali N', firstName: 'Jabithali', lastName: 'N', email: null, roles: 'HR', roleNames: ['HR'], roleIds: [9] },
 ];
 
-const INITIAL_MOCK_SCREENS: ScreenDto[] = [
-  { id: 1, code: 'OPER', title: 'Operations Dashboard', description: 'Main operational overview and metrics', moduleCode: 'DASH', path: '/admin/dashboard/operations', sortOrder: 1 },
-  { id: 2, code: 'PROD_LIST', title: 'Products List', description: 'Product catalog master management', moduleCode: 'PRODUCT', path: '/admin/products/list', sortOrder: 1 },
-  { id: 3, code: 'PROD_CAT', title: 'Product Category', description: 'Product category taxonomy setup', moduleCode: 'PRODUCT', path: '/admin/products/category', sortOrder: 2 },
-  { id: 4, code: 'CLIENT_PROF', title: 'Client Profile', description: 'Client account management', moduleCode: 'CLIENT', path: '/admin/clients/profile', sortOrder: 1 },
-  { id: 5, code: 'VENDOR_PROF', title: 'Supplier Profile', description: 'Vendor & supplier account management', moduleCode: 'VENDOR', path: '/admin/suppliers/profile', sortOrder: 1 },
-  { id: 6, code: 'STK_TRANS', title: 'Stock Transfer', description: 'Inter-warehouse stock movement', moduleCode: 'STOCK', path: '/admin/stock/transfer', sortOrder: 1 },
-  { id: 7, code: 'ORD_BATCH', title: 'Batch Orders', description: 'Bulk order processing management', moduleCode: 'ORDER', path: '/admin/orders/batch-orders', sortOrder: 1 },
-  { id: 8, code: 'COUR_PARTNER', title: 'Courier Partner Management', description: 'Logistics partner configuration', moduleCode: 'COURIER', path: '/admin/courier/partners', sortOrder: 1 },
-  { id: 9, code: 'USER_ROLES', title: 'Roles Management', description: 'Create and manage system roles', moduleCode: 'USER', path: '/admin/user/roles/list', sortOrder: 1 },
-  { id: 10, code: 'USER_ROLE_MAPPING', title: 'User-Role Assignment', description: 'Assign roles to user accounts', moduleCode: 'USER', path: '/admin/user/roles/user-roles', sortOrder: 2 },
-  { id: 11, code: 'USER_PERM_MATRIX', title: 'Permission Matrix', description: 'Screen to action permission matrix', moduleCode: 'USER', path: '/admin/user/roles/matrix', sortOrder: 3 },
-  { id: 12, code: 'USER_SCREENS', title: 'Screens Catalog', description: 'Application screens registry', moduleCode: 'USER', path: '/admin/user/roles/screens', sortOrder: 4 },
-  { id: 13, code: 'USER_CACHE_OVERRIDE', title: 'Overrides & Cache', description: 'Inspect effective actions & flush Redis cache', moduleCode: 'USER', path: '/admin/user/permissions/overrides', sortOrder: 5 },
-];
+const INITIAL_MOCK_SCREENS: ScreenDto[] = ALL_APP_SCREENS.map((screen, index) => ({
+  id: index + 1,
+  code: screen.code,
+  title: screen.title,
+  description: screen.description,
+  moduleCode: screen.moduleCode,
+  path: screen.path,
+  componentName: screen.componentName,
+  sortOrder: screen.sortOrder,
+}));
 
 // Memory cache for mock interactions when API is offline
 let mockRolesStore = [...INITIAL_MOCK_ROLES];
@@ -67,7 +72,9 @@ let mockRolePermissionsStore: Record<number, ScreenActionPermission[]> = {
   1: [
     { screenId: 1, screenCode: 'OPER', actions: ['READ'] },
     { screenId: 4, screenCode: 'CLIENT_PROF', actions: ['READ', 'WRITE', 'EDIT'] },
-    { screenId: 7, screenCode: 'ORD_BATCH', actions: ['READ', 'WRITE', 'EXPORT'] }
+    { screenId: 7, screenCode: 'ORD_BATCH', actions: ['READ', 'WRITE', 'EXPORT'] },
+    { screenId: 15, screenCode: 'ORD_EASYREWARDZ_UPLOAD', actions: ['READ', 'WRITE', 'EXPORT'] },
+    { screenId: 16, screenCode: 'ORD_REP_EASYREWARDZ_UPLOAD', actions: ['READ', 'WRITE', 'EXPORT'] },
   ],
   4: [
     { screenId: 2, screenCode: 'PROD_LIST', actions: ['READ', 'WRITE', 'EDIT', 'EXPORT'] },
@@ -75,12 +82,43 @@ let mockRolePermissionsStore: Record<number, ScreenActionPermission[]> = {
   ]
 };
 
-// Helper: Parse NDJSON format
+// Helper: Parse NDJSON or standard JSON format
 const parseNdjson = <T>(raw: any): T[] => {
   if (!raw) return [];
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw === 'object') {
+    if (Array.isArray(raw.data)) return raw.data;
+    if (Array.isArray(raw.items)) return raw.items;
+    return [raw as T];
+  }
   if (typeof raw === 'string') {
+    const trimmedRaw = raw.trim();
+    if (!trimmedRaw) return [];
+
+    if (trimmedRaw.startsWith('[') && trimmedRaw.endsWith(']')) {
+      try {
+        const parsed = JSON.parse(trimmedRaw);
+        if (Array.isArray(parsed)) return parsed;
+      } catch {
+        // Fall back to line-by-line NDJSON parsing
+      }
+    }
+
+    if (trimmedRaw.startsWith('{') && trimmedRaw.endsWith('}')) {
+      try {
+        const parsed = JSON.parse(trimmedRaw);
+        if (parsed && Array.isArray(parsed.data)) return parsed.data;
+        if (parsed && Array.isArray(parsed.items)) return parsed.items;
+        if (parsed && typeof parsed === 'object' && !('success' in parsed && !parsed.data)) {
+          return [parsed as T];
+        }
+      } catch {
+        // Fall back to line-by-line NDJSON parsing
+      }
+    }
+
     const items: T[] = [];
-    raw.split(/\r?\n/).forEach((line) => {
+    trimmedRaw.split(/\r?\n/).forEach((line) => {
       const trimmed = line.trim();
       if (trimmed) {
         try {
@@ -92,8 +130,6 @@ const parseNdjson = <T>(raw: any): T[] => {
     });
     return items;
   }
-  if (Array.isArray(raw)) return raw;
-  if (raw && typeof raw === 'object' && Array.isArray(raw.data)) return raw.data;
   return [];
 };
 
@@ -143,7 +179,7 @@ export const permissionService = {
   createRole: async (data: CreateRoleDto, adminId: string = '1'): Promise<RoleDto> => {
     try {
       const response = await axiosInstance.post('/users/roles', data, {
-        headers: { 'X-User': adminId },
+        headers: {},
       });
       const resData = response.data;
       if (resData && resData.data) {
@@ -171,7 +207,7 @@ export const permissionService = {
         description: data.description,
       };
       const response = await axiosInstance.put(`/users/roles/${encodeURIComponent(name)}`, payload, {
-        headers: { 'X-User': adminId },
+        headers: {},
       });
       const resData = response.data;
       if (resData && resData.data) {
@@ -286,13 +322,9 @@ export const permissionService = {
   assignUserRole: async (userId: number, roleId: number, adminId: string = '1'): Promise<UserRoleResponseDto> => {
     try {
       const response = await axiosInstance.post('/users/user-roles', { userId, roleId }, {
-        headers: { 'X-User': adminId },
+        headers: {},
       });
-      const resData = response.data;
-      if (resData && resData.data) {
-        return resData.data;
-      }
-      return resData;
+      return response.data;
     } catch (err) {
       console.warn('POST /users/user-roles failed, mutating mock user store:', err);
       let user = mockUserRolesStore.find((u) => u.userId === userId);
@@ -415,7 +447,7 @@ export const permissionService = {
       const response = await axiosInstance.post(`/users/permissions/role/${roleId}`, payload, {
         headers: {
           'Content-Type': 'application/json',
-          'X-User': adminId,
+
         },
       });
       mockRolePermissionsStore[roleId] = permissions;
@@ -535,6 +567,526 @@ export const permissionService = {
   },
 
   // ====================================================
+  // Fetch & assemble Main Module -> Sub Module -> Screens tree via GET /users/permissions/navigation
+  // Automatically resolves multiple roles & user_permission_overrides on the backend without needing user-management permissions.
+  fetchRoleBasedNavigationMenu: async (
+    _userId?: number | null,
+    tokenOverride?: string | null
+  ): Promise<{ modules: MenuModule[]; roleIds: number[] }> => {
+    const headers: Record<string, string> = {
+      Accept: 'application/json, application/x-ndjson, */*',
+    };
+    if (tokenOverride) {
+      headers.Authorization = `Bearer ${tokenOverride}`;
+    }
+
+    const response = await axiosInstance.get('/users/permissions/navigation', { headers });
+    const raw = response.data;
+
+    let rawModules: any[] = [];
+    let roleIds: number[] = [];
+
+    if (Array.isArray(raw)) {
+      rawModules = raw;
+    } else if (raw && typeof raw === 'object') {
+      if (Array.isArray(raw.roleIds)) {
+        roleIds = raw.roleIds
+          .map((id: any) => Number(id))
+          .filter((n: number) => !Number.isNaN(n) && n > 0);
+      }
+      if (Array.isArray(raw.data)) rawModules = raw.data;
+      else if (Array.isArray(raw.modules)) rawModules = raw.modules;
+      else if (Array.isArray(raw.navigation)) rawModules = raw.navigation;
+      else if (raw.data && typeof raw.data === 'object') {
+        if (Array.isArray(raw.data.modules)) rawModules = raw.data.modules;
+        else if (Array.isArray(raw.data.navigation)) rawModules = raw.data.navigation;
+      }
+    } else if (typeof raw === 'string') {
+      rawModules = parseNdjson<any>(raw);
+    }
+
+    if (rawModules.length === 0) {
+      return { modules: [], roleIds };
+    }
+
+    interface WorkingScreen {
+      code: string;
+      title: string;
+      href?: string;
+      actions: string[];
+      sortOrder: number;
+      subScreens?: MenuScreen[];
+    }
+
+    interface WorkingModuleNode {
+      id: number;
+      code: string;
+      module: string;
+      title: string;
+      description: string;
+      icon: string;
+      sortOrder: number;
+      parentId: number | null;
+      parentCode: string | null;
+      href?: string;
+      screensMap: Map<string, WorkingScreen>;
+      childNodes: WorkingModuleNode[];
+    }
+
+    const MODULE_PREFIX_PARENT_MAP: Array<[string, string]> = [
+      ['DASH_', 'DASH'],
+      ['PROD_', 'PRODUCT'],
+      ['CLIENT_', 'CLIENT'],
+      ['VENDOR_', 'VENDOR'],
+      ['STK_', 'STOCK'],
+      ['ORD_', 'ORDER'],
+      ['PREORD_', 'PREORDER'],
+      ['COUR_', 'COURIER'],
+      ['PRC_', 'PRICING'],
+      ['PRICING_', 'PRICING'],
+      ['FIN_', 'FINANCE'],
+      ['FINANCE_', 'FINANCE'],
+      ['USR_', 'USER'],
+      ['USER_', 'USER'],
+      ['MEDIA_', 'MEDIA'],
+      ['REP_', 'REPORTS'],
+      ['REPORTS_', 'REPORTS'],
+    ];
+
+    const inferParentModuleCode = (modCode: string): string | null => {
+      const upper = modCode.trim().toUpperCase();
+      for (const [prefix, parentCode] of MODULE_PREFIX_PARENT_MAP) {
+        if (upper.startsWith(prefix) && upper !== parentCode) {
+          return parentCode;
+        }
+      }
+      return null;
+    };
+
+    const workingByCode = new Map<string, WorkingModuleNode>();
+    let syntheticIdCounter = -1;
+
+    const parseScreenEntry = (scr: any): (WorkingScreen & { dedupeKey: string }) | null => {
+      if (!scr) return null;
+      if (
+        scr.allowed === false ||
+        scr.isAllowed === false ||
+        scr.permitted === false ||
+        scr.hasAccess === false
+      ) {
+        return null;
+      }
+      const scrCode = String(scr.screenCode || scr.code || '').trim().toUpperCase();
+      const scrTitle = String(scr.title || scr.name || scrCode).trim();
+      if (!scrCode && !scrTitle) return null;
+
+      const actions: string[] = Array.isArray(scr.actions)
+        ? scr.actions.map((a: any) => String(a).trim().toUpperCase()).filter(Boolean)
+        : ['READ'];
+
+      const rawSubs = Array.isArray(scr.subScreens)
+        ? scr.subScreens
+        : Array.isArray(scr.children)
+          ? scr.children
+          : [];
+
+      const parsedSubs: MenuScreen[] = rawSubs
+        .map((sub: any) => parseScreenEntry(sub))
+        .filter((s: (WorkingScreen & { dedupeKey: string }) | null): s is WorkingScreen & { dedupeKey: string } => s !== null)
+        .sort((a: WorkingScreen, b: WorkingScreen) => {
+          const sa = a.sortOrder > 0 ? a.sortOrder : Number.MAX_SAFE_INTEGER;
+          const sb = b.sortOrder > 0 ? b.sortOrder : Number.MAX_SAFE_INTEGER;
+          if (sa !== sb) return sa - sb;
+          return a.title.localeCompare(b.title);
+        })
+        .map((s: WorkingScreen) => ({
+          code: s.code,
+          title: s.title,
+          href: s.href,
+          actions: s.actions,
+          ...(s.subScreens && s.subScreens.length > 0 ? { subScreens: s.subScreens } : {}),
+        }));
+
+      if (Array.isArray(scr.actions) && actions.length === 0 && parsedSubs.length === 0) {
+        return null;
+      }
+
+      const rawHref = scr.path || scr.href;
+      const href = rawHref ? String(rawHref).trim() : undefined;
+      if (!href && parsedSubs.length === 0) {
+        return null;
+      }
+
+      const dedupeKey = scrCode || `${scrTitle}::${href || ''}`;
+      return {
+        dedupeKey,
+        code: scrCode || dedupeKey,
+        title: scrTitle,
+        href,
+        actions: actions.length > 0 ? actions : ['READ'],
+        sortOrder: Number(scr.sortOrder ?? 0),
+        ...(parsedSubs.length > 0 ? { subScreens: parsedSubs } : {}),
+      };
+    };
+
+    const ensureNode = (rawMod: any, fallbackParentId?: number | null): WorkingModuleNode | null => {
+      const code = String(rawMod?.moduleCode || rawMod?.code || '').trim().toUpperCase();
+      if (!code) return null;
+
+      const rawId = rawMod?.id ?? rawMod?.moduleId;
+      const numericId =
+        rawId !== undefined && rawId !== null && !Number.isNaN(Number(rawId))
+          ? Number(rawId)
+          : undefined;
+
+      const rawParent =
+        rawMod?.parentId !== undefined && rawMod?.parentId !== null
+          ? Number(rawMod.parentId)
+          : fallbackParentId !== undefined && fallbackParentId !== null
+            ? Number(fallbackParentId)
+            : null;
+
+      const rawParentCode = String(rawMod?.parentModuleCode || rawMod?.parentCode || '')
+        .trim()
+        .toUpperCase();
+      const parentCode = rawParentCode || null;
+
+      let existing = workingByCode.get(code);
+      if (!existing) {
+        const rawName = String(
+          rawMod?.moduleName || rawMod?.module || rawMod?.title || rawMod?.name || code
+        ).trim();
+        const rawIcon = String(rawMod?.icon || '').trim();
+        const navSort = Number(rawMod?.sortOrder ?? 0);
+        const modHref = rawMod?.href || rawMod?.path ? String(rawMod.href || rawMod.path).trim() : undefined;
+        existing = {
+          id: numericId ?? syntheticIdCounter--,
+          code,
+          module: rawName || code,
+          title: formatModuleDisplayTitle(code, rawName),
+          description: String(rawMod?.description || ''),
+          icon: rawIcon || DEFAULT_MODULE_ICONS[code] || 'LayoutDashboard',
+          sortOrder: navSort,
+          parentId: rawParent,
+          parentCode,
+          href: modHref,
+          screensMap: new Map(),
+          childNodes: [],
+        };
+        workingByCode.set(code, existing);
+      } else {
+        if (existing.parentId === null && rawParent !== null) {
+          existing.parentId = rawParent;
+        }
+        if (!existing.parentCode && parentCode) {
+          existing.parentCode = parentCode;
+        }
+      }
+
+      const rawScreens = Array.isArray(rawMod?.screens) ? rawMod.screens : [];
+      rawScreens.forEach((scr: any) => {
+        const parsed = parseScreenEntry(scr);
+        if (!parsed) return;
+        const prev = existing!.screensMap.get(parsed.dedupeKey);
+        if (prev) {
+          prev.actions = Array.from(new Set([...prev.actions, ...parsed.actions]));
+          if (!prev.href && parsed.href) {
+            prev.href = parsed.href;
+          }
+          if (parsed.subScreens && parsed.subScreens.length > 0) {
+            const mergedSubs = new Map<string, MenuScreen>();
+            (prev.subScreens || []).forEach((s) => mergedSubs.set(s.code || s.title, s));
+            parsed.subScreens.forEach((s) => mergedSubs.set(s.code || s.title, s));
+            prev.subScreens = Array.from(mergedSubs.values());
+          }
+        } else {
+          existing!.screensMap.set(parsed.dedupeKey, {
+            code: parsed.code,
+            title: parsed.title,
+            href: parsed.href,
+            actions: parsed.actions,
+            sortOrder: parsed.sortOrder,
+            ...(parsed.subScreens ? { subScreens: parsed.subScreens } : {}),
+          });
+        }
+      });
+
+      const nestedMods = Array.isArray(rawMod?.subModules)
+        ? rawMod.subModules
+        : Array.isArray(rawMod?.children)
+          ? rawMod.children
+          : [];
+      nestedMods.forEach((childMod: any) => {
+        ensureNode(childMod, existing!.id);
+      });
+
+      return existing;
+    };
+
+    rawModules.forEach((mod) => ensureNode(mod));
+
+    // If the user has Stock Assign access under Orders and backend navigation hasn't registered
+    // Reserve Stock yet, expose it right next to Stock Assign under Orders.
+    const orderNode = workingByCode.get('ORDER');
+    const stockAssignNode = workingByCode.get('ORD_STK_ASGN') || workingByCode.get('ORD_STOCK_ASSIGN_GROUP');
+    const hasReserveStockAlready = Array.from(workingByCode.values()).some((node) => {
+      if (node.code === 'ORD_RESERVE_STOCK') return true;
+      for (const scr of node.screensMap.values()) {
+        if (scr.code === 'ORD_RESERVE_STOCK' || scr.href === '/admin/orders/reserve-stock') return true;
+        if (scr.subScreens?.some((sub) => sub.code === 'ORD_RESERVE_STOCK' || sub.href === '/admin/orders/reserve-stock')) {
+          return true;
+        }
+      }
+      return false;
+    });
+    if (orderNode && stockAssignNode && !hasReserveStockAlready) {
+      const stockAssignOrder = stockAssignNode.sortOrder > 0 ? stockAssignNode.sortOrder : 6;
+      orderNode.screensMap.set('ORD_RESERVE_STOCK', {
+        code: 'ORD_RESERVE_STOCK',
+        title: 'Reserve Stock',
+        href: '/admin/orders/reserve-stock',
+        actions: ['READ', 'WRITE', 'EDIT', 'DELETE'],
+        sortOrder: stockAssignOrder + 0.5,
+      });
+    }
+
+    // When /users/permissions/navigation returns a flat module list without parentId/subModules,
+    // infer parent module from moduleCode prefix (e.g. ORD_PRINT -> ORDER, PRC_COST -> PRICING)
+    // and ensure missing parent root nodes (e.g. PRICING, USER) exist to group them.
+    Array.from(workingByCode.values()).forEach((node) => {
+      if (!node.parentCode && (node.parentId === null || node.parentId === undefined)) {
+        const inferredParent = inferParentModuleCode(node.code);
+        if (inferredParent && inferredParent !== node.code) {
+          node.parentCode = inferredParent;
+        }
+      }
+      if (node.parentCode && node.parentCode !== node.code && !workingByCode.has(node.parentCode)) {
+        ensureNode({ moduleCode: node.parentCode, moduleName: node.parentCode, sortOrder: 0 });
+      }
+    });
+
+    const workingById = new Map<number, WorkingModuleNode>();
+    workingByCode.forEach((node) => {
+      if (node.id !== 0) workingById.set(node.id, node);
+    });
+
+    const roots: WorkingModuleNode[] = [];
+    workingByCode.forEach((node) => {
+      const parentById =
+        node.parentId !== null && node.parentId !== undefined && node.parentId !== node.id
+          ? workingById.get(node.parentId)
+          : undefined;
+      const parentByCode =
+        !parentById && node.parentCode && node.parentCode !== node.code
+          ? workingByCode.get(node.parentCode)
+          : undefined;
+      const parentNode = parentById || parentByCode;
+
+      if (parentNode) {
+        parentNode.childNodes.push(node);
+      } else {
+        roots.push(node);
+      }
+    });
+
+    const sortChildNodes = (list: WorkingModuleNode[]) => {
+      list.sort((a, b) => {
+        const sa = a.sortOrder || 0;
+        const sb = b.sortOrder || 0;
+        if (sa !== sb) return sa - sb;
+        return a.title.localeCompare(b.title);
+      });
+    };
+
+    const buildScreensList = (node: WorkingModuleNode): MenuScreen[] => {
+      const combinedEntries: Array<{ sortOrder: number; isSubModule: boolean; item: MenuScreen }> = [];
+
+      Array.from(node.screensMap.values()).forEach((s) => {
+        combinedEntries.push({
+          sortOrder: s.sortOrder > 0 ? s.sortOrder : Number.MAX_SAFE_INTEGER,
+          isSubModule: false,
+          item: {
+            code: s.code,
+            title: s.title,
+            href: s.href,
+            actions: s.actions,
+            ...(s.subScreens && s.subScreens.length > 0 ? { subScreens: s.subScreens } : {}),
+          },
+        });
+      });
+
+      sortChildNodes(node.childNodes);
+      node.childNodes.forEach((subNode) => {
+        const nested = buildScreensList(subNode);
+        if (nested.length === 0) return;
+        combinedEntries.push({
+          sortOrder: subNode.sortOrder > 0 ? subNode.sortOrder : Number.MAX_SAFE_INTEGER,
+          isSubModule: true,
+          item: {
+            code: subNode.code,
+            title: subNode.title,
+            actions: ['READ'],
+            subScreens: nested,
+          },
+        });
+      });
+
+      combinedEntries.sort((a, b) => {
+        if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
+        if (a.isSubModule !== b.isSubModule) return a.isSubModule ? 1 : -1;
+        return a.item.title.localeCompare(b.item.title);
+      });
+
+      return combinedEntries.map((entry) => entry.item);
+    };
+
+    roots.sort((a, b) => {
+      const pa = MODULE_ORDER_PRIORITY.indexOf(a.code);
+      const pb = MODULE_ORDER_PRIORITY.indexOf(b.code);
+      if (pa >= 0 && pb >= 0) return pa - pb;
+      if (pa >= 0) return -1;
+      if (pb >= 0) return 1;
+      if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
+      return a.id - b.id;
+    });
+
+    const finalModules: MenuModule[] = roots
+      .map((root): MenuModule | null => {
+        const screens = buildScreensList(root);
+        if (screens.length === 0 && !root.href) return null;
+        return {
+          id: root.id,
+          code: root.code,
+          module: root.module,
+          description: root.description,
+          icon: root.icon,
+          sortOrder: root.sortOrder,
+          title: root.title,
+          ...(root.href ? { href: root.href } : {}),
+          screens,
+        };
+      })
+      .filter((m): m is MenuModule => m !== null);
+
+    // Ensure frontend-only / newly added Orders sub-screens appear in their exact menu
+    // groups even if /users/permissions/navigation uses varying module codes or hasn't registered them yet.
+    const containsScreenTarget = (
+      screens: MenuScreen[],
+      targetCode: string,
+      targetHref: string
+    ): boolean => {
+      for (const s of screens) {
+        if (s.code === targetCode || s.href === targetHref) return true;
+        if (s.subScreens && containsScreenTarget(s.subScreens, targetCode, targetHref)) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    const hasInFinalModules = (targetCode: string, targetHref: string): boolean =>
+      finalModules.some(
+        (mod) =>
+          mod.code === targetCode ||
+          mod.href === targetHref ||
+          containsScreenTarget(mod.screens || [], targetCode, targetHref)
+      );
+
+    // 1. Batch Reship Print -> under Orders -> Reship Orders, right next to Bulk Reship
+    if (!hasInFinalModules('ORD_RESHIP_BATCH_PRINT', '/admin/orders/reship/batch-print')) {
+      const insertNextToBulkReship = (screens: MenuScreen[]): boolean => {
+        const bulkIdx = screens.findIndex(
+          (s) => s.code === 'ORD_RESHIP_BULK' || s.href === '/admin/orders/reship/bulk'
+        );
+        if (bulkIdx >= 0) {
+          screens.splice(bulkIdx + 1, 0, {
+            code: 'ORD_RESHIP_BATCH_PRINT',
+            title: 'Batch Reship Print',
+            href: '/admin/orders/reship/batch-print',
+            actions: ['READ', 'WRITE', 'EDIT', 'DELETE'],
+          });
+          return true;
+        }
+        for (const s of screens) {
+          if (s.subScreens && insertNextToBulkReship(s.subScreens)) {
+            return true;
+          }
+        }
+        return false;
+      };
+
+      for (const mod of finalModules) {
+        if (insertNextToBulkReship(mod.screens)) break;
+      }
+    }
+
+    // 2. AWB Concurrency -> last item under Orders -> Master Configuration
+    if (
+      !hasInFinalModules(
+        'ORD_AWB_CONCURRENCY',
+        '/admin/orders/master-config/awb-concurrency'
+      )
+    ) {
+      const appendToMasterConfig = (screens: MenuScreen[]): boolean => {
+        for (const s of screens) {
+          const isMasterConfigGroup =
+            s.code === 'ORD_MASTER_CONFIG' ||
+            s.title.trim().toLowerCase() === 'master configuration' ||
+            Boolean(
+              s.subScreens?.some((sub) =>
+                String(sub.href || '').startsWith('/admin/orders/master-config/')
+              )
+            );
+          if (isMasterConfigGroup) {
+            if (!s.subScreens) s.subScreens = [];
+            s.subScreens.push({
+              code: 'ORD_AWB_CONCURRENCY',
+              title: 'AWB Concurrency',
+              href: '/admin/orders/master-config/awb-concurrency',
+              actions: ['READ', 'WRITE', 'EDIT', 'DELETE'],
+            });
+            return true;
+          }
+          if (s.subScreens && appendToMasterConfig(s.subScreens)) {
+            return true;
+          }
+        }
+        return false;
+      };
+
+      let addedAwb = false;
+      for (const mod of finalModules) {
+        if (appendToMasterConfig(mod.screens)) {
+          addedAwb = true;
+          break;
+        }
+      }
+
+      if (!addedAwb) {
+        const directMasterMod = finalModules.find(
+          (m) =>
+            m.code === 'ORD_MASTER_CONFIG' ||
+            String(m.title || '')
+              .trim()
+              .toLowerCase() === 'master configuration' ||
+            m.screens.some((s) =>
+              String(s.href || '').startsWith('/admin/orders/master-config/')
+            )
+        );
+        if (directMasterMod) {
+          directMasterMod.screens.push({
+            code: 'ORD_AWB_CONCURRENCY',
+            title: 'AWB Concurrency',
+            href: '/admin/orders/master-config/awb-concurrency',
+            actions: ['READ', 'WRITE', 'EDIT', 'DELETE'],
+          });
+        }
+      }
+    }
+
+    return { modules: finalModules, roleIds };
+  },
+
   // 6. MODULE MANAGEMENT API (/users/modules)
   // ====================================================
 
@@ -569,6 +1121,43 @@ export const permissionService = {
     return resData;
   },
 
+  // 6.2b PUT /users/modules/{code}
+  updateModule: async (
+    code: string,
+    data: CreateModuleDto,
+    fallbackId?: number
+  ): Promise<ModuleDto> => {
+    const headers = {
+      'Content-Type': 'application/json',
+      Accept: '*/*',
+    };
+    let response;
+    try {
+      response = await axiosInstance.put(
+        `/users/modules/${encodeURIComponent(code)}`,
+        data,
+        { headers }
+      );
+    } catch (err: any) {
+      const status = err?.response?.status;
+      if (
+        fallbackId !== undefined &&
+        fallbackId !== null &&
+        String(code) !== String(fallbackId) &&
+        (status === 404 || status === 405)
+      ) {
+        response = await axiosInstance.put(`/users/modules/${fallbackId}`, data, { headers });
+      } else {
+        throw err;
+      }
+    }
+    const resData = response.data;
+    if (resData && resData.data) {
+      return resData.data;
+    }
+    return resData;
+  },
+
   // 6.3 DELETE /users/modules/{code}
   deleteModule: async (code: string): Promise<any> => {
     const response = await axiosInstance.delete(`/users/modules/${encodeURIComponent(code)}`, {
@@ -587,26 +1176,17 @@ export const permissionService = {
   getUsers: async (): Promise<UserItem[]> => {
     try {
       const response = await axiosInstance.get('/users', {
-        headers: { Accept: 'application/x-ndjson, application/json' },
+        headers: {
+          Accept: 'application/x-ndjson, application/json',
+          'Cache-Control': 'no-cache',
+        },
         responseType: 'text',
         transformResponse: [(data) => data],
       });
-      const parsed = parseNdjson<UserItem>(response.data);
-      if (parsed && parsed.length > 0) {
-        return parsed;
-      }
-      return [
-        { id: 40, firstName: 'Lakeeshop', lastName: '', email: 'info@lakeeshop.com', phoneNumber: '9876543210' },
-        { id: 39, firstName: 'Yuvaraja', lastName: 'M', email: 'itprojects@lakeeshop.com', phoneNumber: '8667757668' },
-        { id: 1, firstName: 'Prabhakar', lastName: 'S', email: null, phoneNumber: '9094596701' },
-      ];
+      return parseNdjson<UserItem>(response.data);
     } catch (err) {
       console.warn('GET /users failed:', err);
-      return [
-        { id: 40, firstName: 'Lakeeshop', lastName: '', email: 'info@lakeeshop.com', phoneNumber: '9876543210' },
-        { id: 39, firstName: 'Yuvaraja', lastName: 'M', email: 'itprojects@lakeeshop.com', phoneNumber: '8667757668' },
-        { id: 1, firstName: 'Prabhakar', lastName: 'S', email: null, phoneNumber: '9094596701' },
-      ];
+      throw err;
     }
   },
   createUser: async (data: CreateUserDto): Promise<UserItem> => {
@@ -615,10 +1195,13 @@ export const permissionService = {
         headers: { 'Content-Type': 'application/json', Accept: '*/*' },
       });
       const resData = response.data;
+      if (resData && resData.success === false) {
+        throw new Error(resData.message || 'Failed to create user');
+      }
       if (resData && resData.data) {
         return resData.data;
       }
-      return resData || { id: Math.floor(Math.random() * 1000) + 100, ...data };
+      return resData;
     } catch (err: any) {
       console.warn('POST /users failed:', err);
       throw err;
@@ -641,6 +1224,23 @@ export const permissionService = {
       throw err;
     }
   },
+  // 7.4 PATCH /users/{phone}/change-phone (Change User Phone Number)
+  changeUserPhone: async (phone: string, data: ChangeUserPhoneDto): Promise<ChangeUserPhoneResponseDto> => {
+    try {
+      const response = await axiosInstance.patch(`/users/${encodeURIComponent(phone)}/change-phone`, data, {
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      });
+      const resData = response.data;
+      if (resData && resData.data) {
+        return resData.data;
+      }
+      return resData;
+    } catch (err: any) {
+      console.warn(`PATCH /users/${phone}/change-phone failed:`, err);
+      throw err;
+    }
+  },
+
 
   // 7.4 DELETE /users/{phone} (Delete User)
   deleteUser: async (phone: string): Promise<any> => {

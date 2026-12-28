@@ -4,6 +4,10 @@ import { X, Plus, Search, Trash2, ArrowUp, ArrowDown, Loader2, Save, Shuffle, Al
 import Modal from '@/components/ui/Modal';
 import axiosInstance from '@/lib/axios';
 import { toast } from 'sonner';
+import {
+  ensureProductCatalogLoaded,
+  filterProductsCaseInsensitive,
+} from '@/lib/productCatalogSearch';
 
 interface ProductItem {
   id: number;
@@ -105,20 +109,17 @@ export default function AlternateModal({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Fetch all products for search dropdowns
+  // Fetch full product catalog for case-insensitive keyword search dropdowns
   useEffect(() => {
     if (!open) return;
     const fetchProducts = async () => {
       setLoadingProducts(true);
       try {
-        const response = await axiosInstance.get('/prod/products', {
-          headers: { Accept: 'application/x-ndjson' },
-        });
-        const parsed = parseNdjson(response.data);
-        const mapped: ProductItem[] = parsed.map((p: any) => ({
+        const catalog = await ensureProductCatalogLoaded();
+        const mapped: ProductItem[] = catalog.map((p: any) => ({
           id: Number(p.id),
-          name: p.baseProductName || `Product #${p.id}`,
-          sku: p.defaultSku || `SKU-${p.id}`,
+          name: p.baseProductName || p.productName || `Product #${p.id}`,
+          sku: p.defaultSku || p.productCode || `SKU-${p.id}`,
         }));
         setAllProducts(mapped);
       } catch (err) {
@@ -316,14 +317,38 @@ export default function AlternateModal({
     }
   };
 
-  const filteredPrimaryProducts = allProducts.filter((p) =>
-    `${p.name} ${p.sku}`.toLowerCase().includes(primaryProductSearch.toLowerCase().trim())
-  );
+  const filteredPrimaryProducts = React.useMemo(() => {
+    const q = primaryProductSearch.trim();
+    if (q.length < 3) return [];
+    const matched = filterProductsCaseInsensitive(
+      allProducts.map((p) => ({
+        id: p.id,
+        baseProductName: p.name,
+        defaultSku: p.sku,
+      })),
+      q,
+      100
+    );
+    const byId = new Map(allProducts.map((p) => [p.id, p]));
+    return matched.map((m) => byId.get(m.id)!).filter(Boolean);
+  }, [allProducts, primaryProductSearch]);
 
-  const filteredAltProducts = allProducts.filter((p) =>
-    String(p.id) !== primaryProductId &&
-    `${p.name} ${p.sku}`.toLowerCase().includes(altProductSearch.toLowerCase().trim())
-  );
+  const filteredAltProducts = React.useMemo(() => {
+    const q = altProductSearch.trim();
+    if (q.length < 3) return [];
+    const pool = allProducts.filter((p) => String(p.id) !== primaryProductId);
+    const matched = filterProductsCaseInsensitive(
+      pool.map((p) => ({
+        id: p.id,
+        baseProductName: p.name,
+        defaultSku: p.sku,
+      })),
+      q,
+      100
+    );
+    const byId = new Map(pool.map((p) => [p.id, p]));
+    return matched.map((m) => byId.get(m.id)!).filter(Boolean);
+  }, [allProducts, altProductSearch, primaryProductId]);
 
   if (!open) return null;
 
@@ -382,7 +407,7 @@ export default function AlternateModal({
                   setShowPrimaryDropdown(true);
                 }}
                 placeholder={loadingProducts ? 'Loading products...' : 'Search primary product by name or SKU...'}
-                className="w-full h-9 pl-9 pr-8 text-xs bg-slate-50 dark:bg-slate-850 border border-slate-300 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-800 dark:text-slate-200 font-medium"
+                className="w-full h-9 pl-9 pr-8 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-800 dark:text-slate-200 font-medium"
               />
               <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
               {primaryProductSearch && (
@@ -411,7 +436,7 @@ export default function AlternateModal({
                       key={`prim-${p.id}`}
                       type="button"
                       onClick={() => handleSelectPrimary(p)}
-                      className="w-full text-left px-3 py-2 text-xs hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-between transition-colors border-b border-slate-100 dark:border-slate-850 last:border-b-0"
+                      className="w-full text-left px-3 py-2 text-xs hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-between transition-colors border-b border-slate-100 dark:border-slate-800 last:border-b-0"
                     >
                       <span className="font-semibold text-slate-800 dark:text-slate-200 truncate max-w-[300px]">
                         {p.name}
@@ -446,7 +471,7 @@ export default function AlternateModal({
                     setShowAltDropdown(true);
                   }}
                   placeholder={!primaryProductId ? 'First select a primary product above...' : 'Search alternate product to add...'}
-                  className="w-full h-9 pl-9 pr-8 text-xs bg-slate-50 dark:bg-slate-850 border border-slate-300 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-800 dark:text-slate-200 font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="w-full h-9 pl-9 pr-8 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-800 dark:text-slate-200 font-medium disabled:opacity-50 disabled:cursor-not-allowed"
                 />
                 <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
               </div>
@@ -466,7 +491,7 @@ export default function AlternateModal({
                           setAltProductSearch(`${p.name} (${p.sku})`);
                           setShowAltDropdown(false);
                         }}
-                        className="w-full text-left px-3 py-2 text-xs hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-between transition-colors border-b border-slate-100 dark:border-slate-850 last:border-b-0"
+                        className="w-full text-left px-3 py-2 text-xs hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center justify-between transition-colors border-b border-slate-100 dark:border-slate-800 last:border-b-0"
                       >
                         <span className="font-semibold text-slate-800 dark:text-slate-200 truncate max-w-[300px]">
                           {p.name}

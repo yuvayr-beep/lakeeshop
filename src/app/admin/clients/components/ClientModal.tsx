@@ -4,6 +4,7 @@ import { X, Loader2, Building2, Layers, Settings2, Clock, FileText, Image as Ima
 import axiosInstance from '@/lib/axios';
 import { toast } from 'sonner';
 import { Client } from '@/redux/slices/clientSlice';
+import MediaImageUpload from '@/app/admin/components/MediaImageUpload';
 
 interface ClientModalProps {
   open: boolean;
@@ -92,6 +93,9 @@ export default function ClientModal({ open, onClose, onSuccess, client }: Client
           try {
             const res = await axiosInstance.get(`/client/${client.id}`);
             const data = res.data?.data;
+            if (data?.logoUrl) {
+              setLogoUrl(data.logoUrl);
+            }
             if (data?.businessUnits && data.businessUnits.length > 0) {
               const bu = data.businessUnits[0];
               setUnitCode(bu.unitCode || '');
@@ -209,7 +213,7 @@ export default function ClientModal({ open, onClose, onSuccess, client }: Client
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto bg-slate-900/60 backdrop-blur-md">
       {/* Modal Card */}
-      <div className="relative bg-white dark:bg-slate-900 rounded-3xl shadow-2xl w-full max-w-4xl flex flex-col max-h-[92vh] border border-slate-200/80 dark:border-slate-800 overflow-hidden my-auto animate-in fade-in zoom-in-95 duration-200">
+      <div className="relative bg-white dark:bg-slate-900 rounded-3xl shadow-2xl w-full max-w-5xl flex flex-col max-h-[92vh] border border-slate-200/80 dark:border-slate-800 overflow-hidden my-auto animate-in fade-in zoom-in-95 duration-200">
         
         {/* Header */}
         <div className="px-6 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between bg-slate-50/60 dark:bg-slate-900/60 flex-shrink-0">
@@ -257,7 +261,7 @@ export default function ClientModal({ open, onClose, onSuccess, client }: Client
                     </h3>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div className="space-y-1">
                       <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                         Client Code <span className="text-red-500">*</span>
@@ -316,18 +320,16 @@ export default function ClientModal({ open, onClose, onSuccess, client }: Client
                     </div>
                   </div>
 
-                  <div className="space-y-1">
-                    <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1">
-                      <ImageIcon size={12} className="text-slate-400" /> Logo Image URL
-                    </label>
-                    <input
-                      type="url"
-                      value={logoUrl}
-                      onChange={(e) => setLogoUrl(e.target.value)}
-                      placeholder="https://logo.png"
-                      className="w-full h-10 px-3 text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 text-slate-800 dark:text-slate-100 transition-all"
-                    />
-                  </div>
+                  {/* Client Logo Upload via Media API */}
+                  <MediaImageUpload
+                    value={logoUrl}
+                    onChange={(url) => setLogoUrl(url)}
+                    label="Client Logo"
+                    helperText="Upload PNG, JPG, WEBP, SVG (stored via Media API)"
+                    folderPath="clients"
+                    disabled={saving}
+                    compact={true}
+                  />
                 </div>
 
                 {/* Column 2: Default Business Unit Details Card */}
@@ -355,7 +357,7 @@ export default function ClientModal({ open, onClose, onSuccess, client }: Client
                     </div>
 
                     <div className="space-y-1">
-                      <label className="text-xs font-semibold text-slate-700 dark:text-slate-350">
+                      <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                         Unit Name <span className="text-red-500">*</span>
                       </label>
                       <input

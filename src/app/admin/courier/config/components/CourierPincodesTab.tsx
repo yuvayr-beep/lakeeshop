@@ -1,7 +1,7 @@
 'use client';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { 
-  Plus, Edit3, Trash2, Search, RefreshCw, Loader2, 
+  Plus, Edit3, Trash2, Search, RefreshCw, Loader2, Download,
   MapPin, ChevronLeft, ChevronRight, FileSpreadsheet, ShieldAlert, CheckCircle, XCircle, Filter, X
 } from 'lucide-react';
 import axiosInstance from '@/lib/axios';
@@ -13,6 +13,7 @@ import PincodeModal from './PincodeModal';
 import PincodeBulkUploadModal from './PincodeBulkUploadModal';
 import PincodeBlockModal from './PincodeBlockModal';
 import PincodeDeleteModal from './PincodeDeleteModal';
+import { toRenderableText } from './CourierConfigClient';
 
 interface CourierPincodesTabProps {
   courier: CourierPartner | null;
@@ -48,29 +49,64 @@ export default function CourierPincodesTab({ courier }: CourierPincodesTabProps)
   // Pagination (limit & offset)
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [limit, setLimit] = useState<number>(100);
+  const [downloading, setDownloading] = useState<boolean>(false);
 
   // NDJSON Parser Helper
   const parseNdjson = useCallback(<T,>(raw: any): T[] => {
+    if (!raw) return [];
+    if (Array.isArray(raw)) {
+      return raw.filter((item) => item && typeof item === 'object');
+    }
+    if (typeof raw === 'object') {
+      if (Array.isArray(raw.data)) {
+        return raw.data.filter((item: any) => item && typeof item === 'object');
+      }
+      if (raw.data && typeof raw.data === 'object') return [raw.data];
+      return [raw];
+    }
     if (typeof raw === 'string') {
-      const parsed: T[] = [];
-      raw.split(/\r?\n/).forEach((line) => {
-        const trimmed = line.trim();
-        if (trimmed) {
+      const trimmed = raw.trim();
+      if (!trimmed) return [];
+
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          return parsed.filter((item) => item && typeof item === 'object');
+        }
+        if (parsed && typeof parsed === 'object') {
+          if (Array.isArray(parsed.data)) {
+            return parsed.data.filter((item: any) => item && typeof item === 'object');
+          }
+          if (parsed.data && typeof parsed.data === 'object') return [parsed.data];
+          return [parsed];
+        }
+      } catch {}
+
+      const list: T[] = [];
+      trimmed.split(/\r?\n/).forEach((line) => {
+        const l = line.trim();
+        if (l) {
           try {
-            parsed.push(JSON.parse(trimmed));
+            const item = JSON.parse(l);
+            if (Array.isArray(item)) {
+              item.forEach((sub) => {
+                if (sub && typeof sub === 'object') list.push(sub);
+              });
+            } else if (item && typeof item === 'object') {
+              if (Array.isArray(item.data)) {
+                item.data.forEach((sub: any) => {
+                  if (sub && typeof sub === 'object') list.push(sub);
+                });
+              } else {
+                list.push(item);
+              }
+            }
           } catch (e) {
-            console.error('Error parsing NDJSON line:', trimmed, e);
+            console.error('Error parsing NDJSON line:', l, e);
           }
         }
       });
-      return parsed;
-    }
-    if (Array.isArray(raw)) {
-      return raw;
-    }
-    if (raw && typeof raw === 'object') {
-      if (Array.isArray(raw.data)) return raw.data;
-      if (raw.data && typeof raw.data === 'object') return [raw.data];
+      return list;
     }
     return [];
   }, []);
@@ -94,7 +130,7 @@ export default function CourierPincodesTab({ courier }: CourierPincodesTabProps)
     try {
       const res = await axiosInstance.get(`/courier/services/courier/${courier.id}`, {
         responseType: 'text',
-        headers: { Accept: 'application/x-ndjson' },
+        headers: { Accept: 'application/x-ndjson, application/json, text/plain, */*' },
       });
       const parsedServices = parseNdjson<CourierService>(res.data);
       setServices(parsedServices);
@@ -131,7 +167,7 @@ export default function CourierPincodesTab({ courier }: CourierPincodesTabProps)
       const res = await axiosInstance.get('/courier/serviceable-pincodes', {
         params,
         responseType: 'text',
-        headers: { Accept: 'application/x-ndjson' },
+        headers: { Accept: 'application/x-ndjson, application/json, text/plain, */*' },
       });
 
       const parsed = parseNdjson<ServiceablePincode>(res.data);
@@ -155,16 +191,49 @@ export default function CourierPincodesTab({ courier }: CourierPincodesTabProps)
 
   // Display Helper for Service Name
   const getServiceName = (item: ServiceablePincode): string => {
-    if (item.serviceName) {
-      return `${item.serviceName} (${item.serviceType || item.serviceCode || 'MODE'})`;
+    if (item.serviceName && typeof item.serviceName === 'string') {
+      return `${item.serviceName} (${toRenderableText(item.serviceType || item.serviceCode, 'MODE')})`;
     }
-    if (item.serviceCode) {
-      return `${item.serviceCode} (${item.serviceType || 'MODE'})`;
+    if (item.serviceCode && typeof item.serviceCode === 'string') {
+      return `${item.serviceCode} (${toRenderableText(item.serviceType, 'MODE')})`;
     }
     const s = services.find((srv) => srv.id === item.courierServiceId);
-    if (s) return `${s.serviceName || s.serviceCode} (${s.serviceType})`;
+    if (s) return `${toRenderableText(s.serviceName || s.serviceCode, 'Service')} (${toRenderableText(s.serviceType, 'MODE')})`;
     return `Service #${item.courierServiceId}`;
   };
+
+  // Filter only active services (active !== false, status !== false) for dropdown filter & selection
+  const activeServices = useMemo(() => {
+    return services.filter((srv) => {
+      const activeVal = (srv as any).active;
+      const statusVal = (srv as any).status;
+
+      // Filter out explicitly blocked or inactive services
+      if (activeVal === false || activeVal === 0 || activeVal === 'false') return false;
+      if (statusVal === false || statusVal === 0 || statusVal === 'false') return false;
+      if ((srv as any).isBlocked === true || (srv as any).isBlocked === 'true' || (srv as any).isBlocked === 1) return false;
+
+      // If active field is present, ensure it is truthy
+      if (activeVal !== undefined && activeVal !== null) {
+        return activeVal === true || activeVal === 1 || activeVal === 'true';
+      }
+      // If status field is present, ensure it is truthy
+      if (statusVal !== undefined && statusVal !== null) {
+        return statusVal === true || statusVal === 1 || statusVal === 'true';
+      }
+      return true;
+    });
+  }, [services]);
+
+  // If currently selected service filter gets blocked or is not in activeServices, reset to 'ALL'
+  useEffect(() => {
+    if (serviceIdFilter !== 'ALL' && activeServices.length > 0) {
+      const exists = activeServices.some((s) => String(s.id) === String(serviceIdFilter));
+      if (!exists) {
+        setServiceIdFilter('ALL');
+      }
+    }
+  }, [activeServices, serviceIdFilter]);
 
   // Client-side Availability Quick Filters
   const filteredPincodes = useMemo(() => {
@@ -208,6 +277,118 @@ export default function CourierPincodesTab({ courier }: CourierPincodesTabProps)
     setDeleteModalOpen(true);
   };
 
+  const handleDownload = async () => {
+    if (!courier?.id) {
+      toast.error('Courier partner not identified.');
+      return;
+    }
+
+    setDownloading(true);
+    const toastId = toast.loading('Preparing serviceable pincodes download...');
+
+    try {
+      const params: Record<string, any> = {
+        courierId: courier.id,
+      };
+
+      if (shipModeFilter && shipModeFilter !== 'ALL') {
+        params.shipMode = shipModeFilter;
+      }
+
+      if (serviceIdFilter && serviceIdFilter !== 'ALL') {
+        const selectedService = services.find((s) => String(s.id) === String(serviceIdFilter));
+        if (selectedService?.serviceCode) {
+          params.serviceCode = selectedService.serviceCode;
+        }
+      }
+
+      const pin = (debouncedPincode || pincodeQuery || '').trim();
+      if (pin) {
+        params.pincode = pin;
+      }
+
+      const queryStr = new URLSearchParams(params).toString();
+      const pathWithQuery = `/courier/serviceable-pincodes/download${queryStr ? `?${queryStr}` : ''}`;
+      const directUrl = `https://v2.lakeetech.com${pathWithQuery}`;
+      console.log(`[Courier Pincodes Download] Fast Direct Request (matching Swagger):\nGET ${directUrl}`);
+
+      let responseData: any;
+      let responseHeaders: any = {};
+
+      try {
+        // 1. Direct call to backend (matches Swagger, fast ~10-15s, avoids Next.js node proxy buffer)
+        const response = await axiosInstance.get(directUrl, {
+          responseType: 'blob',
+          timeout: 180000,
+          headers: {
+            Accept: '*/*',
+          },
+        });
+        responseData = response.data;
+        responseHeaders = response.headers;
+      } catch (directErr: any) {
+        console.warn('Direct download failed, attempting local proxy fallback...', directErr);
+        // 2. Fallback: via Next.js proxy
+        const response = await axiosInstance.get(pathWithQuery, {
+          responseType: 'blob',
+          timeout: 180000,
+          headers: {
+            Accept: '*/*',
+          },
+        });
+        responseData = response.data;
+        responseHeaders = response.headers;
+      }
+
+      let filename = `serviceable_pincodes_courier_${courier.id}${params.shipMode ? `_${params.shipMode}` : ''}${params.pincode ? `_${params.pincode}` : ''}_${new Date().toISOString().slice(0, 10)}.xlsx`;
+      const disposition = responseHeaders?.['content-disposition'];
+      if (disposition && typeof disposition === 'string') {
+        const filenameMatch = disposition.match(/filename\*?=(?:UTF-8'')?["']?([^"';]+)["']?/i);
+        if (filenameMatch && filenameMatch[1]) {
+          try {
+            filename = decodeURIComponent(filenameMatch[1].replace(/['"]/g, '').trim());
+          } catch {
+            filename = filenameMatch[1].replace(/['"]/g, '').trim();
+          }
+        }
+      }
+
+      const blob = responseData instanceof Blob
+        ? responseData
+        : new Blob([responseData], {
+            type: String(responseHeaders?.['content-type'] || 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'),
+          });
+
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', filename);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+
+      toast.success('Serviceable pincodes downloaded successfully!', { id: toastId });
+    } catch (err: any) {
+      console.error('Download serviceable pincodes failed:', err);
+      let errMsg = 'Failed to download serviceable pincodes.';
+      if (err?.code === 'ECONNABORTED' || err?.message?.includes('timeout')) {
+        errMsg = 'Download timed out. The dataset is large, please try again.';
+      } else if (err?.response?.data instanceof Blob) {
+        try {
+          const text = await err.response.data.text();
+          const json = JSON.parse(text);
+          errMsg = json.message || json.error || text.slice(0, 200);
+        } catch {}
+      } else if (err?.response?.data?.message || err?.message) {
+        errMsg = err.response?.data?.message || err.message;
+      }
+      toast.error(errMsg, { id: toastId });
+    } finally {
+      setDownloading(false);
+    }
+  };
+
   const currentOffset = (currentPage - 1) * limit;
   const startIdx = filteredPincodes.length === 0 ? 0 : currentOffset + 1;
   const endIdx = currentOffset + filteredPincodes.length;
@@ -248,7 +429,7 @@ export default function CourierPincodesTab({ courier }: CourierPincodesTabProps)
                 className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-medium text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[var(--primary)]"
               >
                 <option value="ALL">All Services</option>
-                {services.map((srv) => (
+                {activeServices.map((srv) => (
                   <option key={srv.id} value={srv.id}>
                     {srv.serviceName || srv.serviceCode} ({srv.serviceType})
                   </option>
@@ -301,6 +482,16 @@ export default function CourierPincodesTab({ courier }: CourierPincodesTabProps)
             >
               <ShieldAlert size={15} />
               Block / Unblock
+            </button>
+
+            <button
+              onClick={handleDownload}
+              disabled={downloading || !courier?.id}
+              className="flex items-center gap-1.5 px-3.5 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-xs font-bold rounded-xl shadow-sm transition-all"
+              title="Download Serviceable Pincodes Excel"
+            >
+              {downloading ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}
+              Download
             </button>
 
             <button
@@ -426,7 +617,7 @@ export default function CourierPincodesTab({ courier }: CourierPincodesTabProps)
                       {/* Pincode */}
                       <td className="p-4">
                         <span className="px-3 py-1 rounded-xl text-xs font-mono font-bold bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-white border border-slate-200 dark:border-slate-700 inline-block shadow-2xs">
-                          {item.pincode}
+                          {toRenderableText(item.pincode, '-')}
                         </span>
                       </td>
 
@@ -467,7 +658,7 @@ export default function CourierPincodesTab({ courier }: CourierPincodesTabProps)
 
                       {/* Expected Delivery */}
                       <td className="p-4 text-center font-bold text-slate-700 dark:text-slate-300">
-                        {item.expectedDeliveryDays ? `${item.expectedDeliveryDays} Days` : 'Standard'}
+                        {item.expectedDeliveryDays != null && typeof item.expectedDeliveryDays !== 'object' ? `${item.expectedDeliveryDays} Days` : 'Standard'}
                       </td>
 
                       {/* Status */}
@@ -554,14 +745,17 @@ export default function CourierPincodesTab({ courier }: CourierPincodesTabProps)
         onClose={() => setAddModalOpen(false)}
         onSuccess={fetchPincodes}
         courier={courier}
-        services={services}
+        services={activeServices.length > 0 ? activeServices : services}
         pincodeToEdit={editingPincode}
       />
 
       <PincodeBulkUploadModal
         isOpen={uploadModalOpen}
         onClose={() => setUploadModalOpen(false)}
-        onSuccess={fetchPincodes}
+        onSuccess={() => {
+          setCurrentPage(1);
+          fetchPincodes();
+        }}
         courier={courier}
       />
 

@@ -94,7 +94,7 @@ export default function ChangePasswordScreen() {
     setErrors({});
     setLoading(true);
     try {
-      await axiosInstance.post('https://v2.lakeetech.com/auth/change-password', {
+      await axiosInstance.post('/auth/change-password', {
         phone: phoneNumber,
         oldPassword,
         newPassword,

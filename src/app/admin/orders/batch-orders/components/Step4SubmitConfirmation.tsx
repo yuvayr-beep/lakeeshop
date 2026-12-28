@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { CheckCircle, AlertTriangle, Loader2, ArrowLeft, Send } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { CheckCircle, AlertTriangle, Loader2, ArrowLeft, Send, FileSpreadsheet } from 'lucide-react';
 import { batchOrderService } from '@/services/batchOrder.service';
 import { BatchSummaryData } from '@/types/batchOrder';
 import { DeleteBatchModal } from './DeleteBatchModal';
@@ -26,6 +27,7 @@ export const Step4SubmitConfirmation: React.FC<Step4SubmitConfirmationProps> = (
   onAbort,
   onFinishSuccess,
 }) => {
+  const router = useRouter();
   const [summary, setSummary] = useState<BatchSummaryData | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [submitting, setSubmitting] = useState<boolean>(false);
@@ -76,6 +78,11 @@ export const Step4SubmitConfirmation: React.FC<Step4SubmitConfirmationProps> = (
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleRedirectToBatchOrderFile = () => {
+    onFinishSuccess();
+    router.push('/admin/orders/reports/order-detail');
   };
 
   const passRows = summary?.passRows ?? summary?.totalRows ?? 0;
@@ -138,10 +145,20 @@ export const Step4SubmitConfirmation: React.FC<Step4SubmitConfirmationProps> = (
             </div>
           </div>
 
-          <div className="pt-4 flex justify-center">
+          <div className="pt-4 flex flex-wrap items-center justify-center gap-3">
             <button
+              type="button"
+              onClick={handleRedirectToBatchOrderFile}
+              className="inline-flex items-center gap-2 rounded-xl bg-blue-600 hover:bg-blue-700 active:bg-blue-800 px-8 py-3 text-xs font-bold text-white shadow-md hover:shadow-lg transition-all cursor-pointer"
+            >
+              <FileSpreadsheet className="h-4 w-4" />
+              Batch Order File
+            </button>
+
+            <button
+              type="button"
               onClick={onFinishSuccess}
-              className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-8 py-3 text-xs font-bold text-white shadow-md hover:bg-emerald-700 transition-colors"
+              className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 px-8 py-3 text-xs font-bold text-white shadow-md hover:shadow-lg transition-all cursor-pointer"
             >
               <CheckCircle className="h-4 w-4" />
               Done & Return to Upload List

@@ -127,7 +127,7 @@ export default function BlacklistModal({ open, onClose, onSuccess, customer }: B
               <ShieldAlert size={20} />
             </div>
             <div>
-              <h3 className="text-base font-bold text-slate-850 dark:text-white">
+              <h3 className="text-base font-bold text-slate-800 dark:text-white">
                 {isEdit ? 'Edit Customer Blacklist Entry' : 'Add Customer to Blacklist'}
               </h3>
               <p className="text-xs text-slate-400">

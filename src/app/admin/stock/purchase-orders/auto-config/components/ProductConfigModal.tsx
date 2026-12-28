@@ -3,6 +3,10 @@ import React, { useState, useEffect, useRef } from 'react';
 import { X, Loader2, Save, Sparkles, Search } from 'lucide-react';
 import axiosInstance from '@/lib/axios';
 import { toast } from 'sonner';
+import {
+  ensureProductCatalogLoaded,
+  searchCatalogProductsFlexible,
+} from '@/lib/productCatalogSearch';
 
 interface Product {
   id: number;
@@ -94,31 +98,43 @@ export default function ProductConfigModal({ open, onClose, onSuccess, config }:
     }
   }, [open, config]);
 
-  // Debounced product search
+  // Debounced product search (min 3 chars, case-insensitive, multi-keyword)
+  useEffect(() => {
+    if (open) {
+      ensureProductCatalogLoaded().catch(() => {});
+    }
+  }, [open]);
+
   useEffect(() => {
     if (!open || isEdit) return;
-    if (productSearch.trim().length < 2 || productId) {
+    const queryStr = productSearch.trim();
+    if (queryStr.length < 3 || productId) {
       setProductList([]);
+      setLoadingProducts(false);
       return;
     }
 
-    const delayDebounce = setTimeout(() => {
+    let cancelled = false;
+    const delayDebounce = setTimeout(async () => {
       setLoadingProducts(true);
-      const isSku = /^[A-Z0-9]+-[A-Z0-9]+-[A-Z0-9]+-[A-Z0-9]+$/i.test(productSearch);
-      const url = isSku 
-        ? `/prod/products?sku=${encodeURIComponent(productSearch.trim())}` 
-        : `/prod/products?name=${encodeURIComponent(productSearch.trim())}`;
-      
-      axiosInstance
-        .get(url, { headers: { Accept: 'application/x-ndjson' } })
-        .then(({ data }) => {
-          setProductList(parseNdjson(data));
-        })
-        .catch((err) => console.error('Failed to search products:', err))
-        .finally(() => setLoadingProducts(false));
-    }, 450);
+      try {
+        const items = (await searchCatalogProductsFlexible(queryStr, {
+          minLength: 3,
+          limit: 150,
+        })) as Product[];
+        if (!cancelled) setProductList(items);
+      } catch (err) {
+        console.error('Failed to search products:', err);
+        if (!cancelled) setProductList([]);
+      } finally {
+        if (!cancelled) setLoadingProducts(false);
+      }
+    }, 250);
 
-    return () => clearTimeout(delayDebounce);
+    return () => {
+      cancelled = true;
+      clearTimeout(delayDebounce);
+    };
   }, [productSearch, productId, open, isEdit]);
 
   const handleProductSelect = (prod: Product) => {
@@ -172,7 +188,7 @@ export default function ProductConfigModal({ open, onClose, onSuccess, config }:
       <div className="relative bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-xl flex flex-col max-h-[90vh] border border-slate-200 dark:border-slate-800 animate-in fade-in zoom-in-95 duration-200 overflow-hidden">
         
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-150 dark:border-slate-800 flex-shrink-0">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex-shrink-0">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-blue-500/10 flex items-center justify-center text-blue-600 dark:text-blue-400">
               <Sparkles size={18} />
@@ -199,7 +215,7 @@ export default function ProductConfigModal({ open, onClose, onSuccess, config }:
           
           {/* Product Selection */}
           <div className="relative" ref={containerRef}>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-350 mb-1.5">
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
               Product <span className="text-red-500">*</span>
             </label>
             <div className="relative">
@@ -254,7 +270,7 @@ export default function ProductConfigModal({ open, onClose, onSuccess, config }:
           {/* Parameters */}
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-350 mb-1.5">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                 Historical Days
               </label>
               <input
@@ -267,7 +283,7 @@ export default function ProductConfigModal({ open, onClose, onSuccess, config }:
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-350 mb-1.5">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                 Recent Days
               </label>
               <input
@@ -284,12 +300,12 @@ export default function ProductConfigModal({ open, onClose, onSuccess, config }:
         </form>
 
         {/* Footer Actions */}
-        <div className="px-6 py-4 bg-slate-50 dark:bg-slate-900/50 border-t border-slate-150 dark:border-slate-800 flex items-center justify-end gap-3 flex-shrink-0">
+        <div className="px-6 py-4 bg-slate-50 dark:bg-slate-900/50 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-3 flex-shrink-0">
           <button
             type="button"
             disabled={saving}
             onClick={onClose}
-            className="px-4 py-2 text-xs font-semibold border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-all text-slate-600 dark:text-slate-350 disabled:opacity-50"
+            className="px-4 py-2 text-xs font-semibold border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-all text-slate-600 dark:text-slate-300 disabled:opacity-50"
           >
             Cancel
           </button>

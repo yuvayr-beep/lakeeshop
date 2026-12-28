@@ -3,6 +3,10 @@ import React, { useState, useEffect, useRef } from 'react';
 import { X, Upload, Download, FileText, Check, AlertCircle, RefreshCw, CheckSquare, Square, Info, Search } from 'lucide-react';
 import axiosInstance from '@/lib/axios';
 import { toast } from 'sonner';
+import {
+  formatProductDescriptionPair,
+  needsDescriptionFormatting,
+} from '@/lib/descriptionFormatter';
 
 interface ProductImportModalProps {
   open: boolean;
@@ -58,6 +62,14 @@ export default function ProductImportModal({
   const [uploading, setUploading] = useState(false);
   const [results, setResults] = useState<any[] | null>(null);
   const [resultsFilter, setResultsFilter] = useState<'all' | 'failed' | 'success'>('failed');
+  const [uploadCompletion, setUploadCompletion] = useState<{
+    fileName: string;
+    modeTitle: string;
+    successCount: number;
+    failCount: number;
+    totalCount: number;
+  } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Custom edit template fields
   const [fields, setFields] = useState<string[]>([]);
@@ -67,11 +79,20 @@ export default function ProductImportModal({
   const [prepopulateType, setPrepopulateType] = useState<'with-data' | 'without-data'>('with-data');
   const [skuInputText, setSkuInputText] = useState('');
   const [fieldSearchQuery, setFieldSearchQuery] = useState('');
+  const [autoFormatDescriptions, setAutoFormatDescriptions] = useState(true);
+
+  const clearSelectedFile = () => {
+    setSelectedFile(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
 
   useEffect(() => {
     setMode(initialMode);
-    setSelectedFile(null);
+    clearSelectedFile();
     setResults(null);
+    setUploadCompletion(null);
     setResultsFilter('failed');
     setPrepopulateType('with-data');
     setSkuInputText('');
@@ -153,6 +174,7 @@ export default function ProductImportModal({
       const extension = file.name.split('.').pop()?.toLowerCase();
       if (extension === 'xlsx' || extension === 'xls') {
         setSelectedFile(file);
+        setUploadCompletion(null);
       } else {
         toast.error('Invalid file type. Please upload an Excel file (.xlsx or .xls)');
       }
@@ -275,13 +297,81 @@ export default function ProductImportModal({
   // Submit excel file upload
   const handleUpload = async () => {
     if (!selectedFile) return;
+    const uploadedFileName = selectedFile.name;
+    const config = MODE_CONFIG[mode];
     setUploading(true);
     setResults(null);
+    setUploadCompletion(null);
     const toastId = toast.loading('Uploading template data...');
     try {
-      const config = MODE_CONFIG[mode];
+      let fileToUpload: File = selectedFile;
+      let autoFormattedRowCount = 0;
+
+      if ((mode === 'create' || mode === 'edit') && autoFormatDescriptions) {
+        try {
+          const XLSX = await loadSheetJS();
+          const buffer = await selectedFile.arrayBuffer();
+          const wb = XLSX.read(buffer, { type: 'array' });
+          const firstSheetName = wb.SheetNames?.[0];
+          const ws = firstSheetName ? wb.Sheets[firstSheetName] : null;
+          if (ws && ws['!ref']) {
+            const range = XLSX.utils.decode_range(ws['!ref']);
+            let plainCol = -1;
+            let htmlCol = -1;
+            for (let c = range.s.c; c <= range.e.c; c++) {
+              const headerCell = ws[XLSX.utils.encode_cell({ r: range.s.r, c })];
+              const headerNorm = String(headerCell?.v ?? '')
+                .trim()
+                .toLowerCase()
+                .replace(/[\s_-]+/g, '');
+              if (headerNorm === 'longdescription') plainCol = c;
+              else if (headerNorm === 'longdescriptionhtml') htmlCol = c;
+            }
+
+            if (plainCol >= 0 || htmlCol >= 0) {
+              for (let r = range.s.r + 1; r <= range.e.r; r++) {
+                const plainRef = plainCol >= 0 ? XLSX.utils.encode_cell({ r, c: plainCol }) : '';
+                const htmlRef = htmlCol >= 0 ? XLSX.utils.encode_cell({ r, c: htmlCol }) : '';
+                const rawPlain = plainRef && ws[plainRef]?.v !== undefined ? String(ws[plainRef].v) : '';
+                const rawHtml = htmlRef && ws[htmlRef]?.v !== undefined ? String(ws[htmlRef].v) : '';
+
+                if (needsDescriptionFormatting(rawPlain, rawHtml)) {
+                  const formatted = formatProductDescriptionPair(rawPlain, rawHtml);
+                  if (formatted.changed) {
+                    if (plainCol >= 0 && formatted.longDescription) {
+                      ws[plainRef] = { t: 's', v: formatted.longDescription.replace(/\n/g, '\r\n') };
+                    }
+                    if (htmlCol >= 0 && formatted.longDescriptionHtml) {
+                      ws[htmlRef] = { t: 's', v: formatted.longDescriptionHtml };
+                    }
+                    autoFormattedRowCount++;
+                  }
+                }
+              }
+
+              if (autoFormattedRowCount > 0) {
+                const updatedOut = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+                fileToUpload = new File([updatedOut], selectedFile.name, {
+                  type:
+                    selectedFile.type ||
+                    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                });
+              }
+            }
+          }
+        } catch (prepErr) {
+          console.warn('Skipped pre-upload description auto-formatting:', prepErr);
+        }
+      }
+
+      if (autoFormattedRowCount > 0) {
+        toast.info(
+          `Auto-formatted descriptions for ${autoFormattedRowCount} spreadsheet row(s) before upload.`
+        );
+      }
+
       const formData = new FormData();
-      formData.append('file', selectedFile);
+      formData.append('file', fileToUpload);
 
       const response = await axiosInstance.post(config.uploadUrl, formData, {
         headers: {
@@ -300,6 +390,14 @@ export default function ProductImportModal({
       const successCount = parsedLines.filter((x) => x.success).length;
       const failCount = parsedLines.filter((x) => !x.success).length;
       setResultsFilter(failCount > 0 ? 'failed' : 'all');
+      setUploadCompletion({
+        fileName: uploadedFileName,
+        modeTitle: config.title,
+        successCount,
+        failCount,
+        totalCount: parsedLines.length,
+      });
+      clearSelectedFile();
 
       if (successCount > 0 && failCount === 0) {
         toast.success(`Successfully processed ${successCount} rows!`, { id: toastId });
@@ -321,8 +419,17 @@ export default function ProductImportModal({
 
       if (parsedFromErr.length > 0) {
         setResults(parsedFromErr);
+        const successCount = parsedFromErr.filter((x) => x.success).length;
         const failCount = parsedFromErr.filter((x) => !x.success).length;
         setResultsFilter('failed');
+        setUploadCompletion({
+          fileName: uploadedFileName,
+          modeTitle: config.title,
+          successCount,
+          failCount,
+          totalCount: parsedFromErr.length,
+        });
+        clearSelectedFile();
         toast.error(`Upload completed with ${failCount} failed rows. Download the failed list below.`, { id: toastId });
       } else {
         const errorMsg = typeof errData === 'string' && errData.length < 200
@@ -515,13 +622,14 @@ export default function ProductImportModal({
                     type="button"
                     onClick={() => {
                       setMode(m);
-                      setSelectedFile(null);
+                      clearSelectedFile();
                       setResults(null);
+                      setUploadCompletion(null);
                     }}
                     className={`w-full text-left px-3.5 py-2.5 text-xs font-bold rounded-xl transition-all border flex items-center justify-between ${
                       mode === m
                         ? 'bg-blue-50 dark:bg-blue-950/20 border-blue-200 dark:border-blue-800/80 text-blue-700 dark:text-blue-400'
-                        : 'bg-slate-50 dark:bg-slate-900 border-slate-200/60 dark:border-slate-800 text-slate-650 dark:text-slate-350 hover:bg-slate-100'
+                        : 'bg-slate-50 dark:bg-slate-900 border-slate-200/60 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100'
                     }`}
                   >
                     <span>{MODE_CONFIG[m].title}</span>
@@ -544,7 +652,7 @@ export default function ProductImportModal({
 
             {/* Template Downloader */}
             <div className="p-4 bg-slate-50 dark:bg-slate-950/20 rounded-xl border border-slate-200/60 dark:border-slate-800/60 text-xs space-y-3">
-              <span className="font-bold text-slate-600 dark:text-slate-350 block">Template Generation</span>
+              <span className="font-bold text-slate-600 dark:text-slate-300 block">Template Generation</span>
               {mode !== 'edit' ? (
                 <button
                   type="button"
@@ -576,6 +684,54 @@ export default function ProductImportModal({
 
           {/* Right panel: Results Output OR Configuration & Upload Zone */}
           <div className="flex-1 flex flex-col space-y-4">
+            {/* Upload Completed Message Banner */}
+            {uploadCompletion && (
+              <div
+                className={`rounded-xl border px-4 py-3 flex items-start gap-3 text-xs animate-in fade-in ${
+                  uploadCompletion.failCount === 0 && uploadCompletion.successCount > 0
+                    ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/70 text-emerald-800 dark:text-emerald-300'
+                    : uploadCompletion.successCount > 0
+                      ? 'bg-amber-50 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800/70 text-amber-800 dark:text-amber-300'
+                      : 'bg-red-50 dark:bg-red-950/30 border-red-200 dark:border-red-800/70 text-red-800 dark:text-red-300'
+                }`}
+              >
+                <div className="mt-0.5 flex-shrink-0">
+                  {uploadCompletion.failCount === 0 && uploadCompletion.successCount > 0 ? (
+                    <Check size={16} className="text-emerald-600 dark:text-emerald-400" />
+                  ) : (
+                    <AlertCircle
+                      size={16}
+                      className={
+                        uploadCompletion.successCount > 0
+                          ? 'text-amber-600 dark:text-amber-400'
+                          : 'text-red-600 dark:text-red-400'
+                      }
+                    />
+                  )}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="font-bold text-xs">
+                    {uploadCompletion.failCount === 0 && uploadCompletion.successCount > 0
+                      ? 'Upload Completed'
+                      : uploadCompletion.successCount > 0
+                        ? 'Upload Completed with Errors'
+                        : 'Upload Completed — Failed'}
+                  </p>
+                  <p className="text-[11px] opacity-90 mt-0.5 break-all">
+                    <span className="font-semibold">{uploadCompletion.fileName}</span> (
+                    {uploadCompletion.modeTitle}) &mdash;{' '}
+                    {uploadCompletion.failCount === 0 && uploadCompletion.successCount > 0
+                      ? `All ${uploadCompletion.successCount} rows processed successfully.`
+                      : uploadCompletion.successCount > 0
+                        ? `${uploadCompletion.successCount} succeeded, ${uploadCompletion.failCount} failed out of ${uploadCompletion.totalCount} rows.`
+                        : uploadCompletion.totalCount > 0
+                          ? `${uploadCompletion.failCount} of ${uploadCompletion.totalCount} rows failed.`
+                          : 'No rows were processed from this file.'}
+                  </p>
+                </div>
+              </div>
+            )}
+
             {/* Results output list (Displayed prominently at the TOP when results exist) */}
             {results && (
               <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden bg-white dark:bg-slate-900 flex flex-col shadow-sm">
@@ -616,7 +772,7 @@ export default function ProductImportModal({
                 </div>
 
                 {/* Filter Sub-Tabs */}
-                <div className="px-3.5 py-2 bg-slate-100/70 dark:bg-slate-850/60 border-b border-slate-200 dark:border-slate-800 flex items-center gap-2 text-xs">
+                <div className="px-3.5 py-2 bg-slate-100/70 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 flex items-center gap-2 text-xs">
                   <span className="text-slate-500 font-medium text-[11px] mr-1">Filter View:</span>
                   <button
                     type="button"
@@ -715,12 +871,12 @@ export default function ProductImportModal({
               <div className="space-y-4">
                 {/* Prepopulate Settings & SKU Filter */}
                 <div className="border border-slate-200 dark:border-slate-800 rounded-xl p-4 bg-white dark:bg-slate-900 space-y-3">
-                  <span className="text-xs font-bold text-slate-750 dark:text-slate-250 block">
+                  <span className="text-xs font-bold text-slate-700 dark:text-slate-200 block">
                     Prepopulate Settings
                   </span>
                   
                   <div className="flex items-center gap-6">
-                    <label className="flex items-center gap-2 cursor-pointer text-xs font-semibold text-slate-700 dark:text-slate-350">
+                    <label className="flex items-center gap-2 cursor-pointer text-xs font-semibold text-slate-700 dark:text-slate-300">
                       <input
                         type="radio"
                         name="prepopulateType"
@@ -733,7 +889,7 @@ export default function ProductImportModal({
                       <span>With Data</span>
                     </label>
 
-                    <label className="flex items-center gap-2 cursor-pointer text-xs font-semibold text-slate-700 dark:text-slate-350">
+                    <label className="flex items-center gap-2 cursor-pointer text-xs font-semibold text-slate-700 dark:text-slate-300">
                       <input
                         type="radio"
                         name="prepopulateType"
@@ -816,7 +972,7 @@ export default function ProductImportModal({
                       <span>No fields matching &quot;{fieldSearchQuery}&quot;</span>
                     </div>
                   ) : (
-                    <div className="grid grid-cols-2 md:grid-cols-3 gap-2 max-h-[160px] overflow-y-auto scrollbar-thin pr-1 text-slate-750 dark:text-slate-300">
+                    <div className="grid grid-cols-2 md:grid-cols-3 gap-2 max-h-[160px] overflow-y-auto scrollbar-thin pr-1 text-slate-700 dark:text-slate-300">
                       {filteredFields.map((field) => {
                         const isSelected = selectedFields.includes(field);
                         return (
@@ -824,7 +980,7 @@ export default function ProductImportModal({
                             key={field}
                             type="button"
                             onClick={() => toggleField(field)}
-                            className="flex items-center gap-1.5 text-left p-1 hover:bg-slate-50 dark:hover:bg-slate-850 rounded text-[11px] font-medium transition-colors"
+                            className="flex items-center gap-1.5 text-left p-1 hover:bg-slate-50 dark:hover:bg-slate-800 rounded text-[11px] font-medium transition-colors"
                           >
                             {isSelected ? (
                               <CheckSquare size={13} className="text-blue-600 flex-shrink-0" />
@@ -841,12 +997,33 @@ export default function ProductImportModal({
             </div>
             )}
 
+            {/* Auto-format descriptions toggle (create/edit modes) */}
+            {(mode === 'create' || mode === 'edit') && (
+              <label className="flex items-start gap-2.5 p-3 rounded-xl border border-indigo-200/70 dark:border-indigo-900/50 bg-indigo-50/50 dark:bg-indigo-950/20 text-xs cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={autoFormatDescriptions}
+                  onChange={(e) => setAutoFormatDescriptions(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                />
+                <div>
+                  <span className="font-bold text-slate-800 dark:text-slate-200 block">
+                    Auto-format unformatted descriptions &amp; generate HTML before upload
+                  </span>
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Converts plain headings &amp; bullet points in <code>longDescription</code> into
+                    structured <code>longDescriptionHtml</code> and preserves clean line breaks.
+                  </span>
+                </div>
+              </label>
+            )}
+
             {/* Drag & Drop File Zone */}
             <div
               className={`flex-1 min-h-[180px] border-2 border-dashed rounded-2xl p-6 transition-all flex flex-col items-center justify-center text-center ${
                 dragActive
                   ? 'border-blue-500 bg-blue-50/20 dark:bg-blue-950/10'
-                  : 'border-slate-205 dark:border-slate-800 bg-slate-50/20 dark:bg-slate-950/5'
+                  : 'border-slate-200 dark:border-slate-800 bg-slate-50/20 dark:bg-slate-950/5'
               }`}
               onDragEnter={handleDrag}
               onDragLeave={handleDrag}
@@ -872,12 +1049,14 @@ export default function ProductImportModal({
                   </p>
                 </div>
                 <input
+                  ref={fileInputRef}
                   type="file"
                   accept=".xls,.xlsx"
                   className="hidden"
                   onChange={(e) => {
                     if (e.target.files && e.target.files[0]) {
                       setSelectedFile(e.target.files[0]);
+                      setUploadCompletion(null);
                     }
                   }}
                 />
@@ -888,7 +1067,7 @@ export default function ProductImportModal({
                 <div className="flex items-center gap-3 mt-5">
                   <button
                     type="button"
-                    onClick={() => setSelectedFile(null)}
+                    onClick={clearSelectedFile}
                     className="px-4 py-2 border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-500 hover:bg-slate-50 text-xs font-bold rounded-xl transition-all"
                   >
                     Remove File

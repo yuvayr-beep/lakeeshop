@@ -1,9 +1,25 @@
 'use client';
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
-  ArrowLeft, RefreshCw, Plus, Check, Slash, Edit, Trash2,
-  Sparkles, CheckSquare, Square, Inbox, FileText, History,
-  ChevronLeft, ChevronRight, Ban, Unlock, Upload
+  ArrowLeft,
+  RefreshCw,
+  Plus,
+  Check,
+  Slash,
+  Edit,
+  Trash2,
+  Sparkles,
+  CheckSquare,
+  Square,
+  Inbox,
+  FileText,
+  History,
+  ChevronLeft,
+  ChevronRight,
+  Ban,
+  Unlock,
+  Upload,
+  Download,
 } from 'lucide-react';
 import axiosInstance from '@/lib/axios';
 import { toast } from 'sonner';
@@ -11,6 +27,7 @@ import CourierProductShareModal from './CourierProductShareModal';
 import ReasonModal from './ReasonModal';
 import ConfirmDeleteModal from './ConfirmDeleteModal';
 import PriceChangeModal from './PriceChangeModal';
+import SupplierProductExportModal from './SupplierProductExportModal';
 
 interface Client {
   id: number;
@@ -76,6 +93,7 @@ export default function CourierProductSharingScreen({
 
   // Modals state
   const [shareModalOpen, setShareModalOpen] = useState(false);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
   const [editingShare, setEditingShare] = useState<any | null>(null);
   const [reasonModalOpen, setReasonModalOpen] = useState(false);
   const [blockingTarget, setBlockingTarget] = useState<'single' | 'bulk'>('single');
@@ -83,7 +101,9 @@ export default function CourierProductSharingScreen({
 
   // Excel Upload states
   const [showUploadArea, setShowUploadArea] = useState(false);
-  const [uploadMode, setUploadMode] = useState<'block' | 'unblock' | 'approve' | 'add' | 'priceChange'>('block');
+  const [uploadMode, setUploadMode] = useState<
+    'block' | 'unblock' | 'approve' | 'add' | 'priceChange'
+  >('block');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [uploadingExcel, setUploadingExcel] = useState(false);
   const [dragActive, setDragActive] = useState(false);
@@ -342,17 +362,17 @@ export default function CourierProductSharingScreen({
         maxCapacity: item.maxCapacity ?? 100,
       }));
       setAllClientShares(parsed);
-      resolveMissingIds(parsed);
+      // resolveMissingIds(parsed);
     } catch (err) {
       console.error('Failed to load supplier shares for dropdown', err);
     }
   }, [client.id]);
 
   useEffect(() => {
-    if (client.id) {
+    if (client.id && (mainTab === 'price' || priceChangeModalOpen)) {
       fetchAllClientShares();
     }
-  }, [client.id, fetchAllClientShares]);
+  }, [client.id, mainTab, priceChangeModalOpen, fetchAllClientShares]);
 
   // Selection helpers
   const handleSelectAll = (checked: boolean) => {
@@ -367,7 +387,8 @@ export default function CourierProductSharingScreen({
     setSelectedIds((prev) => (checked ? [...prev, id] : prev.filter((sid) => sid !== id)));
   };
 
-  const isAllSelected = shares.length > 0 && shares.every((s) => selectedIds.includes(s.clientShareId));
+  const isAllSelected =
+    shares.length > 0 && shares.every((s) => selectedIds.includes(s.clientShareId));
 
   // Single Approve action
   const handleSingleApprove = async (shareId: number) => {
@@ -408,8 +429,11 @@ export default function CourierProductSharingScreen({
 
   // Helper: Construct block item payload
   const getBlockItemPayload = (shareId: number, blockVal: boolean, reasonVal: string) => {
-    const shareItem = shares.find(s => s.clientShareId === shareId) || allClientShares.find(s => s.clientShareId === shareId);
-    const sku = shareItem?.supplierSkuCode || shareItem?.clientSkuCode || skuCache[shareItem?.skuId] || '';
+    const shareItem =
+      shares.find((s) => s.clientShareId === shareId) ||
+      allClientShares.find((s) => s.clientShareId === shareId);
+    const sku =
+      shareItem?.supplierSkuCode || shareItem?.clientSkuCode || skuCache[shareItem?.skuId] || '';
     return {
       supplierShareId: shareId,
       supplierId: client.id,
@@ -446,12 +470,21 @@ export default function CourierProductSharingScreen({
 
   // Unblock action (Single / Bulk)
   const handleUnblock = async (shareIds: number[]) => {
-    const toastId = toast.loading(shareIds.length === 1 ? 'Unblocking product share...' : `Unblocking ${shareIds.length} product shares...`);
+    const toastId = toast.loading(
+      shareIds.length === 1
+        ? 'Unblocking product share...'
+        : `Unblocking ${shareIds.length} product shares...`
+    );
     const payload = shareIds.map((id) => getBlockItemPayload(id, false, 'Unblocked'));
 
     try {
       await axiosInstance.post('/prod/supplier-product-share/block', payload);
-      toast.success(shareIds.length === 1 ? 'Product share unblocked successfully!' : 'Selected product shares unblocked successfully!', { id: toastId });
+      toast.success(
+        shareIds.length === 1
+          ? 'Product share unblocked successfully!'
+          : 'Selected product shares unblocked successfully!',
+        { id: toastId }
+      );
       setSelectedIds([]);
       fetchShares();
     } catch (err) {
@@ -472,13 +505,25 @@ export default function CourierProductSharingScreen({
   // Confirm Delete Action
   const handleDeleteConfirm = async () => {
     setDeleteConfirmOpen(false);
-    const idsToDelete = deleteTarget === 'single' && singleDeleteId !== null ? [singleDeleteId] : selectedIds;
+    const idsToDelete =
+      deleteTarget === 'single' && singleDeleteId !== null ? [singleDeleteId] : selectedIds;
     if (idsToDelete.length === 0) return;
 
-    const toastId = toast.loading(idsToDelete.length === 1 ? 'Deactivating share...' : `Deactivating ${idsToDelete.length} shares...`);
+    const toastId = toast.loading(
+      idsToDelete.length === 1
+        ? 'Deactivating share...'
+        : `Deactivating ${idsToDelete.length} shares...`
+    );
     try {
-      await Promise.all(idsToDelete.map((id) => axiosInstance.delete(`/prod/supplier-product-share/${id}`)));
-      toast.success(idsToDelete.length === 1 ? 'Product Share deactivated successfully!' : 'Selected Product Shares deactivated successfully!', { id: toastId });
+      await Promise.all(
+        idsToDelete.map((id) => axiosInstance.delete(`/prod/supplier-product-share/${id}`))
+      );
+      toast.success(
+        idsToDelete.length === 1
+          ? 'Product Share deactivated successfully!'
+          : 'Selected Product Shares deactivated successfully!',
+        { id: toastId }
+      );
       setSelectedIds([]);
       setSingleDeleteId(null);
       fetchShares();
@@ -492,13 +537,14 @@ export default function CourierProductSharingScreen({
   const handleDownloadSample = async () => {
     const toastId = toast.loading('Downloading template...');
     try {
-      const endpoint = uploadMode === 'add'
-        ? '/prod/supplier-product-share/addition-template'
-        : uploadMode === 'approve'
-          ? '/prod/supplier-product-share/approve/template'
-          : uploadMode === 'priceChange'
-            ? '/prod/supplier-product-share/price-change/template'
-            : '/prod/supplier-product-share/block/template';
+      const endpoint =
+        uploadMode === 'add'
+          ? '/prod/supplier-product-share/addition-template'
+          : uploadMode === 'approve'
+            ? '/prod/supplier-product-share/approve/template'
+            : uploadMode === 'priceChange'
+              ? '/prod/supplier-product-share/price-change/template'
+              : '/prod/supplier-product-share/block/template';
 
       const response = await axiosInstance.get(endpoint, {
         responseType: 'blob',
@@ -507,20 +553,23 @@ export default function CourierProductSharingScreen({
         },
       });
 
-      const blob = new Blob([response.data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      const blob = new Blob([response.data], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
 
-      const filename = uploadMode === 'add'
-        ? `supplier_share_addition_template_${Date.now()}.xlsx`
-        : uploadMode === 'approve'
-          ? `supplier_share_approve_template_${Date.now()}.xlsx`
-          : uploadMode === 'priceChange'
-            ? `supplier_share_price_change_template_${Date.now()}.xlsx`
-            : `supplier_share_block_template_${Date.now()}.xlsx`;
+      const filename =
+        uploadMode === 'add'
+          ? `supplier_share_addition_template_${Date.now()}.xlsx`
+          : uploadMode === 'approve'
+            ? `supplier_share_approve_template_${Date.now()}.xlsx`
+            : uploadMode === 'priceChange'
+              ? `supplier_share_price_change_template_${Date.now()}.xlsx`
+              : `supplier_share_block_template_${Date.now()}.xlsx`;
 
-      link.setAttribute("download", filename);
+      link.setAttribute('download', filename);
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
@@ -536,9 +585,9 @@ export default function CourierProductSharingScreen({
   const handleDrag = (e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    if (e.type === "dragenter" || e.type === "dragover") {
+    if (e.type === 'dragenter' || e.type === 'dragover') {
       setDragActive(true);
-    } else if (e.type === "dragleave") {
+    } else if (e.type === 'dragleave') {
       setDragActive(false);
     }
   };
@@ -567,13 +616,14 @@ export default function CourierProductSharingScreen({
     const formData = new FormData();
     formData.append('file', selectedFile);
 
-    const endpoint = uploadMode === 'add'
-      ? '/prod/supplier-product-share/upload'
-      : uploadMode === 'approve'
-        ? '/prod/supplier-product-share/approve/upload'
-        : uploadMode === 'priceChange'
-          ? '/prod/supplier-product-share/price-change/upload'
-          : '/prod/supplier-product-share/block/upload';
+    const endpoint =
+      uploadMode === 'add'
+        ? '/prod/supplier-product-share/upload'
+        : uploadMode === 'approve'
+          ? '/prod/supplier-product-share/approve/upload'
+          : uploadMode === 'priceChange'
+            ? '/prod/supplier-product-share/price-change/upload'
+            : '/prod/supplier-product-share/block/upload';
 
     console.log(`--- POST ${endpoint} Request ---`);
     console.log('Endpoint:', endpoint);
@@ -665,9 +715,13 @@ export default function CourierProductSharingScreen({
         </button>
         <div>
           <div className="flex items-center gap-2">
-            <span className="text-xs text-slate-400 dark:text-slate-505 font-medium">Supplier Product Sharing</span>
-            <span className="text-slate-350 dark:text-slate-650 text-xs">&gt;</span>
-            <span className="text-xs text-blue-600 dark:text-blue-400 font-bold">{client.clientName}</span>
+            <span className="text-xs text-slate-400 dark:text-slate-500 font-medium">
+              Supplier Product Sharing
+            </span>
+            <span className="text-slate-300 dark:text-slate-600 text-xs">&gt;</span>
+            <span className="text-xs text-blue-600 dark:text-blue-400 font-bold">
+              {client.clientName}
+            </span>
           </div>
           <h1 className="text-lg font-bold text-slate-800 dark:text-white mt-0.5">
             {client.clientName} ({client.clientCode})
@@ -676,37 +730,52 @@ export default function CourierProductSharingScreen({
       </div>
 
       {/* Main Tabs */}
-      <div className="flex border-b border-slate-200 dark:border-slate-800">
-        <button
-          onClick={() => setMainTab('shared')}
-          className={`flex items-center gap-2 px-5 py-3 text-xs font-bold transition-all border-b-2 -mb-px ${mainTab === 'shared'
-            ? 'border-blue-600 text-blue-600 dark:text-blue-400'
-            : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800'
+      <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800">
+        <div className="flex items-center">
+          <button
+            onClick={() => setMainTab('shared')}
+            className={`flex items-center gap-2 px-5 py-3 text-xs font-bold transition-all border-b-2 -mb-px ${
+              mainTab === 'shared'
+                ? 'border-blue-600 text-blue-600 dark:text-blue-400'
+                : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800'
             }`}
-        >
-          <FileText size={14} />
-          Shared Product Details
-        </button>
-        <button
-          onClick={() => setMainTab('price')}
-          className={`flex items-center gap-2 px-5 py-3 text-xs font-bold transition-all border-b-2 -mb-px ${mainTab === 'price'
-            ? 'border-blue-600 text-blue-600 dark:text-blue-400'
-            : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800'
+          >
+            <FileText size={14} />
+            Shared Product Details
+          </button>
+          <button
+            onClick={() => setMainTab('price')}
+            className={`flex items-center gap-2 px-5 py-3 text-xs font-bold transition-all border-b-2 -mb-px ${
+              mainTab === 'price'
+                ? 'border-blue-600 text-blue-600 dark:text-blue-400'
+                : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800'
             }`}
-        >
-          <History size={14} />
-          Price History
-        </button>
+          >
+            <History size={14} />
+            Price History
+          </button>
+        </div>
+
+        {/* Export Supplier Products Button */}
+        <div className="pb-1.5 pr-1">
+          <button
+            type="button"
+            onClick={() => setExportModalOpen(true)}
+            className="flex items-center gap-1.5 px-3.5 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all shadow-sm active:scale-95"
+            title="Export all shared products for this supplier"
+          >
+            <Download size={13} />
+            <span>Export Supplier Products</span>
+          </button>
+        </div>
       </div>
 
       {mainTab === 'shared' ? (
         <div className="flex-1 flex flex-col min-h-0 space-y-3 overflow-hidden">
-
           {/* Sub tabs and top Actions */}
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-
             {/* Sub Tabs */}
-            <div className="inline-flex p-1 bg-slate-100 dark:bg-slate-850 rounded-xl space-x-1">
+            <div className="inline-flex p-1 bg-slate-100 dark:bg-slate-800 rounded-xl space-x-1">
               {(['DRAFT', 'APPROVED', 'BLOCKED'] as const).map((tab) => (
                 <button
                   key={tab}
@@ -714,10 +783,11 @@ export default function CourierProductSharingScreen({
                     setSubTab(tab);
                     setPage(0);
                   }}
-                  className={`px-4 py-2 text-[11px] font-bold rounded-lg transition-all ${subTab === tab
-                    ? 'bg-white dark:bg-slate-900 text-slate-800 dark:text-white shadow-sm'
-                    : 'text-slate-505 dark:text-slate-400 hover:text-slate-700'
-                    }`}
+                  className={`px-4 py-2 text-[11px] font-bold rounded-lg transition-all ${
+                    subTab === tab
+                      ? 'bg-white dark:bg-slate-900 text-slate-800 dark:text-white shadow-sm'
+                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-700'
+                  }`}
                 >
                   {tab}
                 </button>
@@ -776,10 +846,11 @@ export default function CourierProductSharingScreen({
                     setUploadMode('block');
                     setShowUploadArea(!showUploadArea || uploadMode !== 'block');
                   }}
-                  className={`flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-xl shadow-sm transition-all ${showUploadArea && uploadMode === 'block'
-                    ? 'bg-amber-600 text-white hover:bg-amber-700'
-                    : 'bg-amber-50 hover:bg-amber-100 dark:bg-amber-955/20 dark:hover:bg-amber-900/30 text-amber-600 dark:text-amber-400 border border-amber-250 dark:border-amber-900/50'
-                    }`}
+                  className={`flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-xl shadow-sm transition-all ${
+                    showUploadArea && uploadMode === 'block'
+                      ? 'bg-amber-600 text-white hover:bg-amber-700'
+                      : 'bg-amber-50 hover:bg-amber-100 dark:bg-amber-955/20 dark:hover:bg-amber-900/30 text-amber-600 dark:text-amber-400 border border-amber-250 dark:border-amber-900/50'
+                  }`}
                 >
                   <Upload size={13} />
                   Block
@@ -792,10 +863,11 @@ export default function CourierProductSharingScreen({
                     setUploadMode('unblock');
                     setShowUploadArea(!showUploadArea || uploadMode !== 'unblock');
                   }}
-                  className={`flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-xl shadow-sm transition-all ${showUploadArea && uploadMode === 'unblock'
-                    ? 'bg-emerald-600 text-white hover:bg-emerald-700'
-                    : 'bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-955/20 dark:hover:bg-emerald-900/30 text-emerald-600 dark:text-emerald-400 border border-emerald-250 dark:border-emerald-900/50'
-                    }`}
+                  className={`flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-xl shadow-sm transition-all ${
+                    showUploadArea && uploadMode === 'unblock'
+                      ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                      : 'bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-955/20 dark:hover:bg-emerald-900/30 text-emerald-600 dark:text-emerald-400 border border-emerald-250 dark:border-emerald-900/50'
+                  }`}
                 >
                   <Upload size={13} />
                   Unblock
@@ -808,10 +880,11 @@ export default function CourierProductSharingScreen({
                     setUploadMode('approve');
                     setShowUploadArea(!showUploadArea || uploadMode !== 'approve');
                   }}
-                  className={`flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-xl shadow-sm transition-all ${showUploadArea && uploadMode === 'approve'
-                    ? 'bg-blue-600 text-white hover:bg-blue-700'
-                    : 'bg-blue-50 hover:bg-blue-105 dark:bg-blue-955/20 dark:hover:bg-blue-900/30 text-blue-600 dark:text-blue-400 border border-blue-200 dark:border-blue-900/50'
-                    }`}
+                  className={`flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-xl shadow-sm transition-all ${
+                    showUploadArea && uploadMode === 'approve'
+                      ? 'bg-blue-600 text-white hover:bg-blue-700'
+                      : 'bg-blue-50 hover:bg-blue-105 dark:bg-blue-955/20 dark:hover:bg-blue-900/30 text-blue-600 dark:text-blue-400 border border-blue-200 dark:border-blue-900/50'
+                  }`}
                 >
                   <Upload size={13} />
                   Approve
@@ -824,10 +897,11 @@ export default function CourierProductSharingScreen({
                   setUploadMode('add');
                   setShowUploadArea(!showUploadArea || uploadMode !== 'add');
                 }}
-                className={`flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-xl shadow-sm transition-all ${showUploadArea && uploadMode === 'add'
-                  ? 'bg-indigo-600 text-white hover:bg-indigo-700'
-                  : 'bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/20 dark:hover:bg-indigo-900/30 text-indigo-650 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-900/50'
-                  }`}
+                className={`flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-xl shadow-sm transition-all ${
+                  showUploadArea && uploadMode === 'add'
+                    ? 'bg-indigo-600 text-white hover:bg-indigo-700'
+                    : 'bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/20 dark:hover:bg-indigo-900/30 text-indigo-650 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-900/50'
+                }`}
               >
                 <Upload size={13} />
                 Upload
@@ -849,7 +923,6 @@ export default function CourierProductSharingScreen({
                 Share
               </button>
             </div>
-
           </div>
 
           {/* Filters Bar */}
@@ -861,7 +934,7 @@ export default function CourierProductSharingScreen({
                 value={skuSearch}
                 onChange={(e) => setSkuSearch(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && handleApplyFilter()}
-                className="w-full pl-3.5 pr-3.5 py-2 text-xs bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-850 rounded-xl focus:outline-none focus:ring-1 focus:ring-blue-500 text-slate-700 dark:text-slate-200 placeholder-slate-400 dark:placeholder-slate-500 shadow-sm"
+                className="w-full pl-3.5 pr-3.5 py-2 text-xs bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl focus:outline-none focus:ring-1 focus:ring-blue-500 text-slate-700 dark:text-slate-200 placeholder-slate-400 dark:placeholder-slate-500 shadow-sm"
               />
             </div>
             <div className="flex-1 min-w-[200px] relative">
@@ -871,7 +944,7 @@ export default function CourierProductSharingScreen({
                 value={productNameSearch}
                 onChange={(e) => setProductNameSearch(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && handleApplyFilter()}
-                className="w-full pl-3.5 pr-3.5 py-2 text-xs bg-white dark:bg-slate-955 border border-slate-200 dark:border-slate-850 rounded-xl focus:outline-none focus:ring-1 focus:ring-blue-500 text-slate-700 dark:text-slate-200 placeholder-slate-400 dark:placeholder-slate-500 shadow-sm"
+                className="w-full pl-3.5 pr-3.5 py-2 text-xs bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl focus:outline-none focus:ring-1 focus:ring-blue-500 text-slate-700 dark:text-slate-200 placeholder-slate-400 dark:placeholder-slate-500 shadow-sm"
               />
             </div>
             <div className="flex items-center gap-2">
@@ -894,7 +967,7 @@ export default function CourierProductSharingScreen({
 
           {/* Upload Files Expandable Area */}
           {showUploadArea && (
-            <div className="bg-slate-50 dark:bg-slate-955/10 border-2 border-dashed border-slate-205 dark:border-slate-800 rounded-2xl p-6 transition-all animate-in slide-in-from-top-4 duration-300">
+            <div className="bg-slate-50 dark:bg-slate-950/10 border-2 border-dashed border-slate-200 dark:border-slate-800 rounded-2xl p-6 transition-all animate-in slide-in-from-top-4 duration-300">
               <div className="flex items-center justify-between mb-4">
                 <div>
                   <h3 className="text-sm font-bold text-slate-800 dark:text-white uppercase tracking-wider">
@@ -950,7 +1023,8 @@ export default function CourierProductSharingScreen({
                         <span className="text-blue-600 font-bold">{selectedFile.name}</span>
                       ) : (
                         <span>
-                          Drag your file here or <span className="text-blue-600 hover:underline">Browse</span>
+                          Drag your file here or{' '}
+                          <span className="text-blue-600 hover:underline">Browse</span>
                         </span>
                       )}
                     </p>
@@ -971,7 +1045,7 @@ export default function CourierProductSharingScreen({
                 <div className="flex items-center gap-3 mt-5">
                   <button
                     onClick={handleDownloadSample}
-                    className="flex items-center gap-1.5 bg-slate-105 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-750 text-slate-650 dark:text-slate-300 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-755 transition-colors shadow-sm"
+                    className="flex items-center gap-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 transition-colors shadow-sm"
                   >
                     <Upload size={12} className="rotate-180" />
                     Download Sample Excel
@@ -1005,15 +1079,15 @@ export default function CourierProductSharingScreen({
               </div>
             ) : shares.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-24 text-slate-400 px-4">
-                <Inbox size={44} className="text-slate-350 dark:text-slate-750 mb-3" />
+                <Inbox size={44} className="text-slate-300 dark:text-slate-700 mb-3" />
                 <p className="text-sm font-semibold">No shared products in {subTab}</p>
-                <p className="text-xs text-slate-505 mt-1">Start by clicking "Share" button.</p>
+                <p className="text-xs text-slate-500 mt-1">Start by clicking "Share" button.</p>
               </div>
             ) : (
               <div className="flex-1 overflow-auto scrollbar-thin">
                 <table className="w-full text-left border-collapse table-fixed min-w-[1400px]">
                   <thead>
-                    <tr className="border-b border-slate-150 dark:border-slate-800/80 bg-slate-50/50 dark:bg-slate-950/25">
+                    <tr className="border-b border-slate-200 dark:border-slate-800/80 bg-slate-50/50 dark:bg-slate-950/25">
                       <th className="w-12 py-3 px-4 text-center sticky left-0 z-20 bg-slate-50 dark:bg-slate-950">
                         <button
                           type="button"
@@ -1027,36 +1101,68 @@ export default function CourierProductSharingScreen({
                           )}
                         </button>
                       </th>
-                      <th className="w-40 py-3 px-4 text-xs font-bold uppercase tracking-wider text-slate-505 dark:text-slate-400 text-center sticky left-[48px] z-20 bg-slate-50 dark:bg-slate-950 border-r border-slate-200 dark:border-slate-800">Actions</th>
-                      <th className="w-16 py-3 px-3 text-xs font-bold uppercase tracking-wider text-slate-505 dark:text-slate-400 text-center">S.No</th>
-                      <th className="w-64 py-3 px-3 text-xs font-bold uppercase tracking-wider text-slate-505 dark:text-slate-400">Product Name</th>
-                      <th className="w-48 py-3 px-3 text-xs font-bold uppercase tracking-wider text-slate-505 dark:text-slate-400">SKU</th>
-                      <th className="w-40 py-3 px-3 text-xs font-bold uppercase tracking-wider text-slate-505 dark:text-slate-400">Price Type</th>
-                      <th className="w-44 py-3 px-3 text-xs font-bold uppercase tracking-wider text-slate-505 dark:text-slate-400">Supplier SKU</th>
-                      <th className="w-28 py-3 px-3 text-xs font-bold uppercase tracking-wider text-slate-505 dark:text-slate-400 text-right">Min Order Qty</th>
-                      <th className="w-28 py-3 px-3 text-xs font-bold uppercase tracking-wider text-slate-505 dark:text-slate-400 text-right">Max Capacity</th>
-                      <th className="w-24 py-3 px-3 text-xs font-bold uppercase tracking-wider text-slate-505 dark:text-slate-400 text-right">BufStock</th>
-                      <th className="w-20 py-3 px-3 text-xs font-bold uppercase tracking-wider text-slate-505 dark:text-slate-400 text-right">LTD</th>
-                      <th className="w-32 py-3 px-3 text-xs font-bold uppercase tracking-wider text-slate-505 dark:text-slate-400 text-right">Supplier Price</th>
-                      <th className="w-24 py-3 px-3 text-xs font-bold uppercase tracking-wider text-slate-505 dark:text-slate-400 text-center">Preferred</th>
-                      <th className="w-32 py-3 px-3 text-xs font-bold uppercase tracking-wider text-slate-505 dark:text-slate-400">Valid From</th>
-                      <th className="w-32 py-3 px-3 text-xs font-bold uppercase tracking-wider text-slate-505 dark:text-slate-400">Valid To</th>
+                      <th className="w-40 py-3 px-4 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 text-center sticky left-[48px] z-20 bg-slate-50 dark:bg-slate-950 border-r border-slate-200 dark:border-slate-800">
+                        Actions
+                      </th>
+                      <th className="w-16 py-3 px-3 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 text-center">
+                        S.No
+                      </th>
+                      <th className="w-64 py-3 px-3 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        Product Name
+                      </th>
+                      <th className="w-48 py-3 px-3 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        SKU
+                      </th>
+                      <th className="w-40 py-3 px-3 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        Price Type
+                      </th>
+                      <th className="w-44 py-3 px-3 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        Supplier SKU
+                      </th>
+                      <th className="w-28 py-3 px-3 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 text-right">
+                        Min Order Qty
+                      </th>
+                      <th className="w-28 py-3 px-3 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 text-right">
+                        Max Capacity
+                      </th>
+                      <th className="w-24 py-3 px-3 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 text-right">
+                        BufStock
+                      </th>
+                      <th className="w-20 py-3 px-3 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 text-right">
+                        LTD
+                      </th>
+                      <th className="w-32 py-3 px-3 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 text-right">
+                        Supplier Price
+                      </th>
+                      <th className="w-24 py-3 px-3 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 text-center">
+                        Preferred
+                      </th>
+                      <th className="w-32 py-3 px-3 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        Valid From
+                      </th>
+                      <th className="w-32 py-3 px-3 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        Valid To
+                      </th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-150 dark:divide-slate-800/80">
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800/80">
                     {shares.map((shareItem, index) => {
                       const serialNumber = page * size + index + 1;
                       const isSelected = selectedIds.includes(shareItem.clientShareId);
                       return (
                         <tr
                           key={shareItem.clientShareId}
-                          className={`hover:bg-slate-50/50 dark:hover:bg-slate-850/20 transition-colors group ${isSelected ? 'bg-blue-50/30 dark:bg-blue-950/5' : ''
-                            }`}
+                          className={`hover:bg-slate-50/50 dark:hover:bg-slate-800/20 transition-colors group ${
+                            isSelected ? 'bg-blue-50/30 dark:bg-blue-950/5' : ''
+                          }`}
                         >
-                          <td className={`py-2.5 px-4 text-center sticky left-0 z-10 transition-colors ${isSelected
-                            ? 'bg-blue-50 dark:bg-blue-950'
-                            : 'bg-white dark:bg-slate-900 group-hover:bg-slate-50/60 dark:group-hover:bg-slate-800/60'
-                            }`}>
+                          <td
+                            className={`py-2.5 px-4 text-center sticky left-0 z-10 transition-colors ${
+                              isSelected
+                                ? 'bg-blue-50 dark:bg-blue-950'
+                                : 'bg-white dark:bg-slate-900 group-hover:bg-slate-50/60 dark:group-hover:bg-slate-800/60'
+                            }`}
+                          >
                             <button
                               type="button"
                               onClick={() => handleSelectRow(shareItem.clientShareId, !isSelected)}
@@ -1069,10 +1175,13 @@ export default function CourierProductSharingScreen({
                               )}
                             </button>
                           </td>
-                          <td className={`py-2.5 px-4 text-center sticky left-[48px] z-10 transition-colors border-r border-slate-200 dark:border-slate-800/80 ${isSelected
-                            ? 'bg-blue-50 dark:bg-blue-950'
-                            : 'bg-white dark:bg-slate-900 group-hover:bg-slate-50/60 dark:group-hover:bg-slate-800/60'
-                            }`}>
+                          <td
+                            className={`py-2.5 px-4 text-center sticky left-[48px] z-10 transition-colors border-r border-slate-200 dark:border-slate-800/80 ${
+                              isSelected
+                                ? 'bg-blue-50 dark:bg-blue-950'
+                                : 'bg-white dark:bg-slate-900 group-hover:bg-slate-50/60 dark:group-hover:bg-slate-800/60'
+                            }`}
+                          >
                             <div className="flex items-center justify-center gap-1">
                               {subTab === 'DRAFT' && (
                                 <button
@@ -1085,8 +1194,10 @@ export default function CourierProductSharingScreen({
                               )}
                               {(subTab === 'DRAFT' || subTab === 'APPROVED') && (
                                 <button
-                                  onClick={() => handleBlockInitiate('single', shareItem.clientShareId)}
-                                  className="p-1.5 rounded-lg text-slate-505 hover:text-amber-600 hover:bg-amber-50 dark:hover:text-amber-400 dark:hover:bg-amber-955/30 transition-all"
+                                  onClick={() =>
+                                    handleBlockInitiate('single', shareItem.clientShareId)
+                                  }
+                                  className="p-1.5 rounded-lg text-slate-500 hover:text-amber-600 hover:bg-amber-50 dark:hover:text-amber-400 dark:hover:bg-amber-955/30 transition-all"
                                   title="Block"
                                 >
                                   <Slash size={14} />
@@ -1109,7 +1220,9 @@ export default function CourierProductSharingScreen({
                                 <Edit size={14} />
                               </button>
                               <button
-                                onClick={() => handleDeleteInitiate('single', shareItem.clientShareId)}
+                                onClick={() =>
+                                  handleDeleteInitiate('single', shareItem.clientShareId)
+                                }
                                 className="p-1.5 rounded-lg text-slate-500 hover:text-red-650 hover:bg-red-50 dark:hover:text-red-400 dark:hover:bg-red-950/30 transition-all"
                                 title="Delete"
                               >
@@ -1117,20 +1230,31 @@ export default function CourierProductSharingScreen({
                               </button>
                             </div>
                           </td>
-                          <td className="py-2.5 px-3 text-xs font-medium text-slate-500 text-center">{serialNumber}</td>
-                          <td className="py-2.5 px-3 text-xs font-medium text-slate-700 dark:text-slate-300 truncate" title={productCache[shareItem.productId]}>
-                            {productCache[shareItem.productId] || <span className="text-slate-400 animate-pulse">Resolving...</span>}
+                          <td className="py-2.5 px-3 text-xs font-medium text-slate-500 text-center">
+                            {serialNumber}
                           </td>
-                          <td className="py-2.5 px-3 text-xs font-mono text-slate-650 dark:text-slate-400 truncate">
-                            {skuCache[shareItem.skuId] || <span className="text-slate-400 animate-pulse">Resolving...</span>}
+                          <td
+                            className="py-2.5 px-3 text-xs font-medium text-slate-700 dark:text-slate-300 truncate"
+                            title={productCache[shareItem.productId]}
+                          >
+                            {productCache[shareItem.productId] || (
+                              <span className="text-slate-400 animate-pulse">Resolving...</span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 text-xs font-mono text-slate-600 dark:text-slate-400 truncate">
+                            {skuCache[shareItem.skuId] || (
+                              <span className="text-slate-400 animate-pulse">Resolving...</span>
+                            )}
                           </td>
                           <td className="py-2.5 px-3 text-xs text-slate-600 dark:text-slate-400 truncate">
-                            {priceTypeCache[shareItem.priceTypeId] || <span className="text-slate-400 animate-pulse">Resolving...</span>}
+                            {priceTypeCache[shareItem.priceTypeId] || (
+                              <span className="text-slate-400 animate-pulse">Resolving...</span>
+                            )}
                           </td>
                           <td className="py-2.5 px-3 text-xs font-mono text-blue-600 dark:text-blue-400 font-semibold truncate">
                             {shareItem.clientSkuCode}
                           </td>
-                           <td className="py-2.5 px-3 text-xs text-slate-700 dark:text-slate-300 text-right font-medium">
+                          <td className="py-2.5 px-3 text-xs text-slate-700 dark:text-slate-300 text-right font-medium">
                             {shareItem.minQty}
                           </td>
                           <td className="py-2.5 px-3 text-xs text-slate-700 dark:text-slate-300 text-right font-medium">
@@ -1145,18 +1269,30 @@ export default function CourierProductSharingScreen({
                           <td className="py-2.5 px-3 text-xs text-slate-800 dark:text-slate-200 text-right font-bold font-mono">
                             ₹{shareItem.sellingPrice?.toFixed(2)}
                           </td>
-                          <td className="py-2.5 px-3 text-xs text-slate-705 dark:text-slate-300 text-center font-semibold">
+                          <td className="py-2.5 px-3 text-xs text-slate-700 dark:text-slate-300 text-center font-semibold">
                             {shareItem.isPreferred ? (
-                              <span className="px-2 py-0.5 rounded-full text-[10px] bg-emerald-50 text-emerald-600 dark:bg-emerald-950/20 dark:text-emerald-400">Yes</span>
+                              <span className="px-2 py-0.5 rounded-full text-[10px] bg-emerald-50 text-emerald-600 dark:bg-emerald-950/20 dark:text-emerald-400">
+                                Yes
+                              </span>
                             ) : (
-                              <span className="px-2 py-0.5 rounded-full text-[10px] bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400 font-normal">No</span>
+                              <span className="px-2 py-0.5 rounded-full text-[10px] bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400 font-normal">
+                                No
+                              </span>
                             )}
                           </td>
                           <td className="py-2.5 px-3 text-xs text-slate-600 dark:text-slate-400 truncate">
-                            {shareItem.contractValidFrom ? shareItem.contractValidFrom.split('T')[0] : (shareItem.validFrom ? shareItem.validFrom.split('T')[0] : 'N/A')}
+                            {shareItem.contractValidFrom
+                              ? shareItem.contractValidFrom.split('T')[0]
+                              : shareItem.validFrom
+                                ? shareItem.validFrom.split('T')[0]
+                                : 'N/A'}
                           </td>
                           <td className="py-2.5 px-3 text-xs text-slate-600 dark:text-slate-400 truncate">
-                            {shareItem.contractValidTo ? shareItem.contractValidTo.split('T')[0] : (shareItem.validTo ? shareItem.validTo.split('T')[0] : 'N/A')}
+                            {shareItem.contractValidTo
+                              ? shareItem.contractValidTo.split('T')[0]
+                              : shareItem.validTo
+                                ? shareItem.validTo.split('T')[0]
+                                : 'N/A'}
                           </td>
                         </tr>
                       );
@@ -1177,10 +1313,12 @@ export default function CourierProductSharingScreen({
                       setSize(Number(e.target.value));
                       setPage(0);
                     }}
-                    className="h-7 px-2 text-xs bg-white dark:bg-slate-800 border border-slate-250 dark:border-slate-700 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 text-slate-700 dark:text-slate-300"
+                    className="h-7 px-2 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 text-slate-700 dark:text-slate-300"
                   >
                     {[10, 20, 50].map((opt) => (
-                      <option key={`share-size-opt-${opt}`} value={opt}>{opt}</option>
+                      <option key={`share-size-opt-${opt}`} value={opt}>
+                        {opt}
+                      </option>
                     ))}
                   </select>
                 </div>
@@ -1191,14 +1329,14 @@ export default function CourierProductSharingScreen({
                     <button
                       onClick={() => setPage((p) => Math.max(0, p - 1))}
                       disabled={page === 0}
-                      className="p-1.5 rounded-lg border border-slate-250 dark:border-slate-700 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors text-slate-600 dark:text-slate-400"
+                      className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors text-slate-600 dark:text-slate-400"
                     >
                       <ChevronLeft size={14} />
                     </button>
                     <button
                       onClick={() => setPage((p) => p + 1)}
                       disabled={!hasMore}
-                      className="p-1.5 rounded-lg border border-slate-250 dark:border-slate-700 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors text-slate-600 dark:text-slate-400"
+                      className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors text-slate-600 dark:text-slate-400"
                     >
                       <ChevronRight size={14} />
                     </button>
@@ -1207,7 +1345,6 @@ export default function CourierProductSharingScreen({
               </div>
             )}
           </div>
-
         </div>
       ) : (
         /* Tab 2: Price History */
@@ -1228,10 +1365,11 @@ export default function CourierProductSharingScreen({
                   setUploadMode('priceChange');
                   setShowUploadArea(!showUploadArea || uploadMode !== 'priceChange');
                 }}
-                className={`flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-xl shadow-sm transition-all ${showUploadArea && uploadMode === 'priceChange'
-                  ? 'bg-indigo-600 text-white hover:bg-indigo-700'
-                  : 'bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/20 dark:hover:bg-indigo-900/30 text-indigo-650 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-900/50'
-                  }`}
+                className={`flex items-center gap-1.5 px-4 py-2 text-xs font-bold rounded-xl shadow-sm transition-all ${
+                  showUploadArea && uploadMode === 'priceChange'
+                    ? 'bg-indigo-600 text-white hover:bg-indigo-700'
+                    : 'bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/20 dark:hover:bg-indigo-900/30 text-indigo-650 dark:text-indigo-400 border border-indigo-200 dark:border-indigo-900/50'
+                }`}
               >
                 <Upload size={13} />
                 Upload
@@ -1251,14 +1389,15 @@ export default function CourierProductSharingScreen({
 
           {/* Upload Files Expandable Area for Price History */}
           {showUploadArea && uploadMode === 'priceChange' && (
-            <div className="bg-slate-50 dark:bg-slate-955/10 border-2 border-dashed border-slate-205 dark:border-slate-800 rounded-2xl p-6 transition-all animate-in slide-in-from-top-4 duration-300">
+            <div className="bg-slate-50 dark:bg-slate-950/10 border-2 border-dashed border-slate-200 dark:border-slate-800 rounded-2xl p-6 transition-all animate-in slide-in-from-top-4 duration-300">
               <div className="flex items-center justify-between mb-4">
                 <div>
                   <h3 className="text-sm font-bold text-slate-800 dark:text-white uppercase tracking-wider">
                     Bulk Price Change via Excel Upload
                   </h3>
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    Download the sample price change template, fill in the price change details, and upload it below.
+                    Download the sample price change template, fill in the price change details, and
+                    upload it below.
                   </p>
                 </div>
                 <button
@@ -1266,7 +1405,7 @@ export default function CourierProductSharingScreen({
                     setShowUploadArea(false);
                     setSelectedFile(null);
                   }}
-                  className="px-2.5 py-1 text-slate-505 hover:text-slate-700 dark:hover:text-slate-350 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-all"
+                  className="px-2.5 py-1 text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-all"
                 >
                   Cancel
                 </button>
@@ -1293,7 +1432,8 @@ export default function CourierProductSharingScreen({
                         <span className="text-blue-600 font-bold">{selectedFile.name}</span>
                       ) : (
                         <span>
-                          Drag your file here or <span className="text-blue-600 hover:underline">Browse</span>
+                          Drag your file here or{' '}
+                          <span className="text-blue-600 hover:underline">Browse</span>
                         </span>
                       )}
                     </p>
@@ -1314,7 +1454,7 @@ export default function CourierProductSharingScreen({
                 <div className="flex items-center gap-3 mt-4">
                   <button
                     onClick={handleDownloadSample}
-                    className="flex items-center gap-1.5 px-4 py-2 border border-slate-250 dark:border-slate-700 text-slate-650 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-bold rounded-xl transition-all shadow-sm"
+                    className="flex items-center gap-1.5 px-4 py-2 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-bold rounded-xl transition-all shadow-sm"
                   >
                     <Upload size={12} className="rotate-180" />
                     Download Sample Excel
@@ -1343,7 +1483,7 @@ export default function CourierProductSharingScreen({
                 value={historySkuSearch}
                 onChange={(e) => setHistorySkuSearch(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && handleApplyHistoryFilter()}
-                className="w-full pl-3.5 pr-3.5 py-2 text-xs bg-white dark:bg-slate-955 border border-slate-200 dark:border-slate-850 rounded-xl focus:outline-none focus:ring-1 focus:ring-blue-500 text-slate-700 dark:text-slate-200 placeholder-slate-400 dark:placeholder-slate-505 shadow-sm"
+                className="w-full pl-3.5 pr-3.5 py-2 text-xs bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl focus:outline-none focus:ring-1 focus:ring-blue-500 text-slate-700 dark:text-slate-200 placeholder-slate-400 dark:placeholder-slate-500 shadow-sm"
               />
             </div>
             <div className="flex-1 min-w-[200px] relative">
@@ -1353,7 +1493,7 @@ export default function CourierProductSharingScreen({
                 value={historyProductNameSearch}
                 onChange={(e) => setHistoryProductNameSearch(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && handleApplyHistoryFilter()}
-                className="w-full pl-3.5 pr-3.5 py-2 text-xs bg-white dark:bg-slate-955 border border-slate-200 dark:border-slate-850 rounded-xl focus:outline-none focus:ring-1 focus:ring-blue-500 text-slate-700 dark:text-slate-200 placeholder-slate-400 dark:placeholder-slate-505 shadow-sm"
+                className="w-full pl-3.5 pr-3.5 py-2 text-xs bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl focus:outline-none focus:ring-1 focus:ring-blue-500 text-slate-700 dark:text-slate-200 placeholder-slate-400 dark:placeholder-slate-500 shadow-sm"
               />
             </div>
             <div className="flex items-center gap-2">
@@ -1363,10 +1503,13 @@ export default function CourierProductSharingScreen({
               >
                 Search
               </button>
-              {(appliedHistorySku || appliedHistoryProductName || historySkuSearch || historyProductNameSearch) && (
+              {(appliedHistorySku ||
+                appliedHistoryProductName ||
+                historySkuSearch ||
+                historyProductNameSearch) && (
                 <button
                   onClick={handleClearHistoryFilter}
-                  className="px-3.5 py-2 border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-505 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-bold rounded-xl transition-all shadow-sm"
+                  className="px-3.5 py-2 border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-bold rounded-xl transition-all shadow-sm"
                 >
                   Clear
                 </button>
@@ -1383,52 +1526,61 @@ export default function CourierProductSharingScreen({
               </div>
             ) : priceHistory.length === 0 ? (
               <div className="flex flex-col items-center justify-center p-12 text-center">
-                <History size={48} className="text-slate-350 dark:text-slate-700 mb-3" />
-                <h3 className="text-sm font-bold text-slate-707 dark:text-slate-300">No Price Changes Found</h3>
+                <History size={48} className="text-slate-300 dark:text-slate-700 mb-3" />
+                <h3 className="text-sm font-bold text-slate-700 dark:text-slate-300">
+                  No Price Changes Found
+                </h3>
                 <p className="text-xs text-slate-500 max-w-sm mt-1.5 leading-relaxed">
-                  {(appliedHistorySku || appliedHistoryProductName) ? 'Try clearing or modifying your filter criteria.' : 'Create a price change or upload an excel sheet to log pricing updates.'}
+                  {appliedHistorySku || appliedHistoryProductName
+                    ? 'Try clearing or modifying your filter criteria.'
+                    : 'Create a price change or upload an excel sheet to log pricing updates.'}
                 </p>
               </div>
             ) : (
               <div className="flex-1 overflow-auto scrollbar-thin">
                 <table className="w-full min-w-[1200px] table-layout border-collapse">
                   <thead>
-                    <tr className="bg-slate-50 dark:bg-slate-850/50 border-b border-slate-200 dark:border-slate-800/80">
-                      <th className="py-3 px-4 text-center text-xs font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider sticky left-0 z-20 bg-slate-50 dark:bg-slate-850 border-r border-slate-200 dark:border-slate-800">
+                    <tr className="bg-slate-50 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-800/80">
+                      <th className="py-3 px-4 text-center text-xs font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider sticky left-0 z-20 bg-slate-50 dark:bg-slate-800 border-r border-slate-200 dark:border-slate-800">
                         Action
                       </th>
-                      <th className="py-3 px-3 text-center text-xs font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider bg-slate-50 dark:bg-slate-850">
+                      <th className="py-3 px-3 text-center text-xs font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider bg-slate-50 dark:bg-slate-800">
                         #
                       </th>
-                      <th className="py-3 px-3 text-left text-xs font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider bg-slate-50 dark:bg-slate-850">
+                      <th className="py-3 px-3 text-left text-xs font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider bg-slate-50 dark:bg-slate-800">
                         Product Name
                       </th>
-                      <th className="py-3 px-3 text-left text-xs font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider bg-slate-50 dark:bg-slate-850">
+                      <th className="py-3 px-3 text-left text-xs font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider bg-slate-50 dark:bg-slate-800">
                         Product SKU
                       </th>
-                      <th className="py-3 px-3 text-right text-xs font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider bg-slate-50 dark:bg-slate-850">
+                      <th className="py-3 px-3 text-right text-xs font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider bg-slate-50 dark:bg-slate-800">
                         Old Supplier Price
                       </th>
-                      <th className="py-3 px-3 text-right text-xs font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider bg-slate-50 dark:bg-slate-850">
+                      <th className="py-3 px-3 text-right text-xs font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider bg-slate-50 dark:bg-slate-800">
                         New Supplier Price
                       </th>
-                      <th className="py-3 px-3 text-left text-xs font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider bg-slate-50 dark:bg-slate-850">
+                      <th className="py-3 px-3 text-left text-xs font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider bg-slate-50 dark:bg-slate-800">
                         Reason
                       </th>
-                      <th className="py-3 px-3 text-left text-xs font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider bg-slate-50 dark:bg-slate-850 whitespace-nowrap">
+                      <th className="py-3 px-3 text-left text-xs font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider bg-slate-50 dark:bg-slate-800 whitespace-nowrap">
                         Created At
                       </th>
-                      <th className="py-3 px-3 text-center text-xs font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider bg-slate-50 dark:bg-slate-850 whitespace-nowrap">
+                      <th className="py-3 px-3 text-center text-xs font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider bg-slate-50 dark:bg-slate-800 whitespace-nowrap">
                         Created By
                       </th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-150 dark:divide-slate-800/60 bg-white dark:bg-slate-900">
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800/60 bg-white dark:bg-slate-900">
                     {priceHistory.map((item, index) => {
                       const serialNumber = historyPage * historySize + index + 1;
-                      const formattedDate = item.createdAt ? new Date(item.createdAt).toLocaleString() : 'N/A';
+                      const formattedDate = item.createdAt
+                        ? new Date(item.createdAt).toLocaleString()
+                        : 'N/A';
                       return (
-                        <tr key={`history-${item.id}-${index}`} className="hover:bg-slate-50/50 dark:hover:bg-slate-850/20 transition-colors group">
+                        <tr
+                          key={`history-${item.id}-${index}`}
+                          className="hover:bg-slate-50/50 dark:hover:bg-slate-800/20 transition-colors group"
+                        >
                           <td className="py-2.5 px-4 text-center sticky left-0 z-10 transition-colors border-r border-slate-200 dark:border-slate-800/80 bg-white dark:bg-slate-900 group-hover:bg-slate-50/60 dark:group-hover:bg-slate-800/60">
                             <button
                               onClick={() => {
@@ -1441,26 +1593,34 @@ export default function CourierProductSharingScreen({
                               <Edit size={14} />
                             </button>
                           </td>
-                          <td className="py-2.5 px-3 text-xs font-medium text-slate-500 text-center">{serialNumber}</td>
-                          <td className="py-2.5 px-3 text-xs font-medium text-slate-700 dark:text-slate-300 truncate max-w-[200px]" title={item.productName}>
+                          <td className="py-2.5 px-3 text-xs font-medium text-slate-500 text-center">
+                            {serialNumber}
+                          </td>
+                          <td
+                            className="py-2.5 px-3 text-xs font-medium text-slate-700 dark:text-slate-300 truncate max-w-[200px]"
+                            title={item.productName}
+                          >
                             {item.productName}
                           </td>
-                          <td className="py-2.5 px-3 text-xs font-mono text-slate-650 dark:text-slate-400 truncate">
+                          <td className="py-2.5 px-3 text-xs font-mono text-slate-600 dark:text-slate-400 truncate">
                             {item.productSku}
                           </td>
                           <td className="py-2.5 px-3 text-xs text-slate-500 dark:text-slate-500 text-right font-mono line-through">
                             ₹{item.oldSellingPrice?.toFixed(2)}
                           </td>
-                          <td className="py-2.5 px-3 text-xs text-slate-850 dark:text-slate-200 text-right font-bold font-mono">
+                          <td className="py-2.5 px-3 text-xs text-slate-800 dark:text-slate-200 text-right font-bold font-mono">
                             ₹{item.newSellingPrice?.toFixed(2)}
                           </td>
-                          <td className="py-2.5 px-3 text-xs text-slate-600 dark:text-slate-400 truncate max-w-[150px]" title={item.changeReason}>
+                          <td
+                            className="py-2.5 px-3 text-xs text-slate-600 dark:text-slate-400 truncate max-w-[150px]"
+                            title={item.changeReason}
+                          >
                             {item.changeReason}
                           </td>
-                          <td className="py-2.5 px-3 text-xs text-slate-550 dark:text-slate-450 whitespace-nowrap">
+                          <td className="py-2.5 px-3 text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
                             {formattedDate}
                           </td>
-                          <td className="py-2.5 px-3 text-xs text-slate-550 dark:text-slate-450 text-center font-mono">
+                          <td className="py-2.5 px-3 text-xs text-slate-500 dark:text-slate-400 text-center font-mono">
                             {item.createdBy || 'System'}
                           </td>
                         </tr>
@@ -1482,28 +1642,32 @@ export default function CourierProductSharingScreen({
                       setHistorySize(Number(e.target.value));
                       setHistoryPage(0);
                     }}
-                    className="h-7 px-2 text-xs bg-white dark:bg-slate-800 border border-slate-250 dark:border-slate-700 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 text-slate-700 dark:text-slate-300"
+                    className="h-7 px-2 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 text-slate-700 dark:text-slate-300"
                   >
                     {[10, 20, 50].map((opt) => (
-                      <option key={`history-size-opt-${opt}`} value={opt}>{opt}</option>
+                      <option key={`history-size-opt-${opt}`} value={opt}>
+                        {opt}
+                      </option>
                     ))}
                   </select>
                 </div>
 
                 <div className="flex items-center gap-2">
-                  <span className="text-xs text-slate-500 tabular-nums">Page {historyPage + 1}</span>
+                  <span className="text-xs text-slate-500 tabular-nums">
+                    Page {historyPage + 1}
+                  </span>
                   <div className="flex items-center gap-1">
                     <button
                       onClick={() => setHistoryPage((p) => Math.max(0, p - 1))}
                       disabled={historyPage === 0}
-                      className="p-1.5 rounded-lg border border-slate-250 dark:border-slate-700 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors text-slate-600 dark:text-slate-400"
+                      className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors text-slate-600 dark:text-slate-400"
                     >
                       <ChevronLeft size={14} />
                     </button>
                     <button
                       onClick={() => setHistoryPage((p) => p + 1)}
                       disabled={!historyHasMore}
-                      className="p-1.5 rounded-lg border border-slate-250 dark:border-slate-700 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors text-slate-600 dark:text-slate-400"
+                      className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors text-slate-600 dark:text-slate-400"
                     >
                       <ChevronRight size={14} />
                     </button>
@@ -1560,6 +1724,12 @@ export default function CourierProductSharingScreen({
         />
       )}
 
+      <SupplierProductExportModal
+        open={exportModalOpen}
+        onClose={() => setExportModalOpen(false)}
+        client={client}
+      />
+
       {priceChangeModalOpen && (
         <PriceChangeModal
           open={priceChangeModalOpen}
@@ -1579,7 +1749,6 @@ export default function CourierProductSharingScreen({
           editItem={editingPriceChange}
         />
       )}
-
     </div>
   );
 }

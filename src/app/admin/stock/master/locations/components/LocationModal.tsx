@@ -212,7 +212,7 @@ export default function LocationModal({
       <div className="relative bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-2xl flex flex-col max-h-[90vh] border border-slate-200 dark:border-slate-800 animate-in fade-in zoom-in-95 duration-200 overflow-hidden">
         
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-150 dark:border-slate-800 flex-shrink-0">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex-shrink-0">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-blue-500/10 flex items-center justify-center text-blue-600 dark:text-blue-400">
               <Sparkles size={18} />
@@ -228,7 +228,7 @@ export default function LocationModal({
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-650 dark:hover:text-slate-250 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
           >
             <X size={18} />
           </button>
@@ -241,7 +241,7 @@ export default function LocationModal({
             
             {/* Warehouse Select */}
             <div>
-              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-350 uppercase tracking-wide mb-1">
+              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide mb-1">
                 Warehouse <span className="text-red-500">*</span>
               </label>
               <select
@@ -249,7 +249,7 @@ export default function LocationModal({
                 required
                 onChange={(e) => setWarehouseId(e.target.value)}
                 disabled={loadingWarehouses}
-                className="w-full h-10 px-3 text-xs bg-slate-50/50 hover:bg-slate-50 dark:bg-slate-950/20 dark:hover:bg-slate-950/40 border border-slate-200 dark:border-slate-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-805 dark:text-slate-200 font-medium cursor-pointer"
+                className="w-full h-10 px-3 text-xs bg-slate-50/50 hover:bg-slate-50 dark:bg-slate-950/20 dark:hover:bg-slate-950/40 border border-slate-200 dark:border-slate-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-800 dark:text-slate-200 font-medium cursor-pointer"
               >
                 {loadingWarehouses && warehouses.length === 0 ? (
                   <option value="">Loading warehouses...</option>
@@ -265,7 +265,7 @@ export default function LocationModal({
 
             {/* Location Code */}
             <div>
-              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-350 uppercase tracking-wide mb-1">
+              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide mb-1">
                 Location Code <span className="text-red-500">*</span>
               </label>
               <input
@@ -280,7 +280,7 @@ export default function LocationModal({
 
             {/* Zone Name */}
             <div>
-              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-350 uppercase tracking-wide mb-1">
+              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide mb-1">
                 Zone Name
               </label>
               <input
@@ -294,13 +294,13 @@ export default function LocationModal({
 
             {/* Location Type Dropdown */}
             <div>
-              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-350 uppercase tracking-wide mb-1">
+              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide mb-1">
                 Location Type <span className="text-red-500">*</span>
               </label>
               <select
                 value={locationType}
                 onChange={(e) => setLocationType(e.target.value)}
-                className="w-full h-10 px-3 text-xs bg-slate-50/50 hover:bg-slate-50 dark:bg-slate-950/20 dark:hover:bg-slate-950/40 border border-slate-200 dark:border-slate-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-805 dark:text-slate-200 font-medium cursor-pointer"
+                className="w-full h-10 px-3 text-xs bg-slate-50/50 hover:bg-slate-50 dark:bg-slate-950/20 dark:hover:bg-slate-950/40 border border-slate-200 dark:border-slate-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-800 dark:text-slate-200 font-medium cursor-pointer"
               >
                 {types.map((t) => (
                   <option key={t.code} value={t.code}>
@@ -312,7 +312,7 @@ export default function LocationModal({
 
             {/* Rack No */}
             <div>
-              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-350 uppercase tracking-wide mb-1">
+              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide mb-1">
                 Rack Number
               </label>
               <input
@@ -326,7 +326,7 @@ export default function LocationModal({
 
             {/* Shelf No */}
             <div>
-              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-350 uppercase tracking-wide mb-1">
+              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide mb-1">
                 Shelf Number
               </label>
               <input
@@ -340,7 +340,7 @@ export default function LocationModal({
 
             {/* Bin No */}
             <div>
-              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-350 uppercase tracking-wide mb-1">
+              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide mb-1">
                 Bin Number
               </label>
               <input
@@ -354,7 +354,7 @@ export default function LocationModal({
 
             {/* Capacity Weight */}
             <div>
-              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-350 uppercase tracking-wide mb-1">
+              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide mb-1">
                 Capacity Weight (kg)
               </label>
               <input
@@ -369,7 +369,7 @@ export default function LocationModal({
 
             {/* Capacity Volume */}
             <div>
-              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-350 uppercase tracking-wide mb-1">
+              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide mb-1">
                 Capacity Volume (Litres)
               </label>
               <input
@@ -386,7 +386,7 @@ export default function LocationModal({
 
           {/* Description */}
           <div>
-            <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-350 uppercase tracking-wide mb-1">
+            <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide mb-1">
               Description
             </label>
             <textarea
@@ -401,12 +401,12 @@ export default function LocationModal({
         </form>
 
         {/* Footer Actions */}
-        <div className="px-6 py-4 bg-slate-50 dark:bg-slate-900/50 border-t border-slate-150 dark:border-slate-800 flex items-center justify-end gap-3 flex-shrink-0">
+        <div className="px-6 py-4 bg-slate-50 dark:bg-slate-900/50 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-3 flex-shrink-0">
           <button
             type="button"
             disabled={saving}
             onClick={onClose}
-            className="px-4 py-2 text-xs font-semibold border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-all text-slate-650 dark:text-slate-300 disabled:opacity-50"
+            className="px-4 py-2 text-xs font-semibold border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-all text-slate-600 dark:text-slate-300 disabled:opacity-50"
           >
             Cancel
           </button>

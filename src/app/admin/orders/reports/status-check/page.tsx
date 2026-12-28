@@ -1,3 +1,4 @@
+import React, { Suspense } from 'react';
 import { Metadata } from 'next';
 import StatusCheckReportClient from './components/StatusCheckReportClient';
 
@@ -7,5 +8,9 @@ export const metadata: Metadata = {
 };
 
 export default function StatusCheckReportPage() {
-  return <StatusCheckReportClient />;
+  return (
+    <Suspense fallback={null}>
+      <StatusCheckReportClient />
+    </Suspense>
+  );
 }

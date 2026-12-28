@@ -14,9 +14,29 @@ export type { MediaUploadResponse };
 export const courierReturnService = {
   /**
    * Upload Media Proof (Unboxing video or damage photo)
-   * Calls /media/upload (via direct media server or gateway fallback)
+   * Calls /stock/damaged/media/upload with fallback to /media/upload
    */
   uploadMediaProof: async (file: File): Promise<MediaUploadResponse> => {
+    const formData = new FormData();
+    formData.append('file', file);
+
+    try {
+      const response = await axiosInstance.post('/stock/damaged/media/upload', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+      const data = response.data;
+      const url = data?.url || data?.publicUrl || data?.data?.url || data?.data?.publicUrl;
+      if (url) {
+        return {
+          fileKey: url,
+          url,
+          publicUrl: url,
+        };
+      }
+    } catch (_) {
+      // Fallback
+    }
+
     return uploadMediaFile(file, 'LOCAL');
   },
 
@@ -36,16 +56,31 @@ export const courierReturnService = {
 
   /**
    * Bulk Upload Spreadsheet for Return Intake
-   * POST /courier/invoice/status/upload
+   * POST /courier/invoice/status/upload?type={type}&statusId={statusId}&defaultStatusDate={date}
    */
-  uploadReturnSheet: async (file: File, type: string = 'AWB') => {
+  uploadReturnSheet: async (
+    file: File,
+    type: string = 'AWB',
+    statusId: number = 13,
+    defaultStatusDate?: string
+  ) => {
     const formData = new FormData();
     formData.append('file', file);
-    formData.append('type', type);
-    formData.append('statusId', '13'); // 13 = RETURNED
+
+    const params: Record<string, any> = {
+      type,
+      statusId,
+    };
+    if (defaultStatusDate) {
+      params.defaultStatusDate = defaultStatusDate;
+    }
 
     const response = await axiosInstance.post('/courier/invoice/status/upload', formData, {
-      headers: { 'Content-Type': 'multipart/form-data' }
+      params,
+      headers: {
+        'Content-Type': 'multipart/form-data',
+        Accept: 'application/json',
+      },
     });
     return response.data;
   },

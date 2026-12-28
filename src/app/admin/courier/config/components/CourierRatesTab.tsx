@@ -12,6 +12,7 @@ import { CourierZone } from '@/types/courierZone';
 import RateModal from './RateModal';
 import RateBulkUploadModal from './RateBulkUploadModal';
 import RateDeleteModal from './RateDeleteModal';
+import { toRenderableText } from './CourierConfigClient';
 
 interface CourierRatesTabProps {
   courier: CourierPartner | null;
@@ -45,26 +46,60 @@ export default function CourierRatesTab({ courier }: CourierRatesTabProps) {
 
   // NDJSON & JSON Parser Helper
   const parseNdjson = useCallback(<T,>(raw: any): T[] => {
+    if (!raw) return [];
+    if (Array.isArray(raw)) {
+      return raw.filter((item) => item && typeof item === 'object');
+    }
+    if (typeof raw === 'object') {
+      if (Array.isArray(raw.data)) {
+        return raw.data.filter((item: any) => item && typeof item === 'object');
+      }
+      if (raw.data && typeof raw.data === 'object') return [raw.data];
+      return [raw];
+    }
     if (typeof raw === 'string') {
-      const parsed: T[] = [];
-      raw.split(/\r?\n/).forEach((line) => {
-        const trimmed = line.trim();
-        if (trimmed) {
+      const trimmed = raw.trim();
+      if (!trimmed) return [];
+
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          return parsed.filter((item) => item && typeof item === 'object');
+        }
+        if (parsed && typeof parsed === 'object') {
+          if (Array.isArray(parsed.data)) {
+            return parsed.data.filter((item: any) => item && typeof item === 'object');
+          }
+          if (parsed.data && typeof parsed.data === 'object') return [parsed.data];
+          return [parsed];
+        }
+      } catch {}
+
+      const list: T[] = [];
+      trimmed.split(/\r?\n/).forEach((line) => {
+        const l = line.trim();
+        if (l) {
           try {
-            parsed.push(JSON.parse(trimmed));
+            const item = JSON.parse(l);
+            if (Array.isArray(item)) {
+              item.forEach((sub) => {
+                if (sub && typeof sub === 'object') list.push(sub);
+              });
+            } else if (item && typeof item === 'object') {
+              if (Array.isArray(item.data)) {
+                item.data.forEach((sub: any) => {
+                  if (sub && typeof sub === 'object') list.push(sub);
+                });
+              } else {
+                list.push(item);
+              }
+            }
           } catch (e) {
-            console.error('Error parsing NDJSON line:', trimmed, e);
+            console.error('Error parsing NDJSON line:', l, e);
           }
         }
       });
-      return parsed;
-    }
-    if (Array.isArray(raw)) {
-      return raw;
-    }
-    if (raw && typeof raw === 'object') {
-      if (Array.isArray(raw.data)) return raw.data;
-      if (raw.data && typeof raw.data === 'object') return [raw.data];
+      return list;
     }
     return [];
   }, []);
@@ -76,7 +111,7 @@ export default function CourierRatesTab({ courier }: CourierRatesTabProps) {
       const res = await axiosInstance.get('/courier/zones', {
         params: { courierId: courier.id },
         responseType: 'text',
-        headers: { Accept: 'application/x-ndjson' },
+        headers: { Accept: 'application/x-ndjson, application/json, text/plain, */*' },
       });
       const parsedZones = parseNdjson<CourierZone>(res.data);
       setZones(parsedZones);
@@ -106,7 +141,7 @@ export default function CourierRatesTab({ courier }: CourierRatesTabProps) {
       const res = await axiosInstance.get('/courier/rates', {
         params,
         responseType: 'text',
-        headers: { Accept: 'application/x-ndjson' },
+        headers: { Accept: 'application/x-ndjson, application/json, text/plain, */*' },
       });
 
       const parsed = parseNdjson<CourierRate>(res.data);
@@ -174,11 +209,11 @@ export default function CourierRatesTab({ courier }: CourierRatesTabProps) {
   // Helper for Zone Name fallback
   const getZoneDisplay = (item: CourierRate): string => {
     if (item.zoneCode && item.zoneName) {
-      return `${item.zoneCode} (${item.zoneName})`;
+      return `${toRenderableText(item.zoneCode)} (${toRenderableText(item.zoneName)})`;
     }
-    if (item.zoneCode) return item.zoneCode;
+    if (item.zoneCode) return toRenderableText(item.zoneCode);
     const z = zones.find((zn) => zn.id === item.zoneId);
-    if (z) return `${z.zoneCode} (${z.zoneName})`;
+    if (z) return `${toRenderableText(z.zoneCode)} (${toRenderableText(z.zoneName)})`;
     return `Zone #${item.zoneId}`;
   };
 
@@ -392,15 +427,15 @@ export default function CourierRatesTab({ courier }: CourierRatesTabProps) {
                       {/* Ship Mode */}
                       <td className="p-4 text-center">
                         <span className="px-2.5 py-1 rounded-lg text-xs font-mono font-bold bg-amber-50 text-amber-700 dark:bg-amber-900/20 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
-                          {item.shipMode}
+                          {toRenderableText(item.shipMode, '-')}
                         </span>
                       </td>
 
                       {/* Courier Partner */}
                       <td className="p-4 text-slate-600 dark:text-slate-300">
-                        <span className="font-semibold">{item.courierName || courier?.courierName || 'Courier'}</span>
-                        {item.courierCode && (
-                          <span className="ml-1 text-[11px] text-slate-400">({item.courierCode})</span>
+                        <span className="font-semibold">{toRenderableText(item.courierName || courier?.courierName, 'Courier')}</span>
+                        {toRenderableText(item.courierCode) && (
+                          <span className="ml-1 text-[11px] text-slate-400">({toRenderableText(item.courierCode)})</span>
                         )}
                       </td>
 

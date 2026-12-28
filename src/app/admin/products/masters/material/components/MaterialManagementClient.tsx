@@ -189,7 +189,7 @@ export default function MaterialManagementClient() {
           </div>
         ) : paginated.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-24 text-slate-400 px-4">
-            <FolderOpen size={44} className="text-slate-300 dark:text-slate-755 mb-3" />
+            <FolderOpen size={44} className="text-slate-300 dark:text-slate-700 mb-3" />
             <p className="text-sm font-medium">No material records found</p>
             <p className="text-xs text-slate-500 mt-1">Try relaxing your search terms above.</p>
           </div>
@@ -197,7 +197,7 @@ export default function MaterialManagementClient() {
           <div className="flex-1 overflow-auto scrollbar-thin">
             <table className="w-full text-left border-collapse table-fixed min-w-[800px]">
               <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-950">
-                <tr className="border-b border-slate-150 dark:border-slate-800/80">
+                <tr className="border-b border-slate-200 dark:border-slate-800/80">
                   <th className="w-16 py-2 px-4 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 text-center select-none">#</th>
                   <th className="w-48 py-2 px-4 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 select-none">Material Code</th>
                   <th className="w-64 py-2 px-4 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 select-none">Display Name</th>
@@ -206,7 +206,7 @@ export default function MaterialManagementClient() {
                   <th className="w-24 py-2 px-4 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 text-center select-none">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-150 dark:divide-slate-800/80">
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800/80">
                 {paginated.map((m, idx) => (
                   <tr
                     key={m.materialId}
@@ -221,14 +221,14 @@ export default function MaterialManagementClient() {
                     <td className="py-3 px-4 text-xs font-semibold text-slate-700 dark:text-slate-300 truncate">
                       {m.displayName}
                     </td>
-                    <td className="py-3 px-4 text-xs font-medium text-slate-650 dark:text-slate-450 truncate">
+                    <td className="py-3 px-4 text-xs font-medium text-slate-600 dark:text-slate-400 truncate">
                       {m.description || '-'}
                     </td>
                     <td className="py-3 px-4 text-center">
                       <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider ${
                         m.isActive 
                           ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/20 dark:text-emerald-400' 
-                          : 'bg-slate-105 text-slate-655 dark:bg-slate-855 dark:text-slate-400'
+                          : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
                       }`}>
                         {m.isActive ? 'Active' : 'Inactive'}
                       </span>
@@ -253,7 +253,7 @@ export default function MaterialManagementClient() {
 
         {/* Pagination Footer */}
         {!loading && !error && filteredMaterials.length > 0 && (
-          <div className="px-4 py-4 bg-slate-50/50 dark:bg-slate-900/50 border-t border-slate-150 dark:border-slate-800/80 flex flex-col sm:flex-row items-center justify-between gap-4 font-sans flex-shrink-0">
+          <div className="px-4 py-4 bg-slate-50/50 dark:bg-slate-900/50 border-t border-slate-200 dark:border-slate-800/80 flex flex-col sm:flex-row items-center justify-between gap-4 font-sans flex-shrink-0">
             <div className="text-xs text-slate-500 dark:text-slate-400 select-none">
               Showing <span className="font-semibold text-slate-700 dark:text-slate-300">{startIdx}</span> to{' '}
               <span className="font-semibold text-slate-700 dark:text-slate-300">{endIdx}</span> of{' '}
@@ -284,7 +284,7 @@ export default function MaterialManagementClient() {
               <button
                 onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
                 disabled={currentPage === 1}
-                className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-850 disabled:opacity-40 disabled:cursor-not-allowed text-black dark:text-slate-400 transition-colors"
+                className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed text-black dark:text-slate-400 transition-colors"
               >
                 <ChevronLeft size={14} />
               </button>
@@ -331,8 +331,8 @@ export default function MaterialManagementClient() {
       {/* Delete Confirmation Modal */}
       {deleteConfirmOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-slate-955/60 backdrop-blur-sm transition-opacity" onClick={() => setDeleteConfirmOpen(false)} />
-          <div className="relative bg-white dark:bg-slate-905 rounded-2xl shadow-2xl w-full max-w-sm flex flex-col p-6 border border-slate-200 dark:border-slate-800 animate-in fade-in zoom-in-95 duration-200">
+          <div className="absolute inset-0 bg-slate-950/60 backdrop-blur-sm transition-opacity" onClick={() => setDeleteConfirmOpen(false)} />
+          <div className="relative bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-sm flex flex-col p-6 border border-slate-200 dark:border-slate-800 animate-in fade-in zoom-in-95 duration-200">
             <div className="w-12 h-12 rounded-full bg-red-100 dark:bg-red-955/30 flex items-center justify-center text-red-655 dark:text-red-405 mb-4 mx-auto">
               <AlertCircle size={24} />
             </div>
@@ -346,7 +346,7 @@ export default function MaterialManagementClient() {
               <button
                 type="button"
                 onClick={() => setDeleteConfirmOpen(false)}
-                className="px-4 py-2 text-xs font-semibold border border-slate-200 dark:border-slate-705 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-all text-slate-655 dark:text-slate-350"
+                className="px-4 py-2 text-xs font-semibold border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-all text-slate-600 dark:text-slate-300"
               >
                 Cancel
               </button>

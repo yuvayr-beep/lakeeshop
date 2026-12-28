@@ -1,5 +1,6 @@
 'use client';
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   Search, X, Plus, Trash2, Edit3, Check, Calendar, MapPin, 
   Warehouse, FileText, ChevronRight, Sparkles, Loader2, AlertTriangle, 
@@ -8,32 +9,23 @@ import {
 import axiosInstance from '@/lib/axios';
 import { toast } from 'sonner';
 import SupplierModal from '@/app/admin/suppliers/components/SupplierModal';
+import SupplierAddressGstModal, { SupplierAddressOption } from './SupplierAddressGstModal';
+import ExistingGrnEditView from './ExistingGrnEditView';
+import Modal from '@/components/ui/Modal';
+import {
+  SupplierInvoiceGrnItem,
+  resolveGrnStatus,
+  formatDateShort,
+} from '@/app/admin/stock/reports/supplier-invoices/components/grnTypes';
 
-// Parsing NDJSON format returned by the backend proxy
-const parseNdjson = (raw: any): any[] => {
-  if (!raw) return [];
-  if (Array.isArray(raw)) return raw;
-  if (typeof raw === 'object') return [raw];
-  if (typeof raw !== 'string') {
-    try {
-      return [JSON.parse(JSON.stringify(raw))];
-    } catch {
-      return [];
-    }
-  }
-  const trimmed = raw.trim();
-  if (!trimmed) return [];
-  try {
-    const parsed = JSON.parse(trimmed);
-    return Array.isArray(parsed) ? parsed : [parsed];
-  } catch {
-    return trimmed
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .map((line) => JSON.parse(line));
-  }
-};
+import {
+  ensureProductCatalogLoaded,
+  parseProductsNdjson,
+  searchCatalogProductsFlexible,
+} from '@/lib/productCatalogSearch';
+
+// Parsing NDJSON format returned by the backend proxy (fault-tolerant)
+const parseNdjson = (raw: any): any[] => parseProductsNdjson(raw);
 
 const getTodayString = () => {
   const d = new Date();
@@ -44,6 +36,8 @@ const getTodayString = () => {
 };
 
 export default function ReceiveStockClient() {
+  const router = useRouter();
+
   // --- Step 1: Initial Supplier & Invoice Input ---
   const [supplierId, setSupplierId] = useState<number | ''>('');
   const [supplierSearch, setSupplierSearch] = useState('');
@@ -57,13 +51,35 @@ export default function ReceiveStockClient() {
   const [checkingDuplicate, setCheckingDuplicate] = useState(false);
   const [duplicateCheckError, setDuplicateCheckError] = useState<string | null>(null);
   const [existingGrnNumber, setExistingGrnNumber] = useState<string | null>(null);
+  const [duplicateGrnInfo, setDuplicateGrnInfo] = useState<{
+    grnId: number;
+    grnNumber: string;
+    invoiceStatus: 0 | 1 | 2;
+    warehouseName?: string;
+    invoiceDate?: string;
+    itemCount: number;
+    items: SupplierInvoiceGrnItem[];
+  } | null>(null);
+  const [editExistingGrnMode, setEditExistingGrnMode] = useState(false);
   const [showFullForm, setShowFullForm] = useState(false);
 
   // --- Step 2: Main Invoice Header Details ---
-  const [invoiceDate, setInvoiceDate] = useState(getTodayString());
+  const [invoiceDate, setInvoiceDate] = useState('');
   const [invoiceDateError, setInvoiceDateError] = useState<string | null>(null);
   const [supplierGstin, setSupplierGstin] = useState('');
   const [gstType, setGstType] = useState(''); // CGST_SGST or IGST
+  const [supplierAddresses, setSupplierAddresses] = useState<SupplierAddressOption[]>([]);
+  const [isAddressGstModalOpen, setIsAddressGstModalOpen] = useState(false);
+  const [addressModalInitialMode, setAddressModalInitialMode] = useState<'NEW' | number | null>(null);
+  const [submitSuccessModal, setSubmitSuccessModal] = useState<{
+    open: boolean;
+    message: string;
+    grnNumber?: string;
+    invoiceNumber?: string;
+    supplierName?: string;
+    itemCount?: number;
+    totalAmount?: string;
+  }>({ open: false, message: '' });
   const [receivingLocationId, setReceivingLocationId] = useState<number | null>(null);
   const [warehouses, setWarehouses] = useState<any[]>([]);
   const [selectedWarehouseId, setSelectedWarehouseId] = useState<number | ''>('');
@@ -73,10 +89,16 @@ export default function ReceiveStockClient() {
   const [selectionMode, setSelectionMode] = useState<'direct' | 'po'>('direct');
   
   // A. Direct Product List States
-  const [supplierProducts, setSupplierProducts] = useState<any[]>([]);
+  const [directProductOptions, setDirectProductOptions] = useState<any[]>([]);
+  const [initialAllProducts, setInitialAllProducts] = useState<any[]>([]);
+  const [loadingDirectProducts, setLoadingDirectProducts] = useState(false);
   const [allProductsMap, setAllProductsMap] = useState<Record<number, any>>({});
   const [directProductSearch, setDirectProductSearch] = useState('');
   const [isDirectProductFocused, setIsDirectProductFocused] = useState(false);
+  const [directHighlightIndex, setDirectHighlightIndex] = useState<number>(-1);
+  const directItemRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const directListRef = useRef<HTMLDivElement | null>(null);
+  const directKeyboardNavRef = useRef(false);
   const [selectedProductId, setSelectedProductId] = useState<number | ''>('');
 
   // B. PO List States
@@ -103,6 +125,8 @@ export default function ReceiveStockClient() {
 
   // Price validation / History states
   const [lastPrice, setLastPrice] = useState<number | null>(null);
+  const [lastTaxableAmount, setLastTaxableAmount] = useState<number | null>(null);
+  const [lastTotalAmount, setLastTotalAmount] = useState<number | null>(null);
   const [lastMRP, setLastMRP] = useState<number | null>(null);
   const [priceDifferencePercent, setPriceDifferencePercent] = useState<number>(0);
   const [validatingPrice, setValidatingPrice] = useState(false);
@@ -161,6 +185,7 @@ export default function ReceiveStockClient() {
       }
     }
     loadInitialData();
+    ensureProductCatalogLoaded().catch(() => {});
   }, []);
 
   const handleSupplierCreated = async (newSup?: any) => {
@@ -247,13 +272,18 @@ export default function ReceiveStockClient() {
     return match ? match.name : '';
   }, [supplierId, suppliers]);
 
-  // Handle invoice date validation
-  const validateInvoiceDate = (dateStr: string) => {
-    if (!dateStr) {
-      setInvoiceDateError('Invoice date is required.');
-      return false;
+  const getInvoiceDateValidationError = (dateStr: string): string | null => {
+    const trimmed = dateStr.trim();
+    if (!trimmed) {
+      return 'Invoice date is required.';
     }
-    const selected = new Date(dateStr);
+    const [y, m, d] = trimmed.split('-').map(Number);
+    const selected =
+      y && m && d ? new Date(y, m - 1, d) : new Date(trimmed);
+    selected.setHours(0, 0, 0, 0);
+    if (Number.isNaN(selected.getTime())) {
+      return 'Please select a valid invoice date.';
+    }
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
@@ -262,15 +292,19 @@ export default function ReceiveStockClient() {
     threeMonthsAgo.setHours(0, 0, 0, 0);
 
     if (selected > today) {
-      setInvoiceDateError('Future date is not allowed.');
-      return false;
+      return 'Future date is not allowed.';
     }
     if (selected < threeMonthsAgo) {
-      setInvoiceDateError('Invoice date cannot be older than 3 months.');
-      return false;
+      return 'Invoice date cannot be older than 3 months.';
     }
-    setInvoiceDateError(null);
-    return true;
+    return null;
+  };
+
+  // Handle invoice date validation
+  const validateInvoiceDate = (dateStr: string) => {
+    const err = getInvoiceDateValidationError(dateStr);
+    setInvoiceDateError(err);
+    return err === null;
   };
 
   const handleInvoiceDateChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -294,6 +328,8 @@ export default function ReceiveStockClient() {
     setCheckingDuplicate(true);
     setDuplicateCheckError(null);
     setExistingGrnNumber(null);
+    setDuplicateGrnInfo(null);
+    setEditExistingGrnMode(false);
 
     try {
       const { data } = await axiosInstance.get(`/stock/grn/duplicate-invoice`, {
@@ -309,6 +345,56 @@ export default function ReceiveStockClient() {
       if (isDuplicate) {
         setExistingGrnNumber(grnNum || 'N/A');
         setDuplicateCheckError(`Invoice number already created under GRN: ${grnNum || 'N/A'}`);
+
+        // Lookup GRN ID & status from /stock/reports/supplier-invoices/page (last 3 months to today)
+        try {
+          const endD = new Date();
+          const startD = new Date();
+          startD.setMonth(endD.getMonth() - 3);
+          const fmt = (d: Date) =>
+            `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+              d.getDate()
+            ).padStart(2, '0')}`;
+
+          const reportRes = await axiosInstance.get('/stock/reports/supplier-invoices/page', {
+            params: {
+              startDate: fmt(startD),
+              endDate: fmt(endD),
+              invoiceNumber: invoiceNumber.trim(),
+              page: 0,
+              size: 50,
+            },
+            headers: { Accept: 'application/x-ndjson, application/json, */*' },
+          });
+
+          const rows = parseNdjson(reportRes.data) as SupplierInvoiceGrnItem[];
+          const matchingRows = rows.filter((r) => {
+            if (grnNum && r.grnNumber) {
+              return r.grnNumber === grnNum;
+            }
+            return (
+              r.invoiceStatus !== 2 &&
+              r.invoiceNumber?.toLowerCase() === invoiceNumber.trim().toLowerCase()
+            );
+          });
+
+          if (matchingRows.length > 0 && matchingRows[0].grnId) {
+            const firstRow = matchingRows[0];
+            const status = resolveGrnStatus(firstRow);
+            setDuplicateGrnInfo({
+              grnId: firstRow.grnId,
+              grnNumber: firstRow.grnNumber || grnNum || 'N/A',
+              invoiceStatus: status,
+              warehouseName: firstRow.warehouseName,
+              invoiceDate: firstRow.invoiceDate || firstRow.grnDate,
+              itemCount: matchingRows.length,
+              items: matchingRows,
+            });
+          }
+        } catch (lookupErr) {
+          console.warn('Could not resolve existing GRN details from report:', lookupErr);
+        }
+
         toast.error(`Invoice already exists. GRN: ${grnNum || 'N/A'}`);
       } else {
         toast.success('Invoice check passed. Fetching supplier details...');
@@ -324,40 +410,65 @@ export default function ReceiveStockClient() {
     }
   };
 
+  const applySelectedSupplierAddress = (addr: SupplierAddressOption | null) => {
+    if (!addr) {
+      setSupplierGstin('');
+      setGstType('CGST_SGST');
+      setReceivingLocationId(null);
+      return;
+    }
+    const cleanGstin = (addr.gstin || '').trim().toUpperCase();
+    const cleanState = (addr.stateCode || '').trim();
+    const resolvedGstType =
+      addr.gstType ||
+      (cleanState === '33' || cleanGstin.startsWith('33') ? 'CGST_SGST' : 'IGST');
+    setSupplierGstin(cleanGstin);
+    setGstType(resolvedGstType);
+    setReceivingLocationId(addr.id || null);
+  };
+
+  const fetchSupplierAddresses = async (supId: number, preferredAddressId?: number | null) => {
+    const addrRes = await axiosInstance.get(`/vendor/supplier-addresses/${supId}`, {
+      headers: { Accept: 'application/x-ndjson' },
+    });
+    const parsedAddrs = parseNdjson(addrRes.data) as SupplierAddressOption[];
+    setSupplierAddresses(parsedAddrs);
+
+    const chosenAddr =
+      (preferredAddressId
+        ? parsedAddrs.find((a) => a.id === preferredAddressId)
+        : null) ||
+      parsedAddrs.find((a) => a.isDefault) ||
+      parsedAddrs[0] ||
+      null;
+
+    applySelectedSupplierAddress(chosenAddr);
+  };
+
+  const handleSelectSupplierAddress = (addrIdValue: string) => {
+    if (!addrIdValue) {
+      applySelectedSupplierAddress(null);
+      return;
+    }
+    const matched = supplierAddresses.find((a) => String(a.id) === addrIdValue) || null;
+    applySelectedSupplierAddress(matched);
+  };
+
   const fetchSupplierConfig = async (supId: number) => {
     try {
       // 1. Fetch addresses to find GSTIN & GST Type
-      const addrRes = await axiosInstance.get(`/vendor/supplier-addresses/${supId}`, {
-        headers: { Accept: 'application/x-ndjson' },
-      });
-      const parsedAddrs = parseNdjson(addrRes.data);
-      const defaultAddr = parsedAddrs.find((a) => a.isDefault) || parsedAddrs[0];
+      await fetchSupplierAddresses(supId);
 
-      if (defaultAddr) {
-        setSupplierGstin(defaultAddr.gstin || '');
-        setGstType(defaultAddr.gstType || 'CGST_SGST');
-        setReceivingLocationId(defaultAddr.id || null);
-      } else {
-        setSupplierGstin('');
-        setGstType('CGST_SGST');
-        setReceivingLocationId(null);
-      }
-
-      // 2. Fetch Supplier Shared products approved
-      const shareRes = await axiosInstance.get(
-        `/prod/supplier-product-share/paginated?supplierId=${supId}&shareStatus=APPROVED&page=0&size=500`,
-        { headers: { Accept: 'application/x-ndjson' } }
-      );
-      setSupplierProducts(parseNdjson(shareRes.data));
-
-      // 3. Fetch all products details for direct search lookup
-      const prodRes = await axiosInstance.get('/prod/products', {
+      // 2. Fetch all products list for search & select lookup (API from /admin/products/list)
+      const prodRes = await axiosInstance.get('/prod/products?page=0&size=50', {
         headers: { Accept: 'application/x-ndjson' },
       });
       const parsedProds = parseNdjson(prodRes.data);
+      setDirectProductOptions(parsedProds);
+      setInitialAllProducts(parsedProds);
       const mapping: Record<number, any> = {};
       parsedProds.forEach((p: any) => {
-        mapping[p.id] = p;
+        if (p.id) mapping[p.id] = p;
       });
       setAllProductsMap(mapping);
 
@@ -385,22 +496,159 @@ export default function ReceiveStockClient() {
     }
   };
 
-  // Direct Product Filter (Option A)
+  // Debounced Product Search using the API from /admin/products/list (by name or sku), min 3 chars required
+  useEffect(() => {
+    if (selectionMode !== 'direct') return;
+
+    const queryStr = directProductSearch.trim();
+
+    // If search is empty, restore initial list of products
+    if (!queryStr) {
+      setDirectProductOptions(initialAllProducts);
+      setLoadingDirectProducts(false);
+      return;
+    }
+
+    // Require at least 3 characters before triggering /prod/products search API
+    if (queryStr.length < 3) {
+      setLoadingDirectProducts(false);
+      return;
+    }
+
+    // If product is already selected and query matches the selected product name or code, don't trigger search
+    if (
+      selectedProductId &&
+      (queryStr.toLowerCase() === selectedProductName.trim().toLowerCase() ||
+        queryStr.toLowerCase() === itemCode.trim().toLowerCase())
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setLoadingDirectProducts(true);
+      try {
+        const results = await searchCatalogProductsFlexible(queryStr, {
+          minLength: 3,
+          limit: 300,
+        });
+        if (cancelled) return;
+
+        setDirectProductOptions(results);
+
+        // Update allProductsMap with newly loaded products
+        setAllProductsMap((prev) => {
+          const next = { ...prev };
+          results.forEach((p: any) => {
+            if (p.id) next[p.id] = p;
+          });
+          return next;
+        });
+      } catch (err) {
+        if (!cancelled) {
+          console.error('Failed to search products:', err);
+          setDirectProductOptions([]);
+        }
+      } finally {
+        if (!cancelled) setLoadingDirectProducts(false);
+      }
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [directProductSearch, selectionMode, selectedProductId, selectedProductName, itemCode, initialAllProducts]);
+
+  // Direct Product Filter (Option A) sorted in ascending alphabetical order
   const filteredDirectProducts = useMemo(() => {
     const addedProductIds = new Set(addedItems.map((item) => item.productId));
-    return supplierProducts.filter((item) => {
-      const prodId = item.productId || item.productid;
-      if (addedProductIds.has(prodId)) return false;
+    return directProductOptions
+      .filter((item) => {
+        const prodId = item.id || item.productId || item.productid;
+        return !addedProductIds.has(Number(prodId));
+      })
+      .sort((a, b) => {
+        const aName = (a.baseProductName || a.productName || a.name || '').trim();
+        const bName = (b.baseProductName || b.productName || b.name || '').trim();
+        return aName.localeCompare(bName, undefined, { sensitivity: 'base', numeric: true });
+      });
+  }, [directProductOptions, addedItems]);
 
-      const details = allProductsMap[prodId] || {};
-      const query = directProductSearch.toLowerCase();
-      return (
-        item.supplierSkuCode?.toLowerCase().includes(query) ||
-        details.baseProductName?.toLowerCase().includes(query) ||
-        String(prodId).includes(query)
-      );
-    });
-  }, [supplierProducts, allProductsMap, directProductSearch, addedItems]);
+  useEffect(() => {
+    directItemRefs.current = directItemRefs.current.slice(0, filteredDirectProducts.length);
+    setDirectHighlightIndex(filteredDirectProducts.length > 0 ? 0 : -1);
+  }, [filteredDirectProducts]);
+
+  useEffect(() => {
+    if (!isDirectProductFocused || directHighlightIndex < 0) return;
+    const container = directListRef.current;
+    const itemEl = directItemRefs.current[directHighlightIndex];
+    if (!container || !itemEl) return;
+
+    const itemTop = itemEl.offsetTop;
+    const itemBottom = itemTop + itemEl.offsetHeight;
+    const viewTop = container.scrollTop;
+    const viewBottom = viewTop + container.clientHeight;
+
+    if (itemTop < viewTop) {
+      container.scrollTop = itemTop;
+    } else if (itemBottom > viewBottom) {
+      container.scrollTop = itemBottom - container.clientHeight;
+    }
+  }, [directHighlightIndex, isDirectProductFocused]);
+
+  const handleDirectProductKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
+    const trimmedQuery = directProductSearch.trim();
+    const isUnderMinQuery =
+      !selectedProductId && trimmedQuery.length > 0 && trimmedQuery.length < 3;
+
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      e.stopPropagation();
+      directKeyboardNavRef.current = true;
+      if (!isDirectProductFocused) {
+        setIsDirectProductFocused(true);
+      }
+      if (!isUnderMinQuery && filteredDirectProducts.length > 0) {
+        setDirectHighlightIndex((prev) =>
+          prev < 0 ? 0 : (prev + 1) % filteredDirectProducts.length
+        );
+      }
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      e.stopPropagation();
+      directKeyboardNavRef.current = true;
+      if (!isDirectProductFocused) {
+        setIsDirectProductFocused(true);
+      }
+      if (!isUnderMinQuery && filteredDirectProducts.length > 0) {
+        setDirectHighlightIndex((prev) =>
+          prev <= 0 ? filteredDirectProducts.length - 1 : prev - 1
+        );
+      }
+    } else if (e.key === 'Enter') {
+      if (
+        isDirectProductFocused &&
+        !loadingDirectProducts &&
+        !isUnderMinQuery &&
+        filteredDirectProducts.length > 0
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        const targetIdx =
+          directHighlightIndex >= 0 && directHighlightIndex < filteredDirectProducts.length
+            ? directHighlightIndex
+            : 0;
+        handleSelectDirectProduct(filteredDirectProducts[targetIdx]);
+        setDirectHighlightIndex(-1);
+      }
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      setIsDirectProductFocused(false);
+      setDirectHighlightIndex(-1);
+    }
+  };
 
   // PO Filter (Option B)
   const filteredPOs = useMemo(() => {
@@ -417,6 +665,7 @@ export default function ReceiveStockClient() {
   const resetProductFields = (overrideMode?: 'direct' | 'po') => {
     const activeMode = overrideMode !== undefined ? overrideMode : selectionMode;
     setDirectProductSearch('');
+    setDirectProductOptions(initialAllProducts);
     if (activeMode !== 'po') {
       setPoProductSearch('');
       setSelectedPoId('');
@@ -440,6 +689,8 @@ export default function ReceiveStockClient() {
     }
     setSelectedPoItemId(null);
     setLastPrice(null);
+    setLastTaxableAmount(null);
+    setLastTotalAmount(null);
     setLastMRP(null);
     setPriceDifferencePercent(0);
     setPoLookupOptions([]);
@@ -453,13 +704,18 @@ export default function ReceiveStockClient() {
     setInvoiceDiscountAmount(0);
     setInvoiceDiscountType('PERCENTAGE');
     setShowFullForm(false);
+    setEditExistingGrnMode(false);
+    setDuplicateCheckError(null);
+    setExistingGrnNumber(null);
+    setDuplicateGrnInfo(null);
     setSupplierId('');
     setSupplierSearch('');
     setInvoiceNumber('');
-    setInvoiceDate(getTodayString());
+    setInvoiceDate('');
     setInvoiceDateError(null);
     setSupplierGstin('');
     setGstType('');
+    setSupplierAddresses([]);
     setReceivingLocationId(null);
     setSelectedWarehouseId('');
     setGrnRemarks('');
@@ -484,6 +740,8 @@ export default function ReceiveStockClient() {
     setItemTaxRate(0);
     setSelectedPoItemId(null);
     setLastPrice(null);
+    setLastTaxableAmount(null);
+    setLastTotalAmount(null);
     setLastMRP(null);
     setPriceDifferencePercent(0);
     setPoLookupOptions([]);
@@ -492,15 +750,36 @@ export default function ReceiveStockClient() {
     setStockBreakdown([]);
   };
 
+  const handleCloseSubmitSuccessModal = () => {
+    setSubmitSuccessModal({ open: false, message: '' });
+    setDuplicateCheckError(null);
+    setExistingGrnNumber(null);
+    handleResetAll();
+    router.refresh();
+  };
+
   // Load details when a product is selected in Direct Option
   const handleSelectDirectProduct = async (item: any) => {
-    const prodId = item.productId || item.productid;
+    const prodId = item.id || item.productId || item.productid;
     setSelectedProductId(prodId);
-    const initialName = allProductsMap[prodId]?.baseProductName || item.supplierSkuCode || '';
+    const initialName = item.baseProductName || item.productName || item.name || '';
+    const initialSku = item.defaultSku || item.productCode || item.skuCode || item.sku || item.supplierSkuCode || '';
+
     setSelectedProductName(initialName);
     setDirectProductSearch(initialName);
-    setItemCode(item.supplierSkuCode);
-    setItemPrice(item.supplierPrice || '');
+    setIsDirectProductFocused(false);
+    setItemCode(initialSku);
+    setItemPrice('');
+    if (item.mrp) {
+      setItemMrp(item.mrp);
+      setLastMRP(item.mrp);
+    }
+    if (item.hsnCode) {
+      setItemHsn(item.hsnCode);
+    }
+    if (item.taxPercentage !== undefined && item.taxPercentage !== null) {
+      setItemTaxRate(item.taxPercentage);
+    }
     
     // Fetch product details for Tax & HSN
     try {
@@ -515,18 +794,21 @@ export default function ReceiveStockClient() {
         prod = res.data?.data || res.data;
       }
       if (prod) {
-        setItemHsn(prod.hsnCode || '');
-        setItemTaxRate(prod.taxPercentage || 0);
-        setItemMrp(prod.mrp || '');
-        setLastMRP(prod.mrp || null);
-        setSelectedProductName(prod.baseProductName || initialName);
+        setItemHsn(prod.hsnCode || item.hsnCode || '');
+        setItemTaxRate(prod.taxPercentage ?? item.taxPercentage ?? 0);
+        setItemMrp(prod.mrp || item.mrp || '');
+        setLastMRP(prod.mrp || item.mrp || null);
+        setSelectedProductName(prod.baseProductName || prod.productName || initialName);
+        if (!initialSku && (prod.defaultSku || prod.productCode || prod.skuCode)) {
+          setItemCode(prod.defaultSku || prod.productCode || prod.skuCode);
+        }
       }
     } catch (err) {
       console.warn('Failed to load specific product detail:', err);
     }
 
-    // Validate Price
-    await triggerPriceValidation(prodId, item.supplierPrice || 0);
+    // Validate Price (fetch previous price history while keeping Price input blank for manual entry)
+    await triggerPriceValidation(prodId, 0);
 
     // Fetch PO Lookup options for this product
     try {
@@ -625,7 +907,9 @@ export default function ReceiveStockClient() {
       });
       const info = data?.data;
       if (info) {
-        setLastPrice(info.lastPrice);
+        setLastPrice(info.lastPrice ?? null);
+        setLastTaxableAmount(info.taxableAmount ?? info.lastPrice ?? null);
+        setLastTotalAmount(info.totalAmount ?? null);
         setPriceDifferencePercent(info.percentageDifference || 0);
       }
     } catch (err) {
@@ -753,7 +1037,7 @@ export default function ReceiveStockClient() {
       preOrderCount: preorders.reduce((sum, po) => sum + (po.orderedQty || 0), 0),
       purchaseOrderItemId: selectionMode === 'direct' 
         ? (selectedPoLookupId ? Number(selectedPoLookupId) : null)
-        : selectedPoItemId,
+        : (selectedPoItemId || null),
       purchaseOrderId: selectionMode === 'direct'
         ? (selectedPoOption
             ? (selectedPoOption.purchaseOrderId || selectedPoOption.poId || selectedPoOption.id || null)
@@ -923,11 +1207,16 @@ export default function ReceiveStockClient() {
       discount = discAmtNum;
     }
     const finalTotal = Math.max(0, totalBeforeInvoiceDiscount - discount);
+    const roundedTotal = Math.round(finalTotal);
+    const roundOffDiff = parseFloat((roundedTotal - finalTotal).toFixed(2));
 
     return {
       gross: gross.toFixed(2),
       tax: tax.toFixed(2),
-      total: finalTotal.toFixed(2)
+      rawTotal: finalTotal.toFixed(2),
+      total: roundedTotal.toFixed(2),
+      roundOff: roundOffDiff >= 0 ? `+₹${roundOffDiff.toFixed(2)}` : `-₹${Math.abs(roundOffDiff).toFixed(2)}`,
+      roundOffNum: roundOffDiff
     };
   }, [addedItems, invoiceDiscountAmount, invoiceDiscountType]);
 
@@ -980,8 +1269,15 @@ export default function ReceiveStockClient() {
       toast.error('Please select a Warehouse.');
       return;
     }
-    if (invoiceDateError) {
-      toast.error(invoiceDateError);
+    const cleanGstin = supplierGstin.trim().toUpperCase();
+    if (!cleanGstin) {
+      toast.error('GST number (GSTIN) is mandatory. Please enter or add a GSTIN before submitting.');
+      return;
+    }
+    const dateValidationError = getInvoiceDateValidationError(invoiceDate);
+    if (dateValidationError) {
+      setInvoiceDateError(dateValidationError);
+      toast.error(dateValidationError);
       return;
     }
 
@@ -1010,21 +1306,24 @@ export default function ReceiveStockClient() {
       warehouseId: Number(selectedWarehouseId),
       supplierId: Number(supplierId),
       supplierName: selectedSupplierName,
-      supplierGstin: supplierGstin,
+      supplierGstin: cleanGstin,
       supplierInvoiceNumber: invoiceNumber.trim(),
       supplierInvoiceDate: invoiceDate,
       invoiceTotalAmount: parseFloat(totals.total),
+      roundOffAmount: totals.roundOffNum,
+      roundOff: totals.roundOffNum,
       invoiceDiscountAmount: Number(invoiceDiscountAmount) || 0,
       invoiceDiscountType: invoiceDiscountType,
       remarks: grnRemarks.trim() || 'Receive Stock Submission',
       items: addedItems.map((item) => ({
-        purchaseOrderItemId: item.purchaseOrderItemId,
+        purchaseOrderItemId: item.purchaseOrderItemId ? Number(item.purchaseOrderItemId) : null,
         productId: item.productId,
         invoiceQty: item.invoiceQty,
         receivedQty: item.receivedQty,
         unitPrice: item.price,
         mrp: item.mrp,
         taxRate: item.taxRate,
+        taxPercentage: item.taxRate,
         discountAmount: item.discountAmount || 0,
         discountType: item.discountType || 'PERCENTAGE',
         taxableValue: parseFloat(item.grossAmount.toFixed(2)),
@@ -1036,17 +1335,53 @@ export default function ReceiveStockClient() {
     console.log('=== GRN Submit Payload ===');
     console.log(JSON.stringify(payload, null, 2));
 
+    const openGrnSuccessModal = (resData: any) => {
+      const apiMsg =
+        resData?.message && resData.message !== 'Success'
+          ? resData.message
+          : 'Invoice stock submitted successfully!';
+      const grnNo = resData?.data?.grnNumber || resData?.grnNumber || '';
+      setSubmitSuccessModal({
+        open: true,
+        message: apiMsg,
+        grnNumber: grnNo,
+        invoiceNumber: invoiceNumber.trim(),
+        supplierName: selectedSupplierName,
+        itemCount: addedItems.length,
+        totalAmount: totals.total,
+      });
+    };
+
     try {
       const response = await axiosInstance.post('/stock/grn', payload);
       if (response.status === 200 || response.data?.success) {
         toast.success('Stock received successfully!', { id: toastId });
-        
-        handleResetAll();
+        openGrnSuccessModal(response.data);
       } else {
         throw new Error(response.data?.message || 'Server error occurred during submission.');
       }
     } catch (err: any) {
       console.error('GRN submit failed:', err);
+      // Auto-fallback: if backend server enforces unrounded calculated total
+      const errorMsg = err.response?.data?.message || '';
+      if (errorMsg.includes('Invoice total mismatch') && errorMsg.includes(totals.rawTotal) && totals.rawTotal !== totals.total) {
+        console.warn('Backend rejected rounded total. Retrying with unrounded raw total:', totals.rawTotal);
+        try {
+          const fallbackPayload = {
+            ...payload,
+            invoiceTotalAmount: parseFloat(totals.rawTotal)
+          };
+          const fbRes = await axiosInstance.post('/stock/grn', fallbackPayload);
+          if (fbRes.status === 200 || fbRes.data?.success) {
+            toast.success('Stock received successfully!', { id: toastId });
+            openGrnSuccessModal(fbRes.data);
+            return;
+          }
+        } catch (fbErr: any) {
+          console.error('Fallback GRN submission also failed:', fbErr);
+        }
+      }
+
       let errMsg = 'Failed to submit receive stock. Verify item values.';
       if (err.response?.data?.message) {
         errMsg = err.response.data.message;
@@ -1060,7 +1395,22 @@ export default function ReceiveStockClient() {
   return (
     <div className={`space-y-6 ${showFullForm ? 'w-full' : 'max-w-7xl mx-auto px-1'}`}>
       {/* Part 1: Supplier & Invoice Initial Check */}
-      {!showFullForm ? (
+      {editExistingGrnMode && duplicateGrnInfo?.grnId ? (
+        <ExistingGrnEditView
+          grnId={duplicateGrnInfo.grnId}
+          initialSupplierId={supplierId}
+          initialSupplierName={selectedSupplierName}
+          initialInvoiceNumber={invoiceNumber.trim()}
+          reportFallbackItems={duplicateGrnInfo.items}
+          onBackToNewReceive={() => {
+            setEditExistingGrnMode(false);
+            setDuplicateCheckError(null);
+            setExistingGrnNumber(null);
+            setDuplicateGrnInfo(null);
+            setInvoiceNumber('');
+          }}
+        />
+      ) : !showFullForm ? (
         <div className="flex flex-col items-center justify-center min-h-[calc(100vh-220px)] py-4">
           <div className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl overflow-hidden transition-all duration-300">
             <div className="bg-[var(--primary)] px-6 py-4 text-white">
@@ -1092,7 +1442,7 @@ export default function ReceiveStockClient() {
                         }
                       }}
                       placeholder="Search supplier..."
-                      className="w-full h-10 pl-3 pr-8 text-xs bg-slate-50 dark:bg-slate-955 border border-slate-200 dark:border-slate-800 focus:border-[var(--primary)] focus:ring-2 focus:ring-[var(--primary)]/20 rounded-xl focus:outline-none text-slate-800 dark:text-slate-205 font-medium transition-all"
+                      className="w-full h-10 pl-3 pr-8 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 focus:border-[var(--primary)] focus:ring-2 focus:ring-[var(--primary)]/20 rounded-xl focus:outline-none text-slate-800 dark:text-slate-200 font-medium transition-all"
                     />
                     {supplierId && (
                       <button
@@ -1129,7 +1479,7 @@ export default function ReceiveStockClient() {
                               className={`w-full text-left px-3 py-2 text-xs border-b border-slate-100 dark:border-slate-700/50 last:border-b-0 transition-colors ${
                                 isHighlighted
                                   ? 'bg-blue-50 dark:bg-blue-950/50 text-[var(--primary)] dark:text-blue-400 font-bold'
-                                  : 'hover:bg-slate-100 dark:hover:bg-slate-750 text-slate-700 dark:text-slate-200'
+                                  : 'hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200'
                               }`}
                             >
                               <div className="font-semibold truncate">{sup.name}</div>
@@ -1161,20 +1511,59 @@ export default function ReceiveStockClient() {
                   type="text"
                   required
                   value={invoiceNumber}
-                  onChange={(e) => setInvoiceNumber(e.target.value)}
+                  onChange={(e) => {
+                    setInvoiceNumber(e.target.value);
+                    if (duplicateCheckError) {
+                      setDuplicateCheckError(null);
+                      setExistingGrnNumber(null);
+                      setDuplicateGrnInfo(null);
+                    }
+                  }}
                   placeholder="Enter invoice number..."
-                  className="w-full h-10 px-3 text-xs bg-slate-50 dark:bg-slate-955 border border-slate-200 dark:border-slate-800 focus:border-[var(--primary)] focus:ring-2 focus:ring-[var(--primary)]/20 rounded-xl focus:outline-none text-slate-800 dark:text-slate-205 font-medium transition-all"
+                  className="w-full h-10 px-3 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 focus:border-[var(--primary)] focus:ring-2 focus:ring-[var(--primary)]/20 rounded-xl focus:outline-none text-slate-800 dark:text-slate-200 font-medium transition-all"
                 />
               </div>
 
-              {/* Error warning if duplicate */}
+              {/* Error warning if duplicate + Edit Existing Option */}
               {duplicateCheckError && (
-                <div className="bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-800 rounded-xl p-3 flex gap-2 text-red-600 dark:text-red-400 text-xs">
-                  <AlertTriangle size={16} className="flex-shrink-0 mt-0.5" />
-                  <div>
-                    <span className="font-semibold">Invoice Already Created</span>
-                    <p className="mt-1 opacity-90">{duplicateCheckError}</p>
+                <div className="bg-amber-50 dark:bg-amber-950/25 border border-amber-200 dark:border-amber-800/70 rounded-xl p-3.5 space-y-2.5 text-xs">
+                  <div className="flex gap-2 text-amber-800 dark:text-amber-200">
+                    <AlertTriangle size={16} className="flex-shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                    <div className="min-w-0">
+                      <span className="font-bold block">Invoice Already Created</span>
+                      <p className="mt-0.5 text-amber-700 dark:text-amber-300">{duplicateCheckError}</p>
+                      {duplicateGrnInfo && (
+                        <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-600 dark:text-slate-300">
+                          {duplicateGrnInfo.warehouseName && (
+                            <span className="px-2 py-0.5 rounded-md bg-white/80 dark:bg-slate-900 border border-amber-200 dark:border-amber-800 font-semibold">
+                              {duplicateGrnInfo.warehouseName}
+                            </span>
+                          )}
+                          {duplicateGrnInfo.invoiceDate && (
+                            <span>Date: {formatDateShort(duplicateGrnInfo.invoiceDate)}</span>
+                          )}
+                          <span>({duplicateGrnInfo.itemCount} item(s))</span>
+                        </div>
+                      )}
+                    </div>
                   </div>
+
+                  {duplicateGrnInfo?.grnId ? (
+                    duplicateGrnInfo.invoiceStatus === 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => setEditExistingGrnMode(true)}
+                        className="w-full h-9 px-3 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold transition-all shadow-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <Edit3 size={14} />
+                        <span>Edit / Add Items to {duplicateGrnInfo.grnNumber}</span>
+                      </button>
+                    ) : (
+                      <div className="px-3 py-2 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[11px] font-semibold">
+                        This GRN is already Verified / Locked and cannot be edited.
+                      </div>
+                    )
+                  ) : null}
                 </div>
               )}
 
@@ -1214,16 +1603,16 @@ export default function ReceiveStockClient() {
                 </button>
               </div>
 
-              <div className="p-5 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 items-center">
+              <div className="p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-8 gap-4 items-start">
                 {/* Read Only values from Proceed */}
                 <div>
                   <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-500 uppercase tracking-wide">Selected Supplier</label>
-                  <span className="text-xs font-bold text-slate-800 dark:text-slate-200 mt-1 block">{selectedSupplierName}</span>
+                  <span className="text-xs font-bold text-slate-800 dark:text-slate-200 mt-1.5 block">{selectedSupplierName}</span>
                 </div>
 
                 <div>
                   <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-500 uppercase tracking-wide">Invoice Number</label>
-                  <span className="text-xs font-bold text-slate-800 dark:text-slate-200 mt-1 block font-mono">{invoiceNumber}</span>
+                  <span className="text-xs font-bold text-slate-800 dark:text-slate-200 mt-1.5 block font-mono">{invoiceNumber}</span>
                 </div>
 
                 {/* Date */}
@@ -1233,9 +1622,14 @@ export default function ReceiveStockClient() {
                     <input
                       type="date"
                       required
+                      max={getTodayString()}
                       value={invoiceDate}
                       onChange={handleInvoiceDateChange}
-                      className="w-full h-9 px-3 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500/20 rounded-xl focus:outline-none text-slate-800 dark:text-slate-205 font-medium transition-all"
+                      className={`w-full h-9 px-3 text-xs bg-slate-50 dark:bg-slate-950 border ${
+                        invoiceDateError
+                          ? 'border-red-400 focus:border-red-500 focus:ring-red-500/20'
+                          : 'border-slate-200 dark:border-slate-800 focus:border-indigo-500 focus:ring-indigo-500/20'
+                      } focus:ring-1 rounded-xl focus:outline-none text-slate-800 dark:text-slate-200 font-medium transition-all`}
                     />
                   </div>
                   {invoiceDateError && (
@@ -1259,16 +1653,103 @@ export default function ReceiveStockClient() {
                   </select>
                 </div>
 
+                {/* Supplier Registered Address & GSTIN Selector */}
+                <div className="sm:col-span-2 xl:col-span-2">
+                  <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-500 uppercase tracking-wide mb-1">
+                    Supplier Registered Address
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <select
+                      value={receivingLocationId ?? ''}
+                      onChange={(e) => handleSelectSupplierAddress(e.target.value)}
+                      disabled={supplierAddresses.length === 0}
+                      className="flex-1 min-w-0 h-9 px-2.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 focus:border-indigo-500 rounded-xl focus:outline-none text-slate-700 dark:text-slate-300 font-medium cursor-pointer disabled:opacity-60"
+                    >
+                      {supplierAddresses.length === 0 ? (
+                        <option value="">No registered address — click + to add</option>
+                      ) : (
+                        supplierAddresses.map((addr) => {
+                          const title = addr.label || `Address #${addr.id}`;
+                          const loc = [addr.city, addr.state].filter(Boolean).join(', ') || addr.addressLine1 || '';
+                          const gstTag = addr.gstin ? addr.gstin : 'No GSTIN';
+                          return (
+                            <option key={`sup-addr-${addr.id}`} value={addr.id}>
+                              {title}{loc ? ` — ${loc}` : ''} ({gstTag})
+                            </option>
+                          );
+                        })
+                      )}
+                    </select>
+
+                    {receivingLocationId && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAddressModalInitialMode(receivingLocationId);
+                          setIsAddressGstModalOpen(true);
+                        }}
+                        disabled={!supplierId}
+                        className="h-9 px-2.5 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 text-indigo-700 dark:text-indigo-300 flex items-center justify-center shrink-0 transition-all cursor-pointer disabled:opacity-50"
+                        title="Edit Selected Address & GSTIN"
+                      >
+                        <Edit3 size={14} />
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAddressModalInitialMode('NEW');
+                        setIsAddressGstModalOpen(true);
+                      }}
+                      disabled={!supplierId}
+                      className="h-9 px-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white flex items-center justify-center shrink-0 shadow-2xs transition-all cursor-pointer"
+                      title="Add New Supplier Registered Address & GSTIN"
+                    >
+                      <Plus size={15} />
+                    </button>
+                  </div>
+                </div>
+
                 {/* GSTIN */}
                 <div>
-                  <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-500 uppercase tracking-wide mb-1">GSTIN</label>
-                  <input
-                    type="text"
-                    value={supplierGstin}
-                    onChange={(e) => setSupplierGstin(e.target.value)}
-                    placeholder="Enter GSTIN..."
-                    className="w-full h-9 px-3 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 focus:border-indigo-500 rounded-xl focus:outline-none text-slate-800 dark:text-slate-205 font-medium transition-all font-mono"
-                  />
+                  <label className="block text-[10px] font-bold text-slate-600 dark:text-slate-500 uppercase tracking-wide mb-1">
+                    GSTIN <span className="text-red-500">*</span>
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      required
+                      readOnly
+                      maxLength={15}
+                      value={supplierGstin}
+                      placeholder="Auto-filled from address..."
+                      className={`flex-1 min-w-0 h-9 px-3 text-xs bg-slate-100 dark:bg-slate-900 border ${
+                        !supplierGstin.trim()
+                          ? 'border-red-300 dark:border-red-800'
+                          : 'border-slate-200 dark:border-slate-800'
+                      } rounded-xl focus:outline-none text-slate-600 dark:text-slate-400 font-medium font-mono cursor-not-allowed select-all`}
+                    />
+                    {!supplierGstin.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAddressModalInitialMode(receivingLocationId ?? 'NEW');
+                          setIsAddressGstModalOpen(true);
+                        }}
+                        disabled={!supplierId}
+                        className="h-9 px-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white flex items-center justify-center shrink-0 shadow-2xs transition-all cursor-pointer"
+                        title="Add Supplier Registered Address & GSTIN"
+                      >
+                        <Plus size={15} />
+                      </button>
+                    )}
+                  </div>
+                  {!supplierGstin.trim() && (
+                    <span className="text-[10px] text-red-500 font-semibold mt-1 block">
+                      GST number is required to submit invoice
+                    </span>
+                  )}
                 </div>
 
                 {/* GST Type Display */}
@@ -1287,9 +1768,9 @@ export default function ReceiveStockClient() {
 
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
               {/* Block 2: Product Select & Details Input */}
-              <div className="lg:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden">
-              <div className="bg-slate-50 dark:bg-slate-955 px-5 py-3 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
-                <span className="text-xs font-bold uppercase tracking-wider text-slate-700">Add Item Block</span>
+              <div className="lg:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm overflow-visible">
+              <div className="bg-slate-50 dark:bg-slate-950 px-5 py-3 border-b border-slate-100 dark:border-slate-800 rounded-t-2xl flex items-center justify-between">
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-200">Add Item Block</span>
                 
                 {/* Switch Option A/B tabs */}
                 <div className="flex bg-slate-200/60 dark:bg-slate-800 p-0.5 rounded-lg">
@@ -1302,7 +1783,7 @@ export default function ReceiveStockClient() {
                     className={`px-3 py-1 text-[10px] font-bold rounded-md transition-all ${
                       selectionMode === 'direct' 
                         ? 'bg-white dark:bg-slate-900 text-[var(--primary)] shadow-sm' 
-                        : 'text-slate-700 dark:text-slate-400 hover:text-slate-850'
+                        : 'text-slate-700 dark:text-slate-400 hover:text-slate-800'
                     }`}
                   >
                     Option A: Direct Select
@@ -1316,7 +1797,7 @@ export default function ReceiveStockClient() {
                     className={`px-3 py-1 text-[10px] font-bold rounded-md transition-all ${
                       selectionMode === 'po' 
                         ? 'bg-white dark:bg-slate-900 text-[var(--primary)] shadow-sm' 
-                        : 'text-slate-700 dark:text-slate-400 hover:text-slate-850'
+                        : 'text-slate-700 dark:text-slate-400 hover:text-slate-800'
                     }`}
                   >
                     Option B: PO Products
@@ -1327,16 +1808,17 @@ export default function ReceiveStockClient() {
               <div className="p-5 space-y-4">
                 {/* Search select controls based on Mode */}
                 {selectionMode === 'direct' ? (
-                  // Direct Product selection
-                  <div className="relative">
+                  // Direct Product selection (search all products by name or SKU)
+                  <div className="relative" onKeyDown={handleDirectProductKeyDown}>
                     <label className="block text-[10px] font-bold text-slate-600 uppercase tracking-wide mb-1">Product List *</label>
                     <div className="relative">
                       <input
                         type="text"
                         value={directProductSearch}
                         onFocus={() => setIsDirectProductFocused(true)}
-                        onBlur={() => setTimeout(() => setIsDirectProductFocused(false), 200)}
+                        onBlur={() => setTimeout(() => setIsDirectProductFocused(false), 250)}
                         onChange={(e) => {
+                          directKeyboardNavRef.current = false;
                           setDirectProductSearch(e.target.value);
                           setIsDirectProductFocused(true);
                           if (selectedProductId) {
@@ -1344,40 +1826,110 @@ export default function ReceiveStockClient() {
                             resetProductFields();
                           }
                         }}
-                        placeholder="Search approved supplier products..."
-                        className="w-full h-10 pl-3 pr-8 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 focus:border-[var(--primary)] rounded-xl focus:outline-none text-slate-800 dark:text-slate-205 font-semibold transition-all"
+                        placeholder="Search by product keywords (e.g. pigeon 102) or SKU (min 3 chars)..."
+                        className="w-full h-10 pl-3 pr-28 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 focus:border-[var(--primary)] rounded-xl focus:outline-none text-slate-800 dark:text-slate-200 font-semibold transition-all"
                       />
-                      {selectedProductId && (
-                        <button
-                          type="button"
-                          onClick={() => resetProductFields()}
-                          className="absolute right-2.5 top-3 text-slate-455 hover:text-slate-700"
-                        >
-                          <X size={14} />
-                        </button>
-                      )}
+                      <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1.5">
+                        {loadingDirectProducts ? (
+                          <span className="text-blue-600">
+                            <Loader2 size={14} className="animate-spin" />
+                          </span>
+                        ) : (
+                          <>
+                            {!selectedProductId &&
+                              directProductSearch.trim().length > 0 &&
+                              directProductSearch.trim().length < 3 && (
+                                <span className="text-[10px] font-semibold text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/60 px-1.5 py-0.5 rounded">
+                                  Min 3 chars
+                                </span>
+                              )}
+                            {(selectedProductId || directProductSearch) && (
+                              <button
+                                type="button"
+                                onClick={() => resetProductFields()}
+                                title="Clear product search"
+                                className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 p-0.5"
+                              >
+                                <X size={14} />
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
                     </div>
 
-                    {isDirectProductFocused && filteredDirectProducts.length > 0 && (
-                      <div className="absolute z-50 w-full mt-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg shadow-lg max-h-60 overflow-y-auto scrollbar-thin">
-                        {filteredDirectProducts.map((item, idx) => {
-                          const prodId = item.productId || item.productid;
-                          const details = allProductsMap[prodId] || {};
-                          return (
-                            <button
-                              key={`direct-p-${item.id || idx}`}
-                              type="button"
-                              onMouseDown={() => handleSelectDirectProduct(item)}
-                              className="w-full text-left px-3 py-2 text-xs hover:bg-slate-100 dark:hover:bg-slate-750 text-slate-755 dark:text-slate-200 border-b border-slate-100 dark:border-slate-750 last:border-b-0 transition-colors"
-                            >
-                              <div className="font-semibold truncate">{details.baseProductName || 'Unnamed Product'}</div>
-                              <div className="flex gap-2 text-[10px] text-slate-400 mt-1 font-mono">
-                                <span>SKU: {item.supplierSkuCode}</span>
-                                <span>• Price: ₹{item.supplierPrice}</span>
-                              </div>
-                            </button>
-                          );
-                        })}
+                    {isDirectProductFocused && (
+                      <div
+                        ref={directListRef}
+                        role="listbox"
+                        onMouseMove={() => {
+                          directKeyboardNavRef.current = false;
+                        }}
+                        onMouseDown={(e) => {
+                          if (e.target === e.currentTarget) {
+                            e.preventDefault();
+                          }
+                        }}
+                        className="absolute z-50 w-full mt-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg shadow-lg max-h-60 overflow-y-auto scrollbar-thin"
+                      >
+                        {loadingDirectProducts ? (
+                          <div className="flex items-center justify-center p-4 gap-2 text-xs text-slate-400">
+                            <Loader2 size={14} className="animate-spin text-blue-600" />
+                            <span>Searching products...</span>
+                          </div>
+                        ) : !selectedProductId &&
+                          directProductSearch.trim().length > 0 &&
+                          directProductSearch.trim().length < 3 ? (
+                          <div className="p-3 text-xs text-amber-600 dark:text-amber-400 text-center font-medium">
+                            Type at least 3 characters to search products ({directProductSearch.trim().length}/3)
+                          </div>
+                        ) : filteredDirectProducts.length > 0 ? (
+                          filteredDirectProducts.map((item, idx) => {
+                            const prodId = item.id || item.productId || item.productid;
+                            const prodName = item.baseProductName || item.productName || item.name || 'Unnamed Product';
+                            const prodSku = item.defaultSku || item.productCode || item.skuCode || item.sku || item.supplierSkuCode || '-';
+                            const prodPrice = item.costPrice || item.supplierPrice || null;
+                            const prodMrp = item.mrp || null;
+                            const isHighlighted = idx === directHighlightIndex;
+
+                            return (
+                              <button
+                                key={`direct-p-${prodId || idx}`}
+                                ref={(el) => {
+                                  directItemRefs.current[idx] = el;
+                                }}
+                                type="button"
+                                role="option"
+                                aria-selected={isHighlighted}
+                                onMouseEnter={() => {
+                                  if (!directKeyboardNavRef.current) {
+                                    setDirectHighlightIndex(idx);
+                                  }
+                                }}
+                                onMouseDown={() => handleSelectDirectProduct(item)}
+                                className={`w-full text-left px-3 py-2 text-xs border-b border-slate-100 dark:border-slate-700 last:border-b-0 transition-colors ${
+                                  isHighlighted
+                                    ? 'bg-blue-100 dark:bg-blue-900/60 text-blue-900 dark:text-blue-100 ring-1 ring-inset ring-blue-500/40 border-l-2 border-l-blue-600'
+                                    : 'hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200'
+                                }`}
+                              >
+                                <div className="font-semibold truncate">{prodName}</div>
+                                <div className="flex flex-wrap gap-2 text-[10px] text-slate-400 mt-0.5 font-mono">
+                                  <span>SKU: {prodSku}</span>
+                                  {prodPrice !== null && <span>• Cost: ₹{prodPrice}</span>}
+                                  {prodMrp !== null && <span>• MRP: ₹{prodMrp}</span>}
+                                  {item.brand && <span>• Brand: {item.brand}</span>}
+                                </div>
+                              </button>
+                            );
+                          })
+                        ) : (
+                          <div className="p-3 text-xs text-slate-400 text-center">
+                            {directProductSearch.trim()
+                              ? `No products found matching "${directProductSearch}"`
+                              : 'No products available'}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1403,7 +1955,7 @@ export default function ReceiveStockClient() {
                             }
                           }}
                           placeholder="Search PO by number..."
-                          className="w-full h-10 pl-3 pr-8 text-xs bg-slate-50 dark:bg-slate-955 border border-slate-200 dark:border-slate-800 focus:border-[var(--primary)] rounded-xl focus:outline-none text-slate-800 dark:text-slate-205 font-semibold transition-all"
+                          className="w-full h-10 pl-3 pr-8 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 focus:border-[var(--primary)] rounded-xl focus:outline-none text-slate-800 dark:text-slate-200 font-semibold transition-all"
                         />
                         {selectedPoId && (
                           <button
@@ -1413,7 +1965,7 @@ export default function ReceiveStockClient() {
                               setPoProducts([]);
                               resetProductFields('direct');
                             }}
-                            className="absolute right-2.5 top-3 text-slate-455 hover:text-slate-700"
+                            className="absolute right-2.5 top-3 text-slate-400 hover:text-slate-700"
                           >
                             <X size={14} />
                           </button>
@@ -1427,7 +1979,7 @@ export default function ReceiveStockClient() {
                               key={`po-sel-${po.id || idx}`}
                               type="button"
                               onMouseDown={() => handleSelectPO(po)}
-                              className="w-full text-left px-3 py-2 text-xs hover:bg-slate-100 dark:hover:bg-slate-750 text-slate-755 dark:text-slate-200 border-b border-slate-100 dark:border-slate-750 last:border-b-0 transition-colors"
+                              className="w-full text-left px-3 py-2 text-xs hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border-b border-slate-100 dark:border-slate-700 last:border-b-0 transition-colors"
                             >
                               <div className="font-semibold truncate text-[var(--primary)] font-mono">{po.poNumber}</div>
                               <div className="flex gap-2 text-[10px] text-slate-400 mt-0.5">
@@ -1495,16 +2047,29 @@ export default function ReceiveStockClient() {
                         value={itemPrice}
                         onChange={(e) => handlePriceChange(e.target.value)}
                         placeholder="0.00"
-                        className="w-full h-9 pl-6 pr-2 text-xs bg-slate-50 dark:bg-slate-955 border border-slate-200 dark:border-slate-800 focus:border-[var(--primary)] rounded-xl focus:outline-none text-slate-800 dark:text-slate-205 font-bold transition-all disabled:opacity-60"
+                        className="w-full h-9 pl-6 pr-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 focus:border-[var(--primary)] rounded-xl focus:outline-none text-slate-800 dark:text-slate-200 font-bold transition-all disabled:opacity-60"
                       />
                     </div>
                     {/* Price History validate message */}
                     {selectedProductId && (
                       <div className="mt-1 space-y-0.5">
-                        <span className="text-[10px] text-emerald-700 font-bold block">
-                          Previous: {lastPrice ? `₹${lastPrice}` : 'No History'}
-                        </span>
-                        {priceDifferencePercent !== 0 && (
+                        {lastTaxableAmount !== null || lastTotalAmount !== null || lastPrice !== null ? (
+                          <>
+                            <span className="text-[10px] text-emerald-700 dark:text-emerald-400 font-bold block">
+                              Prev (Excl. Tax): ₹{lastTaxableAmount ?? lastPrice}
+                            </span>
+                            {lastTotalAmount !== null && (
+                              <span className="text-[10px] text-slate-600 dark:text-slate-300 font-bold block">
+                                Prev (Incl. Tax): ₹{lastTotalAmount}
+                              </span>
+                            )}
+                          </>
+                        ) : (
+                          <span className="text-[10px] text-emerald-700 dark:text-emerald-400 font-bold block">
+                            Previous: No History
+                          </span>
+                        )}
+                        {itemPrice !== '' && priceDifferencePercent !== 0 && (
                           <span className={`text-[9px] font-bold block ${
                             priceDifferencePercent > 0 ? 'text-amber-500' : 'text-emerald-500'
                           }`}>
@@ -1526,11 +2091,11 @@ export default function ReceiveStockClient() {
                         value={itemMrp}
                         onChange={(e) => setItemMrp(e.target.value ? parseFloat(e.target.value) : '')}
                         placeholder="0.00"
-                        className="w-full h-9 pl-6 pr-2 text-xs bg-slate-50 dark:bg-slate-955 border border-slate-200 dark:border-slate-800 focus:border-[var(--primary)] rounded-xl focus:outline-none text-slate-800 dark:text-slate-205 font-bold transition-all disabled:opacity-60"
+                        className="w-full h-9 pl-6 pr-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 focus:border-[var(--primary)] rounded-xl focus:outline-none text-slate-800 dark:text-slate-200 font-bold transition-all disabled:opacity-60"
                       />
                     </div>
                     {selectedProductId && lastMRP !== null && (
-                      <span className="text-[10px] text-slate-600 font-bold mt-1 block">
+                      <span className="text-[10px] text-slate-600 dark:text-slate-300 font-bold mt-1 block">
                         Previous: ₹{lastMRP}
                       </span>
                     )}
@@ -1578,7 +2143,7 @@ export default function ReceiveStockClient() {
                       value={invoiceQty}
                       onChange={(e) => setInvoiceQty(e.target.value ? parseInt(e.target.value) : '')}
                       placeholder="0"
-                      className="w-full h-9 px-3 text-xs bg-slate-55 dark:bg-slate-955 border border-slate-200 dark:border-slate-800 focus:border-[var(--primary)] rounded-xl focus:outline-none text-slate-800 dark:text-slate-205 font-bold transition-all disabled:opacity-60"
+                      className="w-full h-9 px-3 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 focus:border-[var(--primary)] rounded-xl focus:outline-none text-slate-800 dark:text-slate-200 font-bold transition-all disabled:opacity-60"
                     />
                   </div>
 
@@ -1591,7 +2156,7 @@ export default function ReceiveStockClient() {
                       value={qtyReceived}
                       onChange={(e) => setQtyReceived(e.target.value ? parseInt(e.target.value) : '')}
                       placeholder="0"
-                      className="w-full h-9 px-3 text-xs bg-slate-55 dark:bg-slate-955 border border-slate-200 dark:border-slate-800 focus:border-[var(--primary)] rounded-xl focus:outline-none text-slate-800 dark:text-slate-205 font-bold transition-all disabled:opacity-60"
+                      className="w-full h-9 px-3 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 focus:border-[var(--primary)] rounded-xl focus:outline-none text-slate-800 dark:text-slate-200 font-bold transition-all disabled:opacity-60"
                     />
                   </div>
 
@@ -1602,7 +2167,7 @@ export default function ReceiveStockClient() {
                       disabled={!selectedProductId}
                       value={itemDiscountType}
                       onChange={(e) => setItemDiscountType(e.target.value as 'PERCENTAGE' | 'FIXED')}
-                      className="w-full h-9 px-2 text-xs bg-slate-50 dark:bg-slate-955 border border-slate-200 dark:border-slate-800 focus:border-[var(--primary)] rounded-xl focus:outline-none text-slate-700 dark:text-slate-350 font-semibold cursor-pointer"
+                      className="w-full h-9 px-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 focus:border-[var(--primary)] rounded-xl focus:outline-none text-slate-700 dark:text-slate-300 font-semibold cursor-pointer"
                     >
                       <option value="PERCENTAGE">PERCENTAGE</option>
                       <option value="FIXED">FIXED</option>
@@ -1618,7 +2183,7 @@ export default function ReceiveStockClient() {
                       value={itemDiscountAmount}
                       onChange={(e) => setItemDiscountAmount(e.target.value ? parseFloat(e.target.value) : '')}
                       placeholder="0.00"
-                      className="w-full h-9 px-3 text-xs bg-slate-55 dark:bg-slate-955 border border-slate-200 dark:border-slate-800 focus:border-[var(--primary)] rounded-xl focus:outline-none text-slate-800 dark:text-slate-205 font-bold transition-all disabled:opacity-60"
+                      className="w-full h-9 px-3 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 focus:border-[var(--primary)] rounded-xl focus:outline-none text-slate-800 dark:text-slate-200 font-bold transition-all disabled:opacity-60"
                     />
                   </div>
 
@@ -1631,7 +2196,7 @@ export default function ReceiveStockClient() {
                           disabled={!selectedProductId || poLookupOptions.length === 0}
                           value={selectedPoLookupId}
                           onChange={(e) => setSelectedPoLookupId(e.target.value ? Number(e.target.value) : '')}
-                          className="w-full h-9 px-2 text-xs bg-slate-50 dark:bg-slate-955 border border-slate-200 dark:border-slate-800 focus:border-[var(--primary)] rounded-xl focus:outline-none text-slate-700 dark:text-slate-350 font-semibold disabled:opacity-60 cursor-pointer"
+                          className="w-full h-9 px-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 focus:border-[var(--primary)] rounded-xl focus:outline-none text-slate-700 dark:text-slate-300 font-semibold disabled:opacity-60 cursor-pointer"
                         >
                           <option value="">Select PO Item</option>
                           {poLookupOptions.map((po) => (
@@ -1659,7 +2224,7 @@ export default function ReceiveStockClient() {
                     <div className="col-span-12 bg-[var(--primary-light-bg)] border border-[var(--primary)]/20 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3 text-xs transition-all">
                       <div className="flex items-center gap-1.5">
                         <span className="text-slate-500 font-bold uppercase text-[9px] tracking-wide">Gross Amount:</span>
-                        <span className="text-slate-805 dark:text-slate-200 font-bold font-mono">₹{previewCalculation.rawGross}</span>
+                        <span className="text-slate-800 dark:text-slate-200 font-bold font-mono">₹{previewCalculation.rawGross}</span>
                       </div>
                       <div className="flex items-center gap-1.5">
                         <span className="text-amber-600 dark:text-amber-500 font-bold uppercase text-[9px] tracking-wide">Item Disc:</span>
@@ -1667,11 +2232,11 @@ export default function ReceiveStockClient() {
                       </div>
                       <div className="flex items-center gap-1.5">
                         <span className="text-slate-500 font-bold uppercase text-[9px] tracking-wide">Taxable Value:</span>
-                        <span className="text-slate-805 dark:text-slate-200 font-bold font-mono">₹{previewCalculation.gross}</span>
+                        <span className="text-slate-800 dark:text-slate-200 font-bold font-mono">₹{previewCalculation.gross}</span>
                       </div>
                       <div className="flex items-center gap-1.5">
                         <span className="text-slate-500 font-bold uppercase text-[9px] tracking-wide">GST Value:</span>
-                        <span className="text-slate-505 dark:text-slate-400 font-bold font-mono">₹{previewCalculation.taxAmt}</span>
+                        <span className="text-slate-500 dark:text-slate-400 font-bold font-mono">₹{previewCalculation.taxAmt}</span>
                       </div>
                       <div className="flex items-center gap-1.5">
                         <span className="text-[var(--primary)] font-bold uppercase text-[9px] tracking-wide">Total Value:</span>
@@ -1701,7 +2266,7 @@ export default function ReceiveStockClient() {
             
             {/* Part 3: PreOrder Details */}
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden">
-              <div className="bg-slate-50 dark:bg-slate-955 px-4 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+              <div className="bg-slate-50 dark:bg-slate-950 px-4 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
                 <span className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-2">
                   <Clock size={14} className="text-red-500 animate-pulse" />
                   PreOrder Details
@@ -1731,7 +2296,7 @@ export default function ReceiveStockClient() {
                         <th className="py-2 px-3">Awb / Courier</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-medium text-slate-700 dark:text-slate-350">
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-medium text-slate-700 dark:text-slate-300">
                       {preorders.map((po, idx) => (
                         <tr key={`pre-${po.id || idx}`} className="hover:bg-slate-50/50">
                           <td className="py-2 px-3">
@@ -1742,7 +2307,7 @@ export default function ReceiveStockClient() {
                           <td className="py-2 px-3 text-center font-bold">{po.orderedQty}</td>
                           <td className="py-2 px-3">
                             <div className="truncate max-w-[90px]">{po.awbNumber || 'No AWB'}</div>
-                            <div className="text-[8px] text-slate-405 mt-0.5">{po.courierId || 'No Courier'}</div>
+                            <div className="text-[8px] text-slate-400 mt-0.5">{po.courierId || 'No Courier'}</div>
                           </td>
                         </tr>
                       ))}
@@ -1754,7 +2319,7 @@ export default function ReceiveStockClient() {
 
             {/* Part 4: StockInformation */}
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden">
-              <div className="bg-slate-50 dark:bg-slate-955 px-4 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+              <div className="bg-slate-50 dark:bg-slate-950 px-4 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
                 <span className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-2">
                   <Warehouse size={14} className="text-[var(--primary)]" />
                   Stock Information
@@ -1784,7 +2349,7 @@ export default function ReceiveStockClient() {
                         <th className="py-2 px-3 text-center">Stock</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-medium text-slate-700 dark:text-slate-350">
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800 font-medium text-slate-700 dark:text-slate-300">
                       {stockBreakdown.map((item, idx) => (
                         <tr key={`stock-${item.productId || item.productid || idx}`} className="hover:bg-slate-50/50">
                           <td className="py-2 px-3 text-center font-mono">{idx + 1}</td>
@@ -1818,14 +2383,14 @@ export default function ReceiveStockClient() {
       {/* Part 5: Supplier Item List (Always visible once main form is open) */}
       {showFullForm && (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden w-full">
-          <div className="bg-slate-50 dark:bg-slate-955 px-5 py-4 border-b border-slate-100 dark:border-slate-800">
+          <div className="bg-slate-50 dark:bg-slate-950 px-5 py-4 border-b border-slate-100 dark:border-slate-800">
             <h6 className="text-xs font-bold uppercase tracking-wider text-slate-700">Supplier Item List</h6>
           </div>
 
           <div className="p-5 space-y-4">
             {addedItems.length === 0 ? (
               <div className="py-14 flex flex-col items-center justify-center text-slate-400 dark:text-slate-500">
-                <ShoppingBag size={38} className="text-slate-300 dark:text-slate-750 mb-2.5" />
+                <ShoppingBag size={38} className="text-slate-300 dark:text-slate-700 mb-2.5" />
                 <p className="text-sm font-semibold">Supplier Item List is Empty</p>
                 <p className="text-xs text-slate-700 mt-1">Use the Add Item block above to add items to this invoice.</p>
               </div>
@@ -1833,9 +2398,9 @@ export default function ReceiveStockClient() {
               <div className="overflow-x-auto scrollbar-thin">
                 <table className="w-full text-left border-collapse table-fixed min-w-[1300px]">
                   <thead>
-                    <tr className="border-b border-slate-150 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-955/20 text-slate-700 dark:text-slate-400 font-bold uppercase text-[10px] tracking-wide select-none">
+                    <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/20 text-slate-700 dark:text-slate-400 font-bold uppercase text-[10px] tracking-wide select-none">
                       <th className="w-12 py-3 px-3 text-center">S.No</th>
-                      <th className="w-48 py-3 px-3">Item Code</th>
+                      <th className="w-64 py-3 px-3">Product / Code</th>
                       <th className="w-28 py-3 px-3 text-right">Price</th>
                       <th className="w-24 py-3 px-3 text-center">Invoice Qty</th>
                       <th className="w-24 py-3 px-3 text-center">Qty Received</th>
@@ -1849,19 +2414,29 @@ export default function ReceiveStockClient() {
                       <th className="w-28 py-3 px-3 text-center">Actions</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-150 dark:divide-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-205">
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200">
                     {addedItems.map((item, idx) => {
                       const isEditing = editingIndex === idx;
                       return (
-                        <tr key={`added-${item.productId}-${idx}`} className="hover:bg-slate-50/60 dark:hover:bg-slate-850/20">
+                        <tr key={`added-${item.productId}-${idx}`} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/20">
                           {/* S.No */}
                           <td className="py-3 px-3 text-center font-mono text-slate-700">{idx + 1}</td>
                           
-                          {/* Item Code & PO NO */}
-                          <td className="py-3 px-3 truncate">
-                            <div className="font-mono text-slate-700 dark:text-slate-350">{item.itemCode}</div>
+                          {/* Product Name, Product Code & PO NO */}
+                          <td className="py-3 px-3 align-top">
+                            <div
+                              className="font-semibold text-slate-800 dark:text-slate-100 whitespace-normal break-words leading-snug"
+                              title={item.productName}
+                            >
+                              {item.productName || 'N/A'}
+                            </div>
+                            <div className="font-mono text-[10px] text-slate-500 dark:text-slate-400 mt-0.5 whitespace-normal break-all">
+                              {item.itemCode || '-'}
+                            </div>
                             {item.poNumber && (
-                              <div className="text-[9px] text-blue-600 dark:text-blue-400 font-mono mt-0.5">PO: {item.poNumber}</div>
+                              <div className="text-[9px] text-blue-600 dark:text-blue-400 font-mono mt-0.5 whitespace-normal break-words">
+                                PO: {item.poNumber}
+                              </div>
                             )}
                           </td>
                           
@@ -1872,7 +2447,7 @@ export default function ReceiveStockClient() {
                                 type="number"
                                 value={editPrice}
                                 onChange={(e) => setEditPrice(e.target.value ? parseFloat(e.target.value) : '')}
-                                className="w-full h-7 px-1 text-xs text-right border border-[var(--primary)] rounded bg-white dark:bg-slate-955 focus:outline-none font-bold"
+                                className="w-full h-7 px-1 text-xs text-right border border-[var(--primary)] rounded bg-white dark:bg-slate-950 focus:outline-none font-bold"
                               />
                             ) : (
                               <div className="flex flex-col items-end">
@@ -1898,7 +2473,7 @@ export default function ReceiveStockClient() {
                                 type="number"
                                 value={editInvoiceQty}
                                 onChange={(e) => setEditInvoiceQty(e.target.value ? parseInt(e.target.value) : '')}
-                                className="w-full h-7 px-1 text-xs text-center border border-[var(--primary)] rounded bg-white dark:bg-slate-955 focus:outline-none font-bold"
+                                className="w-full h-7 px-1 text-xs text-center border border-[var(--primary)] rounded bg-white dark:bg-slate-950 focus:outline-none font-bold"
                               />
                             ) : (
                               <span>{item.invoiceQty}</span>
@@ -1912,7 +2487,7 @@ export default function ReceiveStockClient() {
                                 type="number"
                                 value={editReceivedQty}
                                 onChange={(e) => setEditReceivedQty(e.target.value ? parseInt(e.target.value) : '')}
-                                className="w-full h-7 px-1 text-xs text-center border border-[var(--primary)] rounded bg-white dark:bg-slate-955 focus:outline-none font-bold"
+                                className="w-full h-7 px-1 text-xs text-center border border-[var(--primary)] rounded bg-white dark:bg-slate-950 focus:outline-none font-bold"
                               />
                             ) : (
                               <span>{item.receivedQty}</span>
@@ -1926,7 +2501,7 @@ export default function ReceiveStockClient() {
                                 type="number"
                                 value={editMrp}
                                 onChange={(e) => setEditMrp(e.target.value ? parseFloat(e.target.value) : '')}
-                                className="w-full h-7 px-1 text-xs text-right border border-[var(--primary)] rounded bg-white dark:bg-slate-955 focus:outline-none font-bold"
+                                className="w-full h-7 px-1 text-xs text-right border border-[var(--primary)] rounded bg-white dark:bg-slate-950 focus:outline-none font-bold"
                               />
                             ) : (
                               <span className="font-bold">₹{item.mrp.toFixed(2)}</span>
@@ -1940,7 +2515,7 @@ export default function ReceiveStockClient() {
                                 type="number"
                                 value={editTaxRate}
                                 onChange={(e) => setEditTaxRate(e.target.value ? parseFloat(e.target.value) : '')}
-                                className="w-full h-7 px-1 text-xs text-center border border-[var(--primary)] rounded bg-white dark:bg-slate-955 focus:outline-none font-bold"
+                                className="w-full h-7 px-1 text-xs text-center border border-[var(--primary)] rounded bg-white dark:bg-slate-950 focus:outline-none font-bold"
                               />
                             ) : (
                               <span>{item.taxRate}%</span>
@@ -1953,7 +2528,7 @@ export default function ReceiveStockClient() {
                               <select
                                 value={editDiscountType}
                                 onChange={(e) => setEditDiscountType(e.target.value as 'PERCENTAGE' | 'FIXED')}
-                                className="w-full h-7 px-1 text-xs border border-[var(--primary)] rounded bg-white dark:bg-slate-955 focus:outline-none font-bold cursor-pointer"
+                                className="w-full h-7 px-1 text-xs border border-[var(--primary)] rounded bg-white dark:bg-slate-950 focus:outline-none font-bold cursor-pointer"
                               >
                                 <option value="PERCENTAGE">PERCENTAGE</option>
                                 <option value="FIXED">FIXED</option>
@@ -1970,7 +2545,7 @@ export default function ReceiveStockClient() {
                                 type="number"
                                 value={editDiscountAmount}
                                 onChange={(e) => setEditDiscountAmount(e.target.value ? parseFloat(e.target.value) : '')}
-                                className="w-full h-7 px-1 text-xs text-right border border-[var(--primary)] rounded bg-white dark:bg-slate-955 focus:outline-none font-bold"
+                                className="w-full h-7 px-1 text-xs text-right border border-[var(--primary)] rounded bg-white dark:bg-slate-950 focus:outline-none font-bold"
                               />
                             ) : (
                               <span className="font-bold text-amber-600 dark:text-amber-500">
@@ -2026,7 +2601,7 @@ export default function ReceiveStockClient() {
                                   type="button"
                                   disabled={editingIndex !== null}
                                   onClick={() => handleDeleteItem(idx)}
-                                  className="p-1.5 rounded-lg text-slate-400 hover:text-red-650 hover:bg-red-50 dark:hover:bg-red-950/20 disabled:opacity-50 transition-all"
+                                  className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/20 disabled:opacity-50 transition-all"
                                   title="Delete Row"
                                 >
                                   <Trash2 size={13} />
@@ -2039,7 +2614,7 @@ export default function ReceiveStockClient() {
                     })}
                   </tbody>
                   <tfoot>
-                    <tr className="border-t border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-955/20 text-xs font-bold text-slate-805 dark:text-slate-200 select-none">
+                    <tr className="border-t border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/20 text-xs font-bold text-slate-800 dark:text-slate-200 select-none">
                       {/* Overall Invoice Discount Inputs on the Left */}
                       <td colSpan={6} className="py-4 px-3">
                         <div className="flex items-center gap-1.5 justify-start">
@@ -2047,7 +2622,7 @@ export default function ReceiveStockClient() {
                           <select
                             value={invoiceDiscountType}
                             onChange={(e) => setInvoiceDiscountType(e.target.value as 'PERCENTAGE' | 'FIXED')}
-                            className="h-8 px-1.5 text-xs bg-white dark:bg-slate-955 border border-red-300 dark:border-red-900/60 focus:border-red-500 focus:ring-1 focus:ring-red-500 rounded-xl focus:outline-none text-red-600 dark:text-red-400 font-bold cursor-pointer transition-colors"
+                            className="h-8 px-1.5 text-xs bg-white dark:bg-slate-950 border border-red-300 dark:border-red-900/60 focus:border-red-500 focus:ring-1 focus:ring-red-500 rounded-xl focus:outline-none text-red-600 dark:text-red-400 font-bold cursor-pointer transition-colors"
                           >
                             <option value="PERCENTAGE">PERCENTAGE</option>
                             <option value="FIXED">FIXED</option>
@@ -2057,14 +2632,24 @@ export default function ReceiveStockClient() {
                             value={invoiceDiscountAmount}
                             onChange={(e) => setInvoiceDiscountAmount(e.target.value ? parseFloat(e.target.value) : '')}
                             placeholder="DISCOUNT AMOUNT"
-                            className="w-36 h-8 px-2 text-xs bg-white dark:bg-slate-955 border border-red-300 dark:border-red-900/60 focus:border-red-500 focus:ring-1 focus:ring-red-500 rounded-xl focus:outline-none text-red-600 dark:text-red-400 placeholder-red-300 dark:placeholder-red-800/80 font-bold transition-all"
+                            className="w-36 h-8 px-2 text-xs bg-white dark:bg-slate-950 border border-red-300 dark:border-red-900/60 focus:border-red-500 focus:ring-1 focus:ring-red-500 rounded-xl focus:outline-none text-red-600 dark:text-red-400 placeholder-red-300 dark:placeholder-red-800/80 font-bold transition-all"
                           />
                         </div>
                       </td>
                       <td colSpan={3} className="py-4 px-3 text-right uppercase tracking-wider text-slate-700">Totals:</td>
                       <td className="py-4 px-3 text-right font-mono">₹{totals.gross}</td>
-                      <td className="py-4 px-3 text-right font-mono text-slate-700">₹{totals.tax}</td>
-                      <td className="py-4 px-3 text-right font-mono text-[var(--primary)]">₹{totals.total}</td>
+                      <td className="py-4 px-3 text-right font-mono text-slate-700 dark:text-slate-300">₹{totals.tax}</td>
+                      <td className="py-4 px-3 text-right font-mono">
+                        <div className="text-sm font-bold text-[var(--primary)]">₹{totals.total}</div>
+                        <div className="text-[10px] font-semibold mt-0.5 whitespace-nowrap text-slate-500 dark:text-slate-400">
+                          Round Off: <span className={totals.roundOffNum >= 0 ? "text-emerald-600 dark:text-emerald-400 font-mono font-bold" : "text-amber-600 dark:text-amber-400 font-mono font-bold"}>{totals.roundOff}</span>
+                        </div>
+                        {totals.roundOffNum !== 0 && (
+                          <div className="text-[9px] text-slate-400 dark:text-slate-500 font-mono font-normal">
+                            Subtotal: ₹{totals.rawTotal}
+                          </div>
+                        )}
+                      </td>
                       <td colSpan={1}></td>
                     </tr>
                   </tfoot>
@@ -2082,14 +2667,20 @@ export default function ReceiveStockClient() {
                     value={grnRemarks}
                     onChange={(e) => setGrnRemarks(e.target.value)}
                     placeholder="Enter optional GRN remarks here..."
-                    className="w-full p-3 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 focus:border-[var(--primary)] focus:ring-1 focus:ring-[var(--primary)]/20 rounded-xl focus:outline-none text-slate-850 dark:text-slate-200 resize-none transition-all"
+                    className="w-full p-3 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 focus:border-[var(--primary)] focus:ring-1 focus:ring-[var(--primary)]/20 rounded-xl focus:outline-none text-slate-800 dark:text-slate-200 resize-none transition-all"
                   />
                 </div>
+
+                {!supplierGstin.trim() && (
+                  <p className="text-xs font-semibold text-red-600 dark:text-red-400">
+                    GST number (GSTIN) is mandatory. Enter a GSTIN or click the + button above to add it before submitting.
+                  </p>
+                )}
 
                 <div className="flex justify-center">
                   <button
                     type="button"
-                    disabled={submittingGrn || editingIndex !== null}
+                    disabled={submittingGrn || editingIndex !== null || !supplierGstin.trim()}
                     onClick={handleSubmitGrn}
                     className="px-10 h-11 bg-[var(--primary)] hover:bg-[var(--primary-hover)] disabled:bg-slate-200 dark:disabled:bg-slate-800 disabled:text-slate-400 text-white rounded-xl text-sm font-bold transition-all shadow-md hover:shadow-lg flex items-center justify-center gap-2"
                   >
@@ -2116,6 +2707,94 @@ export default function ReceiveStockClient() {
         onClose={() => setIsSupplierModalOpen(false)}
         onSuccess={handleSupplierCreated}
       />
+
+      <SupplierAddressGstModal
+        open={isAddressGstModalOpen}
+        supplierId={supplierId}
+        supplierName={selectedSupplierName}
+        initialMode={addressModalInitialMode}
+        onClose={() => {
+          setIsAddressGstModalOpen(false);
+          setAddressModalInitialMode(null);
+        }}
+        onSaved={async ({ gstin: savedGstin, gstType: savedGstType, addressId }) => {
+          if (supplierId) {
+            try {
+              await fetchSupplierAddresses(Number(supplierId), addressId ?? null);
+            } catch {
+              // Fallback to direct values if refresh fails
+            }
+          }
+          setSupplierGstin(savedGstin);
+          if (savedGstType) {
+            setGstType(savedGstType);
+          }
+          if (addressId) {
+            setReceivingLocationId(addressId);
+          }
+        }}
+      />
+
+      <Modal
+        open={submitSuccessModal.open}
+        onClose={handleCloseSubmitSuccessModal}
+        title="Invoice Stock Submitted"
+        size="sm"
+        footer={
+          <button
+            type="button"
+            onClick={handleCloseSubmitSuccessModal}
+            className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-sm transition-all cursor-pointer"
+          >
+            Done
+          </button>
+        }
+      >
+        <div className="space-y-4 py-1">
+          <div className="flex items-start gap-3 p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/70">
+            <div className="w-8 h-8 rounded-full bg-emerald-600 text-white flex items-center justify-center shrink-0">
+              <Check size={16} />
+            </div>
+            <div>
+              <p className="text-xs font-bold text-emerald-900 dark:text-emerald-200">
+                {submitSuccessModal.message || 'Invoice stock submitted successfully!'}
+              </p>
+              {submitSuccessModal.grnNumber && (
+                <p className="text-[11px] font-mono font-bold text-emerald-700 dark:text-emerald-300 mt-1">
+                  GRN: {submitSuccessModal.grnNumber}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5 text-xs bg-slate-50 dark:bg-slate-800/40 p-3 rounded-xl border border-slate-200 dark:border-slate-800">
+            <div>
+              <span className="text-[10px] text-slate-400 block">Invoice No</span>
+              <span className="font-mono font-bold text-slate-800 dark:text-slate-100">
+                {submitSuccessModal.invoiceNumber || '-'}
+              </span>
+            </div>
+            <div>
+              <span className="text-[10px] text-slate-400 block">Total Amount</span>
+              <span className="font-mono font-bold text-slate-800 dark:text-slate-100">
+                ₹{submitSuccessModal.totalAmount || '0.00'}
+              </span>
+            </div>
+            <div>
+              <span className="text-[10px] text-slate-400 block">Supplier</span>
+              <span className="font-semibold text-slate-700 dark:text-slate-200 truncate block">
+                {submitSuccessModal.supplierName || '-'}
+              </span>
+            </div>
+            <div>
+              <span className="text-[10px] text-slate-400 block">Items Submitted</span>
+              <span className="font-mono font-bold text-slate-800 dark:text-slate-100">
+                {submitSuccessModal.itemCount ?? 0}
+              </span>
+            </div>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

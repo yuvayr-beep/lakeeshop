@@ -9,7 +9,7 @@ import {
 import AdminLayout from '@/app/admin/components/AdminLayout';
 import Modal from '@/components/ui/Modal';
 import { permissionService } from '@/services/permission.service';
-import { UserItem, CreateUserDto, UpdateUserDto, ResetUserPasswordDto, RoleDto, UserRoleMapping, UserRoleResponseDto } from '@/types/permissions';
+import { UserItem, CreateUserDto, UpdateUserDto, ResetUserPasswordDto, ChangeUserPhoneDto, RoleDto, UserRoleMapping, UserRoleResponseDto } from '@/types/permissions';
 import { toast } from 'sonner';
 import Link from 'next/link';
 
@@ -63,6 +63,11 @@ export default function UsersManagementClient() {
   const [userRoleAssignments, setUserRoleAssignments] = useState<UserRoleResponseDto[]>([]);
   const [savingUserRoles, setSavingUserRoles] = useState<boolean>(false);
   const [loadingUserRoles, setLoadingUserRoles] = useState<boolean>(false);
+  // 5. Change Phone Modal
+  const [changePhoneModalOpen, setChangePhoneModalOpen] = useState<boolean>(false);
+  const [phoneTargetUser, setPhoneTargetUser] = useState<UserItem | null>(null);
+  const [newPhoneNumber, setNewPhoneNumber] = useState<string>('');
+  const [savingPhoneChange, setSavingPhoneChange] = useState<boolean>(false);
 
   // Fetch Users List (GET /users), Roles (GET /users/roles) & Mappings
   const fetchUsers = useCallback(async () => {
@@ -165,11 +170,29 @@ export default function UsersManagementClient() {
 
     try {
       if (editingUser) {
-        const targetPhone = editingUser.phoneNumber || formPhone.trim();
-        const updated = await permissionService.updateUser(targetPhone, payload);
+        const newPhone = formPhone.trim();
+        const oldPhone = editingUser.phoneNumber?.trim() || '';
+
+        // If phone number changed, call dedicated change-phone API first
+        if (oldPhone && newPhone && oldPhone !== newPhone) {
+          try {
+            await permissionService.changeUserPhone(oldPhone, {
+              newPhoneNumber: newPhone,
+              effectivePhoneNumber: newPhone,
+            });
+          } catch (phoneErr: any) {
+            console.error('Error changing phone number in edit flow:', phoneErr);
+            const errMsg = phoneErr?.response?.data?.message || phoneErr?.message || 'Failed to update phone number';
+            toast.error(errMsg, { id: toastId });
+            setSavingUser(false);
+            return;
+          }
+        }
+
+        const updated = await permissionService.updateUser(newPhone, payload);
         toast.success('User updated successfully!', { id: toastId });
         setUsers((prev) =>
-          prev.map((u) => (u.id === editingUser.id ? { ...u, ...payload, ...updated } : u))
+          prev.map((u) => (u.id === editingUser.id ? { ...u, ...payload, ...updated, phoneNumber: newPhone } : u))
         );
       } else {
         const created = await permissionService.createUser(payload);
@@ -177,27 +200,67 @@ export default function UsersManagementClient() {
         setUsers((prev) => [...prev, created]);
       }
       setUserModalOpen(false);
-      fetchUsers();
+      await fetchUsers();
     } catch (err: any) {
       console.error('Error saving user:', err);
-      // Graceful fallback for offline / dev mock mode
-      if (editingUser) {
-        setUsers((prev) =>
-          prev.map((u) => (u.id === editingUser.id ? { ...u, ...payload } : u))
-        );
-        toast.success('User updated locally!', { id: toastId });
-      } else {
-        const newUser: UserItem = {
-          id: Math.max(...users.map((u) => u.id), 0) + 1,
-          ...payload,
-          statusId: 1,
-        };
-        setUsers((prev) => [...prev, newUser]);
-        toast.success('User created locally!', { id: toastId });
-      }
-      setUserModalOpen(false);
+      const errMsg =
+        err?.response?.data?.message ||
+        err?.response?.data?.error ||
+        err?.message ||
+        (editingUser ? 'Failed to update user' : 'Failed to create user');
+      toast.error(errMsg, { id: toastId });
     } finally {
       setSavingUser(false);
+    }
+  };
+
+  // Open Change Phone Modal
+  const handleOpenChangePhoneModal = (user: UserItem) => {
+    setPhoneTargetUser(user);
+    setNewPhoneNumber(user.phoneNumber || '');
+    setChangePhoneModalOpen(true);
+  };
+
+  // Submit Change Phone
+  const handleChangePhoneSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!phoneTargetUser) return;
+    const oldPhone = phoneTargetUser.phoneNumber?.trim() || '';
+    const newPhone = newPhoneNumber.trim();
+
+    if (!newPhone) {
+      toast.error('New phone number is required');
+      return;
+    }
+
+    if (oldPhone === newPhone) {
+      toast.info('New phone number is the same as current phone number');
+      return;
+    }
+
+    setSavingPhoneChange(true);
+    const toastId = toast.loading(`Changing phone number for ${phoneTargetUser.firstName || 'user'}...`);
+
+    const payload: ChangeUserPhoneDto = {
+      newPhoneNumber: newPhone,
+      effectivePhoneNumber: newPhone,
+    };
+
+    try {
+      const res = await permissionService.changeUserPhone(oldPhone, payload);
+      toast.success(res?.message || 'Phone number updated successfully!', { id: toastId });
+      setUsers((prev) =>
+        prev.map((u) => (u.id === phoneTargetUser.id ? { ...u, phoneNumber: newPhone } : u))
+      );
+      setChangePhoneModalOpen(false);
+      setPhoneTargetUser(null);
+      fetchUsers();
+    } catch (err: any) {
+      console.error('Error changing phone number:', err);
+      const errMsg = err?.response?.data?.message || err?.message || 'Failed to change phone number';
+      toast.error(errMsg, { id: toastId });
+    } finally {
+      setSavingPhoneChange(false);
     }
   };
 
@@ -330,14 +393,18 @@ export default function UsersManagementClient() {
       await permissionService.deleteUser(targetPhone);
       toast.success('User deleted successfully!', { id: toastId });
       setUsers((prev) => prev.filter((u) => u.id !== userToDelete.id));
-    } catch (err: any) {
-      console.error('Error deleting user:', err);
-      setUsers((prev) => prev.filter((u) => u.id !== userToDelete.id));
-      toast.success('User removed locally!', { id: toastId });
-    } finally {
-      setDeletingUser(false);
       setDeleteModalOpen(false);
       setUserToDelete(null);
+    } catch (err: any) {
+      console.error('Error deleting user:', err);
+      const errMsg =
+        err?.response?.data?.message ||
+        err?.response?.data?.error ||
+        err?.message ||
+        'Failed to delete user';
+      toast.error(errMsg, { id: toastId });
+    } finally {
+      setDeletingUser(false);
     }
   };
 
@@ -554,6 +621,14 @@ export default function UsersManagementClient() {
                             </button>
 
                             <button
+                              onClick={() => handleOpenChangePhoneModal(u)}
+                              className="p-1.5 rounded-lg text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-900/30 transition-colors"
+                              title="Change Phone Number"
+                            >
+                              <Phone size={14} />
+                            </button>
+
+                            <button
                               onClick={() => handleOpenPasswordResetModal(u)}
                               className="p-1.5 rounded-lg text-slate-500 hover:text-amber-600 hover:bg-amber-50 dark:hover:bg-amber-900/30 transition-colors"
                               title="Password Reset"
@@ -686,6 +761,86 @@ export default function UsersManagementClient() {
                 onChange={(e) => setFormClientCode(e.target.value)}
                 className="w-full px-3 py-2 text-xs rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
               />
+            </div>
+          </form>
+        </Modal>
+
+        {/* Change Phone Number Modal */}
+        <Modal
+          open={changePhoneModalOpen}
+          onClose={() => setChangePhoneModalOpen(false)}
+          title="Change Phone Number"
+          subtitle={`Update mobile phone number for ${phoneTargetUser?.firstName || 'user'}`}
+          size="md"
+          footer={
+            <>
+              <button
+                type="button"
+                onClick={() => setChangePhoneModalOpen(false)}
+                className="px-4 py-2 text-xs font-600 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                form="change-phone-form"
+                disabled={savingPhoneChange}
+                className="px-5 py-2 text-xs font-700 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white transition-opacity disabled:opacity-50 flex items-center gap-1.5"
+              >
+                {savingPhoneChange ? (
+                  <>
+                    <RefreshCw size={13} className="animate-spin" />
+                    Updating...
+                  </>
+                ) : (
+                  <>
+                    <Phone size={14} />
+                    Confirm Change Phone
+                  </>
+                )}
+              </button>
+            </>
+          }
+        >
+          <form id="change-phone-form" onSubmit={handleChangePhoneSubmit} className="space-y-4 py-2">
+            <div className="p-3 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-900/60 rounded-xl flex items-center gap-3 text-emerald-900 dark:text-emerald-200 text-xs">
+              <Phone className="w-5 h-5 text-emerald-600 shrink-0" />
+              <div>
+                <p className="font-bold">Changing Phone for {phoneTargetUser?.firstName} {phoneTargetUser?.lastName || ''}</p>
+                <p className="text-[11px] opacity-80 font-mono mt-0.5">Current: {phoneTargetUser?.phoneNumber || 'None'} (User ID: #{phoneTargetUser?.id})</p>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                Current Phone Number:
+              </label>
+              <input
+                type="text"
+                disabled
+                value={phoneTargetUser?.phoneNumber || ''}
+                className="w-full px-3 py-2 text-xs rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-500 font-mono cursor-not-allowed"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+                New Phone Number:
+              </label>
+              <div className="relative">
+                <Phone className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  required
+                  value={newPhoneNumber}
+                  onChange={(e) => setNewPhoneNumber(e.target.value)}
+                  placeholder="Enter 10-digit mobile number"
+                  className="w-full pl-9 pr-3 py-2 text-xs rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono font-semibold"
+                />
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Calls <code>PATCH /users/{phoneTargetUser?.phoneNumber}/change-phone</code> to safely migrate user credentials.
+              </p>
             </div>
           </form>
         </Modal>

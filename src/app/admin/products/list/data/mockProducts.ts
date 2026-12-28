@@ -27,6 +27,8 @@ export interface Product {
   weight?: string;
   dimensions?: string;
   description?: string;
+  longDescription?: string | null;
+  longDescriptionHtml?: string | null;
   isCombo: boolean;
   images: ProductImage[];
   createdAt: string;
@@ -39,6 +41,7 @@ export interface Product {
   width?: number | null;
   height?: number | null;
   weightNum?: number | null;
+  countryOfOrigin?: string | null;
 }
 
 export const CATEGORIES = [

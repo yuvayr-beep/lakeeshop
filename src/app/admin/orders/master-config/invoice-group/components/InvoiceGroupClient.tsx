@@ -25,6 +25,8 @@ import {
   ChevronUp as ChevronUpIcon,
   ShieldCheck,
   Package,
+  Filter,
+  X,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -35,6 +37,7 @@ import {
 } from '@/types/invoiceGroup';
 import { invoiceGroupService } from '@/services/invoiceGroup.service';
 import InvoiceGroupModal from './InvoiceGroupModal';
+import InvoiceGroupUploadModal from './InvoiceGroupUploadModal';
 
 const PER_PAGE_OPTIONS = [10, 15, 25, 50];
 
@@ -55,6 +58,7 @@ export default function InvoiceGroupClient() {
 
   // Modal States
   const [modalOpen, setModalOpen] = useState(false);
+  const [uploadModalOpen, setUploadModalOpen] = useState(false);
   const [editingGroup, setEditingGroup] = useState<InvoiceGroup | null>(null);
 
   // Delete Confirmation States
@@ -293,7 +297,7 @@ export default function InvoiceGroupClient() {
           .map((d) => {
             const client = clientMap.get(d.clientId)?.clientName || `Client #${d.clientId}`;
             const service = serviceMap.get(d.courierServiceId)?.serviceName || `Service #${d.courierServiceId}`;
-            const prog = d.programId ? `Prog #${d.programId}` : 'No Prog';
+            const prog = d.programId ? `Prog #${d.programId}` : 'All Programs';
             return `[${client} | ${prog} | ${service} | ${d.shipMode}]`;
           })
           .join('; ');
@@ -331,56 +335,93 @@ export default function InvoiceGroupClient() {
     }
   };
 
+    // Calculate summary stats (pattern from /admin/stock/reports/current-status)
+  const stats = useMemo(() => {
+    const totalGroups = groups.length;
+    const activeGroups = groups.filter((g) => g.status !== false).length;
+    const inactiveGroups = totalGroups - activeGroups;
+    const totalMappingRules = groups.reduce((acc, g) => acc + (g.details?.length || 0), 0);
+    return {
+      totalGroups,
+      activeGroups,
+      inactiveGroups,
+      totalMappingRules,
+      nextSequenceNo,
+    };
+  }, [groups, nextSequenceNo]);
+
   return (
     <div className="space-y-6 animate-fadeIn">
-      {/* Top Stat Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm flex items-center justify-between">
-          <div>
-            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Total Groups</p>
-            <h3 className="text-2xl font-extrabold text-slate-900 dark:text-white mt-1">
-              {groups.length}
+      {/* =================================================================== */}
+      {/* SUMMARY STATISTICS CONTROL BAR (Pattern: /admin/stock/reports/current-status) */}
+      {/* =================================================================== */}
+      <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 p-4 shadow-2xs shrink-0">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+          {/* Header Badge */}
+          <div className="flex items-center gap-2 shrink-0 pr-3 border-r border-slate-200 dark:border-slate-800">
+            <Filter size={16} className="text-blue-600 dark:text-blue-400" />
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-100">
+              Invoice Group Summary
             </h3>
           </div>
-          <div className="p-3 bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 rounded-xl">
-            <Layers className="h-6 w-6" />
-          </div>
-        </div>
 
-        <div className="p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm flex items-center justify-between">
-          <div>
-            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Active Groups</p>
-            <h3 className="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400 mt-1">
-              {groups.filter((g) => g.status !== false).length}
-            </h3>
+          {/* Stats 1: Total Groups */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <Layers size={14} className="text-blue-600 dark:text-blue-400" />
+            <span className="text-slate-500 dark:text-slate-400 font-medium">Total Groups:</span>
+            <span className="font-bold text-slate-800 dark:text-slate-100">
+              {stats.totalGroups}{' '}
+              <span className="text-[11px] font-normal text-slate-400">
+                ({stats.activeGroups} active)
+              </span>
+            </span>
           </div>
-          <div className="p-3 bg-emerald-50 dark:bg-emerald-900/30 text-emerald-600 dark:text-emerald-400 rounded-xl">
-            <CheckCircle2 className="h-6 w-6" />
-          </div>
-        </div>
 
-        <div className="p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm flex items-center justify-between">
-          <div>
-            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Total Mapping Rules</p>
-            <h3 className="text-2xl font-extrabold text-indigo-600 dark:text-indigo-400 mt-1">
-              {groups.reduce((acc, g) => acc + (g.details?.length || 0), 0)}
-            </h3>
-          </div>
-          <div className="p-3 bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 rounded-xl">
-            <Building2 className="h-6 w-6" />
-          </div>
-        </div>
+          <div className="h-3.5 w-px bg-slate-200 dark:bg-slate-800 hidden md:block shrink-0" />
 
-        <div className="p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm flex items-center justify-between">
-          <div>
-            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Next Sequence No</p>
-            <h3 className="text-2xl font-extrabold text-amber-600 dark:text-amber-400 mt-1">
-              #{nextSequenceNo}
-            </h3>
+          {/* Stats 2: Active Groups */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <CheckCircle2 size={14} className="text-emerald-600 dark:text-emerald-400" />
+            <span className="text-slate-500 dark:text-slate-400 font-medium">Active Groups:</span>
+            <span className="font-bold text-emerald-600 dark:text-emerald-400">
+              {stats.activeGroups}
+            </span>
           </div>
-          <div className="p-3 bg-amber-50 dark:bg-amber-900/30 text-amber-600 dark:text-amber-400 rounded-xl">
-            <Truck className="h-6 w-6" />
+
+          <div className="h-3.5 w-px bg-slate-200 dark:bg-slate-800 hidden md:block shrink-0" />
+
+          {/* Stats 3: Total Mapping Rules */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <Building2 size={14} className="text-indigo-600 dark:text-indigo-400" />
+            <span className="text-slate-500 dark:text-slate-400 font-medium">Total Mapping Rules:</span>
+            <span className="font-bold text-indigo-600 dark:text-indigo-400">
+              {stats.totalMappingRules} mappings
+            </span>
           </div>
+
+          <div className="h-3.5 w-px bg-slate-200 dark:bg-slate-800 hidden md:block shrink-0" />
+
+          {/* Stats 4: Next Sequence */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <Truck size={14} className="text-amber-600 dark:text-amber-400" />
+            <span className="text-slate-500 dark:text-slate-400 font-medium">Next Sequence:</span>
+            <span className="font-bold text-amber-600 dark:text-amber-400 font-mono">
+              #{stats.nextSequenceNo}
+            </span>
+          </div>
+
+          {/* Inline Clear Search (matches Clear Filters pattern from current-status) */}
+          {searchQuery && (
+            <>
+              <div className="h-3.5 w-px bg-slate-200 dark:bg-slate-800 shrink-0" />
+              <button
+                onClick={() => setSearchQuery('')}
+                className="text-xs font-bold text-red-600 hover:text-red-700 hover:underline flex items-center gap-1 shrink-0 ml-1 cursor-pointer"
+              >
+                <X size={14} /> Clear Search ({filteredGroups.length} shown)
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -433,6 +474,15 @@ export default function InvoiceGroupClient() {
             >
               <Download className="h-4 w-4" />
               <span>Export Excel</span>
+            </button>
+
+            <button
+              onClick={() => setUploadModalOpen(true)}
+              className="inline-flex items-center space-x-1.5 px-3.5 py-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 rounded-xl border border-emerald-200 dark:border-emerald-800 transition-colors shadow-sm cursor-pointer"
+              title="Bulk Excel Upload Invoice Groups"
+            >
+              <FileSpreadsheet className="h-4 w-4" />
+              <span>Upload Excel</span>
             </button>
 
             <button
@@ -672,9 +722,9 @@ export default function InvoiceGroupClient() {
 
                                         <div className="text-slate-600 dark:text-slate-300">
                                           <strong className="text-slate-800 dark:text-slate-200">
-                                            Program ID:
+                                            Program:
                                           </strong>{' '}
-                                          {detail.programId ? `#${detail.programId}` : '0 (None)'}
+                                          {detail.programId ? `#${detail.programId}` : 'All Programs'}
                                         </div>
 
                                         <div className="text-slate-600 dark:text-slate-300">
@@ -762,6 +812,13 @@ export default function InvoiceGroupClient() {
         clients={clients}
         courierServices={courierServices}
         nextSequenceNo={nextSequenceNo}
+      />
+
+      {/* Bulk Excel Upload Modal */}
+      <InvoiceGroupUploadModal
+        isOpen={uploadModalOpen}
+        onClose={() => setUploadModalOpen(false)}
+        onSuccess={fetchData}
       />
 
       {/* Delete Confirmation Modal */}

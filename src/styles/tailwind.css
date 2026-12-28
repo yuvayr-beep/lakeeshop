@@ -52,6 +52,7 @@
 }
 
 .dark {
+  color-scheme: dark;
   --background: #0f172a;
   --foreground: #f1f5f9;
   --primary: #3b82f6;
@@ -83,8 +84,77 @@
   html {
     scroll-behavior: smooth;
   }
+  html.admin-shell-lock,
+  html.admin-shell-lock body {
+    height: 100%;
+    overflow: hidden;
+  }
   h1, h2, h3, h4, h5, h6, p {
     margin: 0;
+  }
+
+  /* Ensure all form fields (text, number, date, select, textarea) render light readable text in dark mode unless inside light-only bg-white containers */
+  .dark input:where(:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"])):where([class*="dark:bg-"], :not([class*="bg-white"]):not([class*="bg-slate-50"]):not([class*="bg-gray-50"])):where(:not(:where([class*="bg-white"]:not([class*="dark:bg-"]) *))),
+  .dark select:where([class*="dark:bg-"], :not([class*="bg-white"]):not([class*="bg-slate-50"]):not([class*="bg-gray-50"])):where(:not(:where([class*="bg-white"]:not([class*="dark:bg-"]) *))),
+  .dark textarea:where([class*="dark:bg-"], :not([class*="bg-white"]):not([class*="bg-slate-50"]):not([class*="bg-gray-50"])):where(:not(:where([class*="bg-white"]:not([class*="dark:bg-"]) *))) {
+    color: #f1f5f9;
+  }
+
+  .dark input:where(:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"])):where([class*="dark:bg-"], :not([class*="bg-white"]):not([class*="bg-slate-50"]):not([class*="bg-gray-50"])):where(:not(:where([class*="bg-white"]:not([class*="dark:bg-"]) *)))::placeholder,
+  .dark textarea:where([class*="dark:bg-"], :not([class*="bg-white"]):not([class*="bg-slate-50"]):not([class*="bg-gray-50"])):where(:not(:where([class*="bg-white"]:not([class*="dark:bg-"]) *)))::placeholder {
+    color: #94a3b8;
+  }
+
+  /* Login & Auth screens always stay light-themed with crisp black input text */
+  .auth-light-card,
+  .auth-light-card * {
+    color-scheme: light;
+  }
+  .auth-light-card input:not([type="checkbox"]):not([type="radio"]),
+  .auth-light-card textarea,
+  .auth-light-card select {
+    color: #000000 !important;
+  }
+  .auth-light-card input::placeholder {
+    color: #9ca3af !important;
+  }
+  .auth-light-card input:-webkit-autofill,
+  .auth-light-card input:-webkit-autofill:hover,
+  .auth-light-card input:-webkit-autofill:focus {
+    -webkit-text-fill-color: #000000 !important;
+    -webkit-box-shadow: 0 0 0px 1000px #ffffff inset !important;
+  }
+
+  .dark input:where([type="date"], [type="datetime-local"], [type="time"], [type="month"], [type="week"]):where([class*="dark:bg-"], :not([class*="bg-white"]):not([class*="bg-slate-50"]):not([class*="bg-gray-50"]))::-webkit-datetime-edit,
+  .dark input:where([type="date"], [type="datetime-local"], [type="time"], [type="month"], [type="week"]):where([class*="dark:bg-"], :not([class*="bg-white"]):not([class*="bg-slate-50"]):not([class*="bg-gray-50"]))::-webkit-datetime-edit-text,
+  .dark input:where([type="date"], [type="datetime-local"], [type="time"], [type="month"], [type="week"]):where([class*="dark:bg-"], :not([class*="bg-white"]):not([class*="bg-slate-50"]):not([class*="bg-gray-50"]))::-webkit-datetime-edit-day-field,
+  .dark input:where([type="date"], [type="datetime-local"], [type="time"], [type="month"], [type="week"]):where([class*="dark:bg-"], :not([class*="bg-white"]):not([class*="bg-slate-50"]):not([class*="bg-gray-50"]))::-webkit-datetime-edit-month-field,
+  .dark input:where([type="date"], [type="datetime-local"], [type="time"], [type="month"], [type="week"]):where([class*="dark:bg-"], :not([class*="bg-white"]):not([class*="bg-slate-50"]):not([class*="bg-gray-50"]))::-webkit-datetime-edit-year-field {
+    color: inherit;
+  }
+
+  .dark input:where([type="date"], [type="datetime-local"], [type="time"], [type="month"], [type="week"])::-webkit-calendar-picker-indicator {
+    filter: brightness(0) invert(0.92);
+    cursor: pointer;
+  }
+
+  .dark select option {
+    background-color: #0f172a;
+    color: #f1f5f9;
+  }
+
+  /* Ensure form/text-box labels render crisp light text in dark mode unless explicitly dark:text- or on light-only cards */
+  .dark label:where(:not([class*="dark:text-"]):not([class*="text-white"]):not([class*="text-emerald-"]):not([class*="text-green-"]):not([class*="text-red-"]):not([class*="text-rose-"]):not([class*="text-amber-"]):not([class*="text-blue-"]):not([class*="text-indigo-"]):not([class*="text-purple-"]):not([class*="text-violet-"]):not([class*="text-cyan-"]):not([class*="text-sky-"]):not([class*="text-teal-"]):not([class*="text-orange-"]):not([class*="bg-white"]):not([class*="bg-slate-50"]):not([class*="bg-slate-100"]):not([class*="bg-gray-50"]):not([class*="bg-gray-100"])):where(:not(:where([class*="bg-white"]:not([class*="dark:bg-"]) *))) {
+    color: #cbd5e1;
+  }
+
+  /* Ensure table headers & table row text render crisp light text in dark mode while respecting dark:text-* overrides and badges */
+  .dark :is(th, td):where(:not([class*="dark:text-"]):not([class*="text-white"])):where([class*="dark:bg-"], :not([class*="bg-white"]):not([class*="bg-slate-50"]):not([class*="bg-slate-100"]):not([class*="bg-gray-50"]):not([class*="bg-gray-100"])):where(:not(:where([class*="bg-white"]:not([class*="dark:bg-"]) *))) {
+    color: #e2e8f0;
+  }
+
+  .dark :is(th, td) :is(div, span, p, a, strong, small):where([class*="text-slate-5"], [class*="text-slate-6"], [class*="text-slate-7"], [class*="text-slate-8"], [class*="text-slate-9"], [class*="text-gray-5"], [class*="text-gray-6"], [class*="text-gray-7"], [class*="text-gray-8"], [class*="text-gray-9"], [class*="text-zinc-5"], [class*="text-zinc-6"], [class*="text-zinc-7"], [class*="text-zinc-8"], [class*="text-zinc-9"], [class*="text-black"]):where(:not([class*="dark:text-"]):not([class*="bg-white"]):not([class*="bg-slate-50"]):not([class*="bg-slate-100"]):not([class*="bg-slate-200"]):not([class*="bg-gray-50"]):not([class*="bg-gray-100"]):not([class*="bg-amber-50"]):not([class*="bg-emerald-50"]):not([class*="bg-blue-50"]):not([class*="bg-red-50"]):not([class*="bg-rose-50"]):not([class*="bg-indigo-50"])):where(:not(:where([class*="bg-white"]:not([class*="dark:bg-"]) *))) {
+    color: #e2e8f0;
   }
 }
 
@@ -145,7 +215,8 @@
     filter: blur(60px);
   }
   .scrollbar-thin::-webkit-scrollbar {
-    width: 4px;
+    width: 5px;
+    height: 5px;
   }
   .scrollbar-thin::-webkit-scrollbar-track {
     background: transparent;
@@ -153,6 +224,71 @@
   .scrollbar-thin::-webkit-scrollbar-thumb {
     background: var(--muted);
     border-radius: 4px;
+  }
+
+  /* Compact laptop viewport optimization (<= 1440px) so wide data tables & filter bars fit cleanly */
+  @media (max-width: 1440px) {
+    .admin-compact-scope th.px-4,
+    .admin-compact-scope td.px-4 {
+      padding-left: 0.5rem;
+      padding-right: 0.5rem;
+    }
+    .admin-compact-scope th.px-3,
+    .admin-compact-scope td.px-3 {
+      padding-left: 0.45rem;
+      padding-right: 0.45rem;
+    }
+    .admin-compact-scope table th {
+      font-size: 10px;
+    }
+    .admin-compact-scope table td {
+      font-size: 11px;
+    }
+    .admin-compact-scope :is(.rounded-3xl, .rounded-2xl):is(.p-4, .p-5) {
+      padding: 0.6875rem 0.875rem;
+    }
+    .admin-compact-scope :is(input, select):not([type="checkbox"]):not([type="radio"]):where(.h-10, .h-11) {
+      height: 2.125rem;
+      font-size: 11px;
+    }
+    .admin-compact-scope :is(input, select):not([type="checkbox"]):not([type="radio"]).py-2\.5 {
+      padding-top: 0.375rem;
+      padding-bottom: 0.375rem;
+      font-size: 11px;
+    }
+    .admin-compact-scope button:where(.h-10, .h-11) {
+      height: 2.125rem;
+      font-size: 11px;
+    }
+    .admin-compact-scope button.w-10.h-10 {
+      width: 2.125rem;
+      height: 2.125rem;
+    }
+    .admin-compact-scope button.py-2\.5 {
+      padding-top: 0.375rem;
+      padding-bottom: 0.375rem;
+      font-size: 11px;
+    }
+    .admin-compact-scope .border-t:is(.p-3\.5, .p-3, .py-3, .py-2\.5) {
+      padding-top: 0.375rem;
+      padding-bottom: 0.375rem;
+      padding-left: 0.75rem;
+      padding-right: 0.75rem;
+      font-size: 11px;
+    }
+    .admin-compact-scope .border-t select:where(.h-8, .h-7) {
+      height: 1.625rem;
+      font-size: 11px;
+      padding-top: 0.125rem;
+      padding-bottom: 0.125rem;
+    }
+    .admin-compact-scope .border-t button:where(.py-1\.5, .py-1) {
+      padding-top: 0.25rem;
+      padding-bottom: 0.25rem;
+      padding-left: 0.5rem;
+      padding-right: 0.5rem;
+      font-size: 11px;
+    }
   }
 
   /* Dynamic Theme Color Overrides for Buttons, Modals, Badges & Actions */

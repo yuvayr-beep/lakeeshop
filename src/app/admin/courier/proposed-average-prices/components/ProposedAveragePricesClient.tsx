@@ -116,7 +116,7 @@ export default function ProposedAveragePricesClient() {
           <div className="flex-1 overflow-auto scrollbar-thin">
             <table className="w-full text-left border-collapse table-fixed min-w-[850px]">
               <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-950">
-                <tr className="border-b border-slate-150 dark:border-slate-800/80 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                <tr className="border-b border-slate-200 dark:border-slate-800/80 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   <th className="w-16 py-3 px-4 text-center">#</th>
                   <th className="w-40 py-3 px-4">Product Code</th>
                   <th className="py-3 px-4">Product Name</th>
@@ -126,7 +126,7 @@ export default function ProposedAveragePricesClient() {
                   <th className="py-3 px-4 text-center">Total Shipments (Month)</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-150 dark:divide-slate-800/80 text-xs font-medium">
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800/80 text-xs font-medium">
                 {paginated.map((item, idx) => {
                   const sno = (currentPage - 1) * itemsPerPage + idx + 1;
 

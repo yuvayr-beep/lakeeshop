@@ -9,6 +9,8 @@ import CircularNextButton from '@/components/auth/CircularNextButton';
 import { signIn } from '@/services/auth.service';
 import { useAppDispatch, useAppSelector } from '@/redux/hooks';
 import { unlockSession, logout } from '@/redux/slices/authSlice';
+import { clearProfile } from '@/redux/slices/userSlice';
+import { clearNavigationMenuCache } from '@/hooks/useNavigationMenu';
 import { useRouter } from 'next/navigation';
 
 export default function LockScreenModal() {
@@ -50,6 +52,8 @@ export default function LockScreenModal() {
   };
 
   const handleSwitchAccount = () => {
+    clearNavigationMenuCache();
+    dispatch(clearProfile());
     dispatch(logout());
     router.replace('/');
   };

@@ -133,7 +133,7 @@ export const adhocOrderService = {
     const queryParams: Record<string, any> = { isAdhoc: true };
     if (params?.orderDateFrom) queryParams.orderDateFrom = params.orderDateFrom;
     if (params?.orderDateTo) queryParams.orderDateTo = params.orderDateTo;
-    if (params?.clientId && String(params.clientId) !== 'ALL') {
+    if (params?.clientId && String(params.clientId) !== 'ALL' && String(params.clientId).trim() !== '') {
       queryParams.clientId = params.clientId;
     }
 

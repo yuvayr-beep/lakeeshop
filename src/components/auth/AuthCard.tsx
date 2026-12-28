@@ -5,6 +5,7 @@ import Image from 'next/image';
 
 interface AuthCardProps {
   children: React.ReactNode;
+  footer?: React.ReactNode;
   showLogo?: boolean;
   heading?: string;
   subheading?: string;
@@ -12,12 +13,16 @@ interface AuthCardProps {
 
 export default function AuthCard({
   children,
+  footer,
   showLogo = true,
   heading = 'Sign in',
   subheading = 'Enter your credentials to access the dashboard',
 }: AuthCardProps) {
   return (
-    <div className="min-h-screen flex items-center justify-end pr-8 md:pr-16 lg:pr-24 xl:pr-32">
+    <div
+      className="auth-light-card min-h-screen flex items-center justify-end pr-8 md:pr-16 lg:pr-24 xl:pr-32"
+      style={{ colorScheme: 'light' }}
+    >
       <motion.div
         className="w-full max-w-sm"
         initial={{ opacity: 0, x: 40, y: 20 }}
@@ -76,6 +81,8 @@ export default function AuthCard({
 
         {/* Card */}
         <motion.div
+          data-snow-surface="card"
+          data-snow-id="auth-card"
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.25, duration: 0.5 }}
@@ -101,6 +108,18 @@ export default function AuthCard({
             </div>
           </div>
         </motion.div>
+
+        {footer && (
+          <motion.div
+            className="mt-4"
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ delay: 0.3, duration: 0.4 }}
+            suppressHydrationWarning
+          >
+            {footer}
+          </motion.div>
+        )}
       </motion.div>
     </div>
   );

@@ -282,7 +282,7 @@ export default function CategoryModal({
       <div className="relative bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-5xl flex flex-col max-h-[90vh] border border-slate-200 dark:border-slate-800 animate-in fade-in zoom-in-95 duration-200 overflow-hidden">
         
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-150 dark:border-slate-800 flex-shrink-0">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex-shrink-0">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-blue-500/10 flex items-center justify-center text-blue-600 dark:text-blue-400">
               <Sparkles size={18} />
@@ -308,7 +308,7 @@ export default function CategoryModal({
         <form onSubmit={handleSave} className="flex-1 overflow-hidden flex flex-col md:flex-row min-h-0">
           
           {/* Left Column: Form Inputs */}
-          <div className="flex-1 p-6 space-y-4 overflow-y-auto max-h-[70vh] md:max-h-full border-r border-slate-150 dark:border-slate-800/80">
+          <div className="flex-1 p-6 space-y-4 overflow-y-auto max-h-[70vh] md:max-h-full border-r border-slate-200 dark:border-slate-800/80">
             {/* Category Name */}
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
@@ -342,7 +342,7 @@ export default function CategoryModal({
 
             {/* Level (Auto-assigned) */}
             <div>
-              <label className="block text-xs font-semibold text-slate-500 dark:text-slate-450 mb-1.5">
+              <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1.5">
                 Assigned Level (Read-Only)
               </label>
               <div className="w-full h-10 px-3.5 flex items-center bg-slate-100/60 dark:bg-slate-950/45 border border-slate-200 dark:border-slate-800 text-sm text-slate-500 dark:text-slate-400 rounded-xl font-semibold select-none">
@@ -352,10 +352,10 @@ export default function CategoryModal({
 
             {/* Selected Parent Category */}
             <div>
-              <label className="block text-xs font-semibold text-slate-550 dark:text-slate-400 mb-1.5">
+              <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1.5">
                 Selected Parent Category
               </label>
-              <div className="w-full h-10 px-3.5 flex items-center justify-between bg-slate-150/40 dark:bg-slate-950/25 border border-slate-200 dark:border-slate-800 text-sm text-slate-700 dark:text-slate-350 rounded-xl font-medium">
+              <div className="w-full h-10 px-3.5 flex items-center justify-between bg-slate-100/40 dark:bg-slate-950/25 border border-slate-200 dark:border-slate-800 text-sm text-slate-700 dark:text-slate-300 rounded-xl font-medium">
                 <span className="truncate">
                   {parentCategory 
                     ? `${parentCategory.categoryName} (${parentCategory.categoryCode})` 
@@ -375,8 +375,8 @@ export default function CategoryModal({
             </div>
 
             {/* Path Preview */}
-            <div className="bg-slate-50 dark:bg-slate-950/40 border border-slate-150 dark:border-slate-800/80 rounded-xl p-4 mt-2">
-              <div className="flex items-center gap-1.5 text-[10px] font-bold text-slate-450 uppercase tracking-wide mb-1.5">
+            <div className="bg-slate-50 dark:bg-slate-950/40 border border-slate-200 dark:border-slate-800/80 rounded-xl p-4 mt-2">
+              <div className="flex items-center gap-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wide mb-1.5">
                 <AlertCircle size={12} className="text-blue-500" />
                 Category Path Preview
               </div>
@@ -388,10 +388,10 @@ export default function CategoryModal({
 
           {/* Right Column: Parent Category Tree */}
           <div className="w-full md:w-[45%] p-6 overflow-y-auto max-h-[50vh] md:max-h-full flex flex-col min-h-0 bg-slate-50/50 dark:bg-slate-900/30">
-            <label className="block text-xs font-bold text-slate-600 dark:text-slate-350 uppercase tracking-wide mb-3 flex-shrink-0">
+            <label className="block text-xs font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wide mb-3 flex-shrink-0">
               Select Parent Category
             </label>
-            <p className="text-[10px] text-slate-400 dark:text-slate-550 mb-4 flex-shrink-0">
+            <p className="text-[10px] text-slate-400 dark:text-slate-500 mb-4 flex-shrink-0">
               Navigate and select the parent node in the category tree below. Choose "None" by clicking "Clear Parent" on the left or selecting the option below.
             </p>
 
@@ -411,7 +411,7 @@ export default function CategoryModal({
             </div>
 
             {/* Tree */}
-            <div className="flex-1 overflow-y-auto border border-slate-150 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-950/20 p-4 space-y-1 scrollbar-thin">
+            <div className="flex-1 overflow-y-auto border border-slate-200 dark:border-slate-800 rounded-xl bg-white dark:bg-slate-950/20 p-4 space-y-1 scrollbar-thin">
               {treeCategories.length > 0 ? (
                 treeCategories.map((root) => renderTreeNode(root))
               ) : (
@@ -424,12 +424,12 @@ export default function CategoryModal({
         </form>
 
         {/* Footer Actions */}
-        <div className="px-6 py-4 bg-slate-50 dark:bg-slate-900/50 border-t border-slate-150 dark:border-slate-800 flex items-center justify-end gap-3 flex-shrink-0">
+        <div className="px-6 py-4 bg-slate-50 dark:bg-slate-900/50 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-3 flex-shrink-0">
           <button
             type="button"
             disabled={saving}
             onClick={onClose}
-            className="px-4 py-2 text-xs font-semibold border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-all text-slate-600 dark:text-slate-350 disabled:opacity-50"
+            className="px-4 py-2 text-xs font-semibold border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-all text-slate-600 dark:text-slate-300 disabled:opacity-50"
           >
             Cancel
           </button>

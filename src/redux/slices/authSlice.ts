@@ -66,6 +66,7 @@ const authSlice = createSlice({
         localStorage.removeItem('accessToken');
         localStorage.removeItem('refreshToken');
         localStorage.removeItem('userPhone');
+        localStorage.removeItem('userRoleIds');
         localStorage.removeItem(IS_LOCKED_KEY);
         localStorage.removeItem(LEGACY_LOCKED_KEY);
         localStorage.removeItem(LAST_ACTIVE_KEY);

@@ -8,6 +8,10 @@ import {
 } from 'lucide-react';
 import axiosInstance from '@/lib/axios';
 import { toast } from 'sonner';
+import {
+  ensureProductCatalogLoaded,
+  filterProductsCaseInsensitive,
+} from '@/lib/productCatalogSearch';
 
 // Type definitions
 interface LocationInfo {
@@ -161,14 +165,14 @@ export default function TransferStockClient() {
     const fetchMetadata = async () => {
       try {
         setLoadingInitial(true);
-        const [locRes, prodRes, grnRes] = await Promise.all([
+        const [locRes, fullCatalog, grnRes] = await Promise.all([
           axiosInstance.get('/stock/location/active', { headers: { Accept: 'application/x-ndjson' } }),
-          axiosInstance.get('/prod/products', { headers: { Accept: 'application/x-ndjson' } }),
+          ensureProductCatalogLoaded(),
           axiosInstance.get('/stock/grn', { headers: { Accept: 'application/x-ndjson' } })
         ]);
 
         setLocations(parseNdjson(locRes.data));
-        setProducts(parseNdjson(prodRes.data));
+        setProducts(fullCatalog as ProductInfo[]);
         setGrns(parseNdjson(grnRes.data));
       } catch (err) {
         console.error('Failed to load metadata:', err);
@@ -180,28 +184,18 @@ export default function TransferStockClient() {
     fetchMetadata();
   }, []);
 
-  // Autocomplete filtering for Single Mode Product Search
+  // Autocomplete filtering for Single Mode Product Search (min 3 chars, case-insensitive, multi-keyword)
   const filteredProducts = useMemo(() => {
-    if (!productSearch) return [];
-    const query = productSearch.toLowerCase();
-    return products.filter(
-      (p) =>
-        p.baseProductName?.toLowerCase().includes(query) ||
-        p.productCode?.toLowerCase().includes(query) ||
-        String(p.id).includes(query)
-    ).slice(0, 10);
+    const query = productSearch.trim();
+    if (query.length < 3) return [];
+    return filterProductsCaseInsensitive(products as any[], query, 30) as ProductInfo[];
   }, [products, productSearch]);
 
-  // Autocomplete filtering for Bulk Mode Product Search
+  // Autocomplete filtering for Bulk Mode Product Search (min 3 chars, case-insensitive, multi-keyword)
   const filteredBulkProducts = useMemo(() => {
-    if (!bulkProductSearch) return [];
-    const query = bulkProductSearch.toLowerCase();
-    return products.filter(
-      (p) =>
-        p.baseProductName?.toLowerCase().includes(query) ||
-        p.productCode?.toLowerCase().includes(query) ||
-        String(p.id).includes(query)
-    ).slice(0, 10);
+    const query = bulkProductSearch.trim();
+    if (query.length < 3) return [];
+    return filterProductsCaseInsensitive(products as any[], query, 30) as ProductInfo[];
   }, [products, bulkProductSearch]);
 
   // Fetch Inventory Units for Single mode
@@ -508,7 +502,7 @@ export default function TransferStockClient() {
     <div className="space-y-6 w-full">
       {/* Mode Switcher Tabs */}
       <div className="flex justify-start">
-        <div className="bg-slate-100 dark:bg-slate-800/80 p-1 rounded-2xl flex gap-1 border border-slate-200 dark:border-slate-750">
+        <div className="bg-slate-100 dark:bg-slate-800/80 p-1 rounded-2xl flex gap-1 border border-slate-200 dark:border-slate-700">
           <button
             onClick={() => { setTransferMode('single'); setTransferList([]); }}
             className={`px-4 py-2 rounded-xl text-xs font-bold transition-all duration-200 flex items-center gap-2 ${
@@ -541,7 +535,7 @@ export default function TransferStockClient() {
           {transferMode === 'single' ? (
             // SINGLE UNIT SEARCH CONTROLS
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm">
-              <div className="bg-slate-50 dark:bg-slate-955 px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between rounded-t-2xl">
+              <div className="bg-slate-50 dark:bg-slate-950 px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between rounded-t-2xl">
                 <h6 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-2">
                   <ListFilter size={14} className="text-[var(--primary)]" />
                   Search Filters
@@ -575,7 +569,7 @@ export default function TransferStockClient() {
                           if (selectedProduct) setSelectedProduct(null);
                         }}
                         placeholder="Search product name or code..."
-                        className="w-full h-10 pl-3 pr-8 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-205 dark:border-slate-800 focus:border-[var(--primary)] rounded-xl focus:outline-none text-slate-800 dark:text-slate-200 font-semibold"
+                        className="w-full h-10 pl-3 pr-8 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 focus:border-[var(--primary)] rounded-xl focus:outline-none text-slate-800 dark:text-slate-200 font-semibold"
                       />
                       {selectedProduct && (
                         <span className="absolute right-3 top-3 text-emerald-500">
@@ -585,7 +579,7 @@ export default function TransferStockClient() {
                     </div>
                     {/* Autocomplete Dropdown */}
                     {isProductFocused && filteredProducts.length > 0 && (
-                      <div className="absolute z-50 w-full mt-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-705 rounded-xl shadow-lg max-h-60 overflow-y-auto scrollbar-thin">
+                      <div className="absolute z-50 w-full mt-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl shadow-lg max-h-60 overflow-y-auto scrollbar-thin">
                         {filteredProducts.map((p) => (
                           <button
                             key={`prod-search-${p.id}`}
@@ -595,7 +589,7 @@ export default function TransferStockClient() {
                               setProductSearch(p.baseProductName);
                               setIsProductFocused(false);
                             }}
-                            className="w-full text-left px-4 py-2 text-xs hover:bg-slate-100 dark:hover:bg-slate-750 text-slate-700 dark:text-slate-200 border-b border-slate-100 dark:border-slate-750 last:border-b-0"
+                            className="w-full text-left px-4 py-2 text-xs hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border-b border-slate-100 dark:border-slate-700 last:border-b-0"
                           >
                             <div className="font-semibold">{p.baseProductName}</div>
                             <div className="text-[10px] text-slate-400 mt-0.5">{p.productCode}</div>
@@ -613,7 +607,7 @@ export default function TransferStockClient() {
                     <select
                       value={filterLocationId}
                       onChange={(e) => setFilterLocationId(e.target.value)}
-                      className="w-full h-10 px-3 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-205 dark:border-slate-800 focus:border-[var(--primary)] rounded-xl focus:outline-none text-slate-800 dark:text-slate-200 font-semibold"
+                      className="w-full h-10 px-3 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 focus:border-[var(--primary)] rounded-xl focus:outline-none text-slate-800 dark:text-slate-200 font-semibold"
                     >
                       <option value="">All Locations</option>
                       {locations.map((loc) => (
@@ -635,7 +629,7 @@ export default function TransferStockClient() {
                       value={filterBarcode}
                       onChange={(e) => setFilterBarcode(e.target.value)}
                       placeholder="Scan or enter unique unit barcode..."
-                      className="w-full h-10 px-3 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-205 dark:border-slate-800 focus:border-[var(--primary)] rounded-xl focus:outline-none text-slate-800 dark:text-slate-200 font-mono"
+                      className="w-full h-10 px-3 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 focus:border-[var(--primary)] rounded-xl focus:outline-none text-slate-800 dark:text-slate-200 font-mono"
                     />
                   </div>
 
@@ -649,7 +643,7 @@ export default function TransferStockClient() {
                       value={filterSerialNumber}
                       onChange={(e) => setFilterSerialNumber(e.target.value)}
                       placeholder="Enter unit serial/IMEI..."
-                      className="w-full h-10 px-3 text-xs bg-slate-50 dark:bg-slate-955 border border-slate-205 dark:border-slate-800 focus:border-[var(--primary)] rounded-xl focus:outline-none text-slate-800 dark:text-slate-200 font-semibold"
+                      className="w-full h-10 px-3 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 focus:border-[var(--primary)] rounded-xl focus:outline-none text-slate-800 dark:text-slate-200 font-semibold"
                     />
                   </div>
 
@@ -661,7 +655,7 @@ export default function TransferStockClient() {
                     <select
                       value={filterGrnId}
                       onChange={(e) => setFilterGrnId(e.target.value)}
-                      className="w-full h-10 px-3 text-xs bg-slate-50 dark:bg-slate-955 border border-slate-205 dark:border-slate-800 focus:border-[var(--primary)] rounded-xl focus:outline-none text-slate-800 dark:text-slate-200 font-semibold"
+                      className="w-full h-10 px-3 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 focus:border-[var(--primary)] rounded-xl focus:outline-none text-slate-800 dark:text-slate-200 font-semibold"
                     >
                       <option value="">All GRNs</option>
                       {grns.map((g) => (
@@ -682,7 +676,7 @@ export default function TransferStockClient() {
                       value={filterInvoiceNumber}
                       onChange={(e) => setFilterInvoiceNumber(e.target.value)}
                       placeholder="Enter supplier invoice number..."
-                      className="w-full h-10 px-3 text-xs bg-slate-50 dark:bg-slate-955 border border-slate-205 dark:border-slate-800 focus:border-[var(--primary)] rounded-xl focus:outline-none text-slate-800 dark:text-slate-200 font-semibold"
+                      className="w-full h-10 px-3 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 focus:border-[var(--primary)] rounded-xl focus:outline-none text-slate-800 dark:text-slate-200 font-semibold"
                     />
                   </div>
                 </div>
@@ -706,7 +700,7 @@ export default function TransferStockClient() {
           ) : (
             // BULK MODE PRODUCT SELECTION
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm">
-              <div className="bg-slate-50 dark:bg-slate-955 px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center gap-2 rounded-t-2xl">
+              <div className="bg-slate-50 dark:bg-slate-950 px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center gap-2 rounded-t-2xl">
                 <Package size={14} className="text-[var(--primary)]" />
                 <h6 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
                   Select Product for Bulk Location Transfer
@@ -733,7 +727,7 @@ export default function TransferStockClient() {
                         }
                       }}
                       placeholder="Search base product by name or SKU..."
-                      className="w-full h-10 pl-3 pr-8 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-205 dark:border-slate-800 focus:border-[var(--primary)] rounded-xl focus:outline-none text-slate-800 dark:text-slate-200 font-semibold"
+                      className="w-full h-10 pl-3 pr-8 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 focus:border-[var(--primary)] rounded-xl focus:outline-none text-slate-800 dark:text-slate-200 font-semibold"
                     />
                     {selectedBulkProduct && (
                       <span className="absolute right-3 top-3 text-emerald-500">
@@ -743,13 +737,13 @@ export default function TransferStockClient() {
                   </div>
                   {/* Autocomplete Dropdown */}
                   {isBulkProductFocused && filteredBulkProducts.length > 0 && (
-                    <div className="absolute z-50 w-full mt-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-705 rounded-xl shadow-lg max-h-60 overflow-y-auto scrollbar-thin">
+                    <div className="absolute z-50 w-full mt-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl shadow-lg max-h-60 overflow-y-auto scrollbar-thin">
                       {filteredBulkProducts.map((p) => (
                         <button
                           key={`bulk-prod-search-${p.id}`}
                           type="button"
                           onMouseDown={() => handleSelectBulkProduct(p)}
-                          className="w-full text-left px-4 py-2 text-xs hover:bg-slate-100 dark:hover:bg-slate-750 text-slate-700 dark:text-slate-200 border-b border-slate-100 dark:border-slate-750 last:border-b-0"
+                          className="w-full text-left px-4 py-2 text-xs hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border-b border-slate-100 dark:border-slate-700 last:border-b-0"
                         >
                           <div className="font-semibold">{p.baseProductName}</div>
                           <div className="text-[10px] text-slate-400 mt-0.5">{p.productCode}</div>
@@ -767,7 +761,7 @@ export default function TransferStockClient() {
             // SINGLE MODE UNITS RESULT TABLE
             searchedUnits.length > 0 && (
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden">
-                <div className="bg-slate-50 dark:bg-slate-955 px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+                <div className="bg-slate-50 dark:bg-slate-950 px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
                   <h6 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
                     Inventory Units ({searchedUnits.length})
                   </h6>
@@ -779,7 +773,7 @@ export default function TransferStockClient() {
                 <div className="overflow-x-auto scrollbar-thin max-h-96">
                   <table className="w-full text-left border-collapse min-w-[650px]">
                     <thead>
-                      <tr className="border-b border-slate-150 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-955/20 text-slate-500 font-bold uppercase text-[9px] select-none">
+                      <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/20 text-slate-500 font-bold uppercase text-[9px] select-none">
                         <th className="py-2.5 px-4 text-center w-12">
                           <input
                             type="checkbox"
@@ -795,13 +789,13 @@ export default function TransferStockClient() {
                         <th className="py-2.5 px-2 w-20">GRN ID</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-150 dark:divide-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-300">
+                    <tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-300">
                       {searchedUnits.map((unit) => {
                         const isChecked = selectedUnitIds.has(unit.inventoryUnitId);
                         return (
                           <tr
                             key={`unit-${unit.inventoryUnitId}`}
-                            className={`hover:bg-slate-50/60 dark:hover:bg-slate-850/20 transition-all ${
+                            className={`hover:bg-slate-50/60 dark:hover:bg-slate-800/20 transition-all ${
                               isChecked ? 'bg-[var(--primary-light-bg)]' : ''
                             }`}
                           >
@@ -823,7 +817,7 @@ export default function TransferStockClient() {
                               {unit.barcode.substring(0, 8)}...
                             </td>
                             <td className="py-2.5 px-2">
-                              <span className="px-1.5 py-0.5 bg-slate-100 dark:bg-slate-800 text-slate-650 dark:text-slate-300 rounded font-bold uppercase text-[10px]">
+                              <span className="px-1.5 py-0.5 bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 rounded font-bold uppercase text-[10px]">
                                 {unit.locationCode}
                               </span>
                             </td>
@@ -842,7 +836,7 @@ export default function TransferStockClient() {
 
                 {/* Single Units Batch Action Panel */}
                 {selectedUnitIds.size > 0 && (
-                  <div className="bg-slate-50 dark:bg-slate-955 p-4 border-t border-slate-200 dark:border-slate-800 flex flex-col md:flex-row items-end md:items-center justify-between gap-4">
+                  <div className="bg-slate-50 dark:bg-slate-950 p-4 border-t border-slate-200 dark:border-slate-800 flex flex-col md:flex-row items-end md:items-center justify-between gap-4">
                     <div className="flex flex-wrap items-center gap-4 w-full md:w-auto">
                       <div>
                         <label className="block text-[9px] font-bold text-slate-500 uppercase tracking-wide mb-1">
@@ -851,7 +845,7 @@ export default function TransferStockClient() {
                         <select
                           value={quickDestId}
                           onChange={(e) => setQuickDestId(e.target.value)}
-                          className="h-8 px-2 text-xs bg-white dark:bg-slate-900 border border-slate-205 dark:border-slate-800 focus:border-[var(--primary)] rounded-lg focus:outline-none text-slate-805 dark:text-slate-200 font-semibold"
+                          className="h-8 px-2 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 focus:border-[var(--primary)] rounded-lg focus:outline-none text-slate-800 dark:text-slate-200 font-semibold"
                         >
                           <option value="">Select Location</option>
                           {locations.map((loc) => (
@@ -871,7 +865,7 @@ export default function TransferStockClient() {
                           value={quickRemarks}
                           onChange={(e) => setQuickRemarks(e.target.value)}
                           placeholder="e.g. Rack reorganization"
-                          className="w-full h-8 px-2.5 text-xs bg-white dark:bg-slate-900 border border-slate-205 dark:border-slate-800 focus:border-[var(--primary)] rounded-lg focus:outline-none text-slate-805 dark:text-slate-200"
+                          className="w-full h-8 px-2.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 focus:border-[var(--primary)] rounded-lg focus:outline-none text-slate-800 dark:text-slate-200"
                         />
                       </div>
                     </div>
@@ -892,7 +886,7 @@ export default function TransferStockClient() {
             // BULK MODE LOCATION QUANTITIES TABLE
             selectedBulkProduct && (
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden">
-                <div className="bg-slate-50 dark:bg-slate-955 px-5 py-4 border-b border-slate-100 dark:border-slate-800">
+                <div className="bg-slate-50 dark:bg-slate-950 px-5 py-4 border-b border-slate-100 dark:border-slate-800">
                   <h6 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
                     Current Location Stocks - {selectedBulkProduct.baseProductName}
                   </h6>
@@ -913,7 +907,7 @@ export default function TransferStockClient() {
                   <div className="overflow-x-auto scrollbar-thin">
                     <table className="w-full text-left border-collapse min-w-[700px]">
                       <thead>
-                        <tr className="border-b border-slate-150 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-955/20 text-slate-500 font-bold uppercase text-[9px] select-none">
+                        <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/20 text-slate-500 font-bold uppercase text-[9px] select-none">
                           <th className="py-2.5 px-4">Source Location</th>
                           <th className="py-2.5 px-2 text-center w-24">Available</th>
                           <th className="py-2.5 px-2 text-center w-24">Transfer Qty</th>
@@ -922,9 +916,9 @@ export default function TransferStockClient() {
                           <th className="py-2.5 px-4 text-center w-24">Action</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-150 dark:divide-slate-800 text-xs font-semibold text-slate-805 dark:text-slate-300">
+                      <tbody className="divide-y divide-slate-200 dark:divide-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-300">
                         {productSummaries.map((summary) => (
-                          <tr key={`summary-${summary.locationId}`} className="hover:bg-slate-50/60 dark:hover:bg-slate-850/20">
+                          <tr key={`summary-${summary.locationId}`} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/20">
                             <td className="py-3 px-4">
                               <span className="px-1.5 py-0.5 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 rounded font-bold uppercase text-[10px] block w-fit">
                                 {summary.locationCode}
@@ -945,7 +939,7 @@ export default function TransferStockClient() {
                                   })
                                 }
                                 placeholder="0"
-                                className="w-full h-8 text-center text-xs bg-slate-50 dark:bg-slate-950 border border-slate-205 dark:border-slate-800 focus:border-[var(--primary)] rounded-lg focus:outline-none font-bold"
+                                className="w-full h-8 text-center text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 focus:border-[var(--primary)] rounded-lg focus:outline-none font-bold"
                               />
                             </td>
                             <td className="py-3 px-2">
@@ -957,7 +951,7 @@ export default function TransferStockClient() {
                                     [summary.locationId]: e.target.value
                                   })
                                 }
-                                className="w-full h-8 px-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-205 dark:border-slate-800 focus:border-[var(--primary)] rounded-lg focus:outline-none font-semibold"
+                                className="w-full h-8 px-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 focus:border-[var(--primary)] rounded-lg focus:outline-none font-semibold"
                               >
                                 <option value="">Select Destination</option>
                                 {locations.map((loc) => (
@@ -978,7 +972,7 @@ export default function TransferStockClient() {
                                   })
                                 }
                                 placeholder="Remarks..."
-                                className="w-full h-8 px-2 text-xs bg-slate-50 dark:bg-slate-955 border border-slate-205 dark:border-slate-800 focus:border-[var(--primary)] rounded-lg focus:outline-none"
+                                className="w-full h-8 px-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 focus:border-[var(--primary)] rounded-lg focus:outline-none"
                               />
                             </td>
                             <td className="py-3 px-4 text-center">
@@ -1005,7 +999,7 @@ export default function TransferStockClient() {
         {/* Right Side: Transfer List (Cart) */}
         <div className="space-y-6">
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden sticky top-20">
-            <div className="bg-slate-50 dark:bg-slate-955 px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+            <div className="bg-slate-50 dark:bg-slate-950 px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
               <h6 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-2">
                 <ClipboardList size={14} className="text-[var(--primary)]" />
                 Transfer List
@@ -1026,7 +1020,7 @@ export default function TransferStockClient() {
                 <div className="py-20 flex flex-col items-center justify-center text-slate-400 dark:text-slate-500">
                   <Boxes size={44} className="text-slate-300 dark:text-slate-800 mb-3" />
                   <p className="text-sm font-semibold">List is Empty</p>
-                  <p className="text-xs text-slate-655 text-center mt-1 max-w-[240px]">
+                  <p className="text-xs text-slate-600 text-center mt-1 max-w-[240px]">
                     Search and select stock items on the left to queue transfers.
                   </p>
                 </div>
@@ -1036,7 +1030,7 @@ export default function TransferStockClient() {
                     {transferList.map((item) => (
                       <div
                         key={item.id}
-                        className="p-3 bg-slate-50 dark:bg-slate-955 border border-slate-150 dark:border-slate-800 rounded-xl relative group transition-all"
+                        className="p-3 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl relative group transition-all"
                       >
                         <button
                           type="button"
@@ -1101,8 +1095,8 @@ export default function TransferStockClient() {
       {/* Progress Submission Modal Overlay */}
       {isSubmitting && (
         <div className="fixed inset-0 bg-slate-900/60 dark:bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 border border-slate-205 dark:border-slate-800 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden animate-scale-up">
-            <div className="bg-slate-50 dark:bg-slate-955 px-5 py-4 border-b border-slate-150 dark:border-slate-800 flex items-center justify-between">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden animate-scale-up">
+            <div className="bg-slate-50 dark:bg-slate-950 px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
               <h3 className="text-sm font-bold text-slate-800 dark:text-white flex items-center gap-2">
                 <Activity size={16} className="text-[var(--primary)] animate-spin" />
                 Processing Stock Transfers

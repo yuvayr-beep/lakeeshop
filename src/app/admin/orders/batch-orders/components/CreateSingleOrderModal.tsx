@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { X, ShoppingBag, User, MapPin, Package, Tag, CheckCircle2, AlertCircle, Loader2, Sparkles, Building2 } from 'lucide-react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { X, ShoppingBag, User, MapPin, Package, Tag, CheckCircle2, AlertCircle, Loader2, Sparkles, Building2, Search, ChevronDown, Check } from 'lucide-react';
+import { toast } from 'sonner';
 import {
   singleOrderService,
   ClientItem,
@@ -34,6 +35,7 @@ export const CreateSingleOrderModal: React.FC<CreateSingleOrderModalProps> = ({
   const [clients, setClients] = useState<ClientItem[]>([]);
   const [products, setProducts] = useState<ClientProductShareItem[]>([]);
   const [programs, setPrograms] = useState<ProgramItem[]>([]);
+  const [productNameMap, setProductNameMap] = useState<Record<number, string>>({});
 
   // Form Fields
   const [selectedClientId, setSelectedClientId] = useState<string>('');
@@ -74,6 +76,34 @@ export const CreateSingleOrderModal: React.FC<CreateSingleOrderModalProps> = ({
   const [points, setPoints] = useState<string>('1000');
   const [redemptionAmount, setRedemptionAmount] = useState<string>('');
 
+  // Searchable Client Dropdown States
+  const [clientSearchQuery, setClientSearchQuery] = useState<string>('');
+  const [isClientDropdownOpen, setIsClientDropdownOpen] = useState<boolean>(false);
+  const [highlightedClientIndex, setHighlightedClientIndex] = useState<number>(0);
+  const clientDropdownRef = useRef<HTMLDivElement>(null);
+  const clientSearchInputRef = useRef<HTMLInputElement>(null);
+
+  // Searchable Product Dropdown States
+  const [productSearchQuery, setProductSearchQuery] = useState<string>('');
+  const [isProductDropdownOpen, setIsProductDropdownOpen] = useState<boolean>(false);
+  const [highlightedProductIndex, setHighlightedProductIndex] = useState<number>(0);
+  const productDropdownRef = useRef<HTMLDivElement>(null);
+  const productSearchInputRef = useRef<HTMLInputElement>(null);
+
+  // Close dropdowns on outside click
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (clientDropdownRef.current && !clientDropdownRef.current.contains(e.target as Node)) {
+        setIsClientDropdownOpen(false);
+      }
+      if (productDropdownRef.current && !productDropdownRef.current.contains(e.target as Node)) {
+        setIsProductDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
   // Helper to generate new Order ID
   const generateNewOrderId = () => {
     const todayStr = new Date().toISOString().split('T')[0].replace(/-/g, '');
@@ -87,6 +117,16 @@ export const CreateSingleOrderModal: React.FC<CreateSingleOrderModalProps> = ({
       setErrorMessage(null);
       setSuccessResponse(null);
       setClientOrderId(generateNewOrderId());
+      setSelectedClientId('');
+      setBusinessUnitId('');
+      setMerchantId('');
+      setSelectedSkuCode('');
+      setProductName('');
+      setProducts([]);
+      setClientSearchQuery('');
+      setProductSearchQuery('');
+      setIsClientDropdownOpen(false);
+      setIsProductDropdownOpen(false);
       fetchClients();
     }
   }, [isOpen]);
@@ -106,32 +146,15 @@ export const CreateSingleOrderModal: React.FC<CreateSingleOrderModalProps> = ({
     try {
       const data = await singleOrderService.getClients();
       setClients(data);
-
-      if (data && data.length > 0) {
-        const firstClient = data[0];
-        setSelectedClientId(String(firstClient.id));
-        
-        const firstBU = firstClient.businessUnits?.[0];
-        if (firstBU) {
-          setBusinessUnitId(String(firstBU.id));
-          setMerchantId(firstBU.merchantId || '');
-        } else {
-          setBusinessUnitId('');
-          setMerchantId('');
-        }
-      }
     } catch (err: any) {
       console.error('Failed to fetch clients:', err);
       // Fallback clients list
       const fallbackClients: ClientItem[] = [
-        { id: 33, clientCode: 'AXIS', clientName: 'Axis Pvt Ltd', businessUnits: [{ id: 6, clientId: 33, merchantId: null }] },
+        { id: 6, clientCode: 'AXIS', clientName: 'AXIS BANK', businessUnits: [{ id: 6, clientId: 6, merchantId: 'YaUC43rjXlPFVl6' }] },
         { id: 34, clientCode: 'EARNEST', clientName: 'Earnest', businessUnits: [{ id: 6, clientId: 34, merchantId: null }] },
         { id: 35, clientCode: 'XOXODAY', clientName: 'Xoxoday', businessUnits: [{ id: 6, clientId: 35, merchantId: null }] },
       ];
       setClients(fallbackClients);
-      setSelectedClientId('33');
-      setBusinessUnitId('6');
-      setMerchantId('');
     } finally {
       setLoadingClients(false);
     }
@@ -139,7 +162,16 @@ export const CreateSingleOrderModal: React.FC<CreateSingleOrderModalProps> = ({
 
   // When selectedClientId changes -> load products & business units and update Merchant ID directly from businessUnits[0].merchantId
   useEffect(() => {
-    if (!selectedClientId) return;
+    if (!selectedClientId) {
+      setBusinessUnitId('');
+      setMerchantId('');
+      setProducts([]);
+      setSelectedSkuCode('');
+      setProductName('');
+      setInvoicePrice('');
+      setRedemptionAmount('');
+      return;
+    }
 
     const matchedClient = clients.find((c) => String(c.id) === String(selectedClientId));
     if (matchedClient) {
@@ -166,28 +198,55 @@ export const CreateSingleOrderModal: React.FC<CreateSingleOrderModalProps> = ({
 
   // 2. Fetch Products
   const loadClientProducts = async (cId: number) => {
+    if (!cId) {
+      setProducts([]);
+      setSelectedSkuCode('');
+      setProductName('');
+      return;
+    }
     setLoadingProducts(true);
     try {
       const prods = await singleOrderService.getClientProducts(cId);
       setProducts(prods);
 
-      if (prods && prods.length > 0) {
-        const firstP = prods[0];
-        setSelectedSkuCode(firstP.clientSkuCode);
-        const price = firstP.sellingPrice || firstP.lakeePrice || 0;
-        setInvoicePrice(String(price));
-        setRedemptionAmount(String(price));
-
-        // Fetch product detail for baseProductName if available
-        if (firstP.productId) {
-          fetchProductDetail(firstP.productId, firstP.clientSkuCode);
-        } else {
-          setProductName(`Product ${firstP.clientSkuCode}`);
+      // Pre-map known names
+      const initialMap: Record<number, string> = {};
+      const missingIds: number[] = [];
+      prods.forEach((p: any) => {
+        const directName = p.productName || p.baseProductName || p.product?.baseProductName || p.product?.productName;
+        if (directName && p.productId) {
+          initialMap[p.productId] = directName;
+        } else if (p.productId) {
+          missingIds.push(p.productId);
         }
-      } else {
-        setSelectedSkuCode('');
-        setProductName('');
+      });
+      setProductNameMap((prev) => ({ ...prev, ...initialMap }));
+
+      if (missingIds.length > 0) {
+        const unique = Array.from(new Set(missingIds)).slice(0, 30);
+        Promise.all(
+          unique.map(async (pId) => {
+            try {
+              const detail = await singleOrderService.getProductDetail(pId);
+              return { id: pId, name: detail?.baseProductName || `Product #${pId}` };
+            } catch {
+              return { id: pId, name: `Product #${pId}` };
+            }
+          })
+        ).then((res) => {
+          setProductNameMap((prev) => {
+            const upd = { ...prev };
+            res.forEach((r) => { upd[r.id] = r.name; });
+            return upd;
+          });
+        });
       }
+
+      // Default to Select
+      setSelectedSkuCode('');
+      setProductName('');
+      setInvoicePrice('');
+      setRedemptionAmount('');
     } catch (err) {
       console.warn('Failed to load products:', err);
       // Fallback product defaults
@@ -195,10 +254,8 @@ export const CreateSingleOrderModal: React.FC<CreateSingleOrderModalProps> = ({
         { clientShareId: 19, clientId: cId, productId: 2, clientSkuCode: 'APR-ACS-AAP-0002', sellingPrice: 2157.0 },
         { clientShareId: 18, clientId: cId, productId: 1, clientSkuCode: 'APR-ACS-AAP-0001', sellingPrice: 2142.0 },
       ]);
-      setSelectedSkuCode('APR-ACS-AAP-0002');
-      setProductName('FABER FWK 1.2L Multicooker Kettle with Egg Boiler');
-      setInvoicePrice('2157.00');
-      setRedemptionAmount('2157');
+      setSelectedSkuCode('');
+      setProductName('');
     } finally {
       setLoadingProducts(false);
     }
@@ -236,40 +293,114 @@ export const CreateSingleOrderModal: React.FC<CreateSingleOrderModalProps> = ({
     }
   };
 
-  // Product dropdown change handler
-  const handleProductSelect = (skuCode: string) => {
-    setSelectedSkuCode(skuCode);
-    const p = products.find((prod) => prod.clientSkuCode === skuCode);
-    if (p) {
-      const price = p.sellingPrice || p.lakeePrice || 0;
-      setInvoicePrice(String(price));
-      setRedemptionAmount(String(price));
+  // Filtered Client Options
+  const filteredClients = useMemo(() => {
+    if (!clientSearchQuery.trim()) return clients;
+    const q = clientSearchQuery.toLowerCase();
+    return clients.filter((c) => {
+      const name = (c.clientName || '').toLowerCase();
+      const code = (c.clientCode || '').toLowerCase();
+      return name.includes(q) || code.includes(q);
+    });
+  }, [clients, clientSearchQuery]);
 
-      if (p.productId) {
-        fetchProductDetail(p.productId, skuCode);
-      } else {
-        setProductName(`Product ${skuCode}`);
-      }
+  const selectableClientOptions = useMemo(() => {
+    const list: Array<{ id: string; name: string }> = [];
+    if (!clientSearchQuery || 'select'.includes(clientSearchQuery.toLowerCase())) {
+      list.push({ id: '', name: 'Select' });
     }
-  };
+    filteredClients.forEach((c) => {
+      list.push({
+        id: String(c.id),
+        name: `${c.clientName} (${c.clientCode})`,
+      });
+    });
+    return list;
+  }, [clientSearchQuery, filteredClients]);
+
+  useEffect(() => {
+    setHighlightedClientIndex(0);
+  }, [clientSearchQuery, isClientDropdownOpen]);
 
   // Client dropdown change handler
   const handleClientSelect = (cIdStr: string) => {
     setSelectedClientId(cIdStr);
-    const selected = clients.find((c) => String(c.id) === String(cIdStr));
-    if (selected) {
-      const bu = selected.businessUnits && selected.businessUnits.length > 0 ? selected.businessUnits[0] : null;
-      if (bu) {
-        setBusinessUnitId(String(bu.id));
-        setMerchantId(bu.merchantId || '');
+    if (!cIdStr) {
+      setBusinessUnitId('');
+      setMerchantId('');
+      setProducts([]);
+      setSelectedSkuCode('');
+      setProductName('');
+      setInvoicePrice('');
+      setRedemptionAmount('');
+    } else {
+      const selected = clients.find((c) => String(c.id) === String(cIdStr));
+      if (selected) {
+        const bu = selected.businessUnits && selected.businessUnits.length > 0 ? selected.businessUnits[0] : null;
+        if (bu) {
+          setBusinessUnitId(String(bu.id));
+          setMerchantId(bu.merchantId || '');
+        } else {
+          setBusinessUnitId('');
+          setMerchantId('');
+        }
       } else {
-        setBusinessUnitId('');
         setMerchantId('');
       }
-    } else {
-      setMerchantId('');
     }
+    setIsClientDropdownOpen(false);
+    setClientSearchQuery('');
+    setHighlightedClientIndex(0);
   };
+
+  const selectedClientObj = clients.find((c) => String(c.id) === String(selectedClientId));
+
+  // Filtered Product Options (Search across Product Name, SKU, and Price)
+  const filteredProducts = useMemo(() => {
+    if (!productSearchQuery.trim()) return products;
+    const q = productSearchQuery.toLowerCase().trim();
+    return products.filter((p: any) => {
+      const sku = (p.clientSkuCode || '').toLowerCase();
+      const name = (productNameMap[p.productId] || p.productName || p.baseProductName || '').toLowerCase();
+      const price = String(p.sellingPrice || p.lakeePrice || p.basePrice || '');
+      return sku.includes(q) || name.includes(q) || price.includes(q);
+    });
+  }, [products, productSearchQuery, productNameMap]);
+
+  const selectableProductOptions = useMemo(() => {
+    return filteredProducts.map((p: any) => {
+      const name = productNameMap[p.productId] || p.productName || p.baseProductName || `Product ${p.clientSkuCode}`;
+      const price = p.sellingPrice || p.lakeePrice || p.basePrice || 0;
+      return {
+        sku: p.clientSkuCode,
+        name,
+        price,
+        productId: p.productId,
+      };
+    });
+  }, [filteredProducts, productNameMap]);
+
+  useEffect(() => {
+    setHighlightedProductIndex(0);
+  }, [productSearchQuery, isProductDropdownOpen]);
+
+  // Product selection handler
+  const handleProductSelect = (opt: { sku: string; name: string; price: number; productId?: number }) => {
+    setSelectedSkuCode(opt.sku);
+    setProductName(opt.name);
+    setInvoicePrice(String(opt.price));
+    setRedemptionAmount(String(opt.price));
+
+    if (opt.productId && opt.name.startsWith('Product #')) {
+      fetchProductDetail(opt.productId, opt.sku);
+    }
+
+    setIsProductDropdownOpen(false);
+    setProductSearchQuery('');
+    setHighlightedProductIndex(0);
+  };
+
+  const selectedProductObj = products.find((p) => p.clientSkuCode === selectedSkuCode);
 
   // Submission handler
   const handleSubmit = async (e: React.FormEvent) => {
@@ -543,29 +674,118 @@ export const CreateSingleOrderModal: React.FC<CreateSingleOrderModalProps> = ({
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  {/* Client Select */}
-                  <div>
-                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-1.5">
-                      Client <span className="text-red-500">*</span>
+                  {/* Client Select (Searchable Dropdown) */}
+                  <div className="relative" ref={clientDropdownRef}>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-1.5 flex items-center justify-between">
+                      <span>Client <span className="text-red-500">*</span></span>
+                      {loadingClients && <span className="text-[10px] text-slate-400 font-normal">Loading...</span>}
                     </label>
-                    <select
-                      value={selectedClientId}
-                      onChange={(e) => handleClientSelect(e.target.value)}
+                    <button
+                      type="button"
                       disabled={loadingClients}
-                      className="w-full h-10 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                      onClick={() => {
+                        setIsClientDropdownOpen((prev) => !prev);
+                        setTimeout(() => clientSearchInputRef.current?.focus(), 50);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter') {
+                          e.preventDefault();
+                          setIsClientDropdownOpen(true);
+                          setTimeout(() => clientSearchInputRef.current?.focus(), 50);
+                        }
+                      }}
+                      className="w-full h-10 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white flex items-center justify-between text-left transition-colors cursor-pointer"
                     >
-                      {loadingClients ? (
-                        <option>Loading clients...</option>
-                      ) : clients.length > 0 ? (
-                        clients.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.clientName} ({c.clientCode})
-                          </option>
-                        ))
-                      ) : (
-                        <option value="33">AXIS BANK (AXIS)</option>
-                      )}
-                    </select>
+                      <span className={`truncate mr-1.5 ${selectedClientId ? 'text-slate-900 dark:text-white font-bold' : 'text-slate-400 dark:text-slate-500 font-normal'}`}>
+                        {selectedClientObj ? `${selectedClientObj.clientName} (${selectedClientObj.clientCode})` : 'Select'}
+                      </span>
+                      <ChevronDown size={14} className={`text-slate-400 shrink-0 transition-transform duration-150 ${isClientDropdownOpen ? 'rotate-180 text-blue-600' : ''}`} />
+                    </button>
+
+                    {/* Dropdown with search in list */}
+                    {isClientDropdownOpen && (
+                      <div className="absolute left-0 top-full mt-1 w-full min-w-[260px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-100">
+                        {/* Search Input */}
+                        <div className="p-2 border-b border-slate-100 dark:border-slate-700/60 bg-slate-50/60 dark:bg-slate-900/40">
+                          <div className="relative flex items-center">
+                            <Search size={13} className="absolute left-2.5 text-slate-400 pointer-events-none" />
+                            <input
+                              ref={clientSearchInputRef}
+                              type="text"
+                              value={clientSearchQuery}
+                              onChange={(e) => setClientSearchQuery(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'ArrowDown') {
+                                  e.preventDefault();
+                                  setHighlightedClientIndex((prev) => (prev < selectableClientOptions.length - 1 ? prev + 1 : 0));
+                                } else if (e.key === 'ArrowUp') {
+                                  e.preventDefault();
+                                  setHighlightedClientIndex((prev) => (prev > 0 ? prev - 1 : selectableClientOptions.length - 1));
+                                } else if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  const target = selectableClientOptions[highlightedClientIndex] || selectableClientOptions[0];
+                                  if (target) {
+                                    handleClientSelect(target.id);
+                                  }
+                                } else if (e.key === 'Escape') {
+                                  e.preventDefault();
+                                  setIsClientDropdownOpen(false);
+                                }
+                              }}
+                              placeholder="Search client (or use ↑↓)..."
+                              className="w-full h-8 pl-8 pr-7 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                            />
+                            {clientSearchQuery && (
+                              <button
+                                type="button"
+                                onClick={() => setClientSearchQuery('')}
+                                className="absolute right-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                              >
+                                <X size={12} />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {/* Options List */}
+                        <div className="max-h-56 overflow-y-auto p-1 space-y-0.5 scrollbar-thin">
+                          {selectableClientOptions.length === 0 ? (
+                            <div className="p-3 text-center text-xs text-slate-400">
+                              No clients found
+                            </div>
+                          ) : (
+                            selectableClientOptions.map((opt, idx) => {
+                              const isSelected = selectedClientId === opt.id;
+                              const isHighlighted = idx === highlightedClientIndex;
+                              return (
+                                <button
+                                  key={opt.id || 'select-default-client'}
+                                  type="button"
+                                  ref={(el) => {
+                                    if (isHighlighted && el) {
+                                      el.scrollIntoView({ block: 'nearest' });
+                                    }
+                                  }}
+                                  onMouseEnter={() => setHighlightedClientIndex(idx)}
+                                  onClick={() => handleClientSelect(opt.id)}
+                                  className={`w-full px-2.5 py-1.5 text-xs text-left rounded-lg flex items-center justify-between transition-colors ${
+                                    isHighlighted
+                                      ? 'bg-blue-100 dark:bg-blue-900/60 text-blue-900 dark:text-blue-100 font-bold ring-1 ring-blue-500/30'
+                                      : isSelected
+                                      ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 font-semibold'
+                                      : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/50'
+                                  }`}
+                                >
+                                  <span className="truncate mr-2">{opt.name}</span>
+                                  {isSelected && <Check size={13} className="text-blue-600 dark:text-blue-400 shrink-0" />}
+                                </button>
+                              );
+                            })
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   {/* Merchant ID */}
@@ -831,46 +1051,131 @@ export const CreateSingleOrderModal: React.FC<CreateSingleOrderModalProps> = ({
                 </div>
               </div>
 
-              {/* SECTION 4: Product & Pricing */}
+              {/* SECTION 4: Product Details */}
               <div className="rounded-2xl border border-slate-100 bg-slate-50/50 p-4 space-y-4 dark:border-slate-800 dark:bg-slate-800/30">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-200">
+                <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-200">
+                  <div className="flex items-center gap-2">
                     <Package className="h-4 w-4 text-blue-600 dark:text-blue-400" />
                     <span>4. Product Details</span>
                   </div>
                   {loadingProducts && (
-                    <span className="flex items-center gap-1.5 text-[11px] font-semibold text-blue-600 dark:text-blue-400">
+                    <span className="flex items-center gap-1.5 text-[11px] font-semibold text-blue-600 dark:text-blue-400 lowercase">
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      Loading Products...
+                      loading products...
                     </span>
                   )}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  {/* Shared Product Selection */}
-                  <div className="sm:col-span-2">
-                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-1.5">
-                      Select Client Product <span className="text-red-500">*</span>
-                    </label>
-                    <select
-                      value={selectedSkuCode}
-                      onChange={(e) => handleProductSelect(e.target.value)}
-                      className="w-full h-10 rounded-xl border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                    >
-                      {products.length > 0 ? (
-                        products.map((p) => (
-                          <option key={p.clientShareId || p.clientSkuCode} value={p.clientSkuCode}>
-                            {p.clientSkuCode} - Price: ₹{p.sellingPrice || p.lakeePrice || 0}
-                          </option>
-                        ))
-                      ) : (
-                        <option value="APR-ACS-AAP-0002">APR-ACS-AAP-0002 (Default)</option>
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-end">
+                  
+                  {/* 1. FIRST: Product Name (with Product Search & List) */}
+                  <div className="sm:col-span-6 relative" ref={productDropdownRef}>
+                    <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-1.5 flex items-center justify-between">
+                      <span>Product Name <span className="text-red-500">*</span></span>
+                      {selectedSkuCode && (
+                        <span className="font-mono text-[10px] text-blue-600 dark:text-blue-400 lowercase">
+                          code: {selectedSkuCode}
+                        </span>
                       )}
-                    </select>
+                    </label>
+
+                    <div className="relative">
+                      <div
+                        onClick={() => {
+                          if (!selectedClientId) {
+                            toast.warning('Please select a client first');
+                            return;
+                          }
+                          setIsProductDropdownOpen(!isProductDropdownOpen);
+                          setTimeout(() => productSearchInputRef.current?.focus(), 50);
+                        }}
+                        className={`w-full min-h-[40px] rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold focus-within:border-blue-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white flex items-center justify-between cursor-pointer transition-colors ${
+                          !selectedClientId ? 'opacity-60 cursor-not-allowed' : ''
+                        }`}
+                      >
+                        <span className={`truncate mr-2 ${productName ? 'text-slate-900 dark:text-white font-bold' : 'text-slate-400 dark:text-slate-500 font-normal'}`}>
+                          {!selectedClientId
+                            ? 'Select Client First'
+                            : productName
+                            ? productName
+                            : 'Search and select product...'}
+                        </span>
+                        <ChevronDown size={14} className={`text-slate-400 shrink-0 transition-transform duration-150 ${isProductDropdownOpen ? 'rotate-180 text-blue-600' : ''}`} />
+                      </div>
+
+                      {/* Dropdown with Search in List */}
+                      {isProductDropdownOpen && (
+                        <div className="absolute left-0 top-full mt-1 w-full min-w-[340px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-100">
+                          {/* Search Input */}
+                          <div className="p-2 border-b border-slate-100 dark:border-slate-700/60 bg-slate-50/60 dark:bg-slate-900/40">
+                            <div className="relative flex items-center">
+                              <Search size={13} className="absolute left-2.5 text-slate-400 pointer-events-none" />
+                              <input
+                                ref={productSearchInputRef}
+                                type="text"
+                                value={productSearchQuery}
+                                onChange={(e) => setProductSearchQuery(e.target.value)}
+                                placeholder="Search product name, code or price..."
+                                className="w-full h-8 pl-8 pr-7 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                              />
+                              {productSearchQuery && (
+                                <button
+                                  type="button"
+                                  onClick={() => setProductSearchQuery('')}
+                                  className="absolute right-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                                >
+                                  <X size={12} />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Options List */}
+                          <div className="max-h-60 overflow-y-auto p-1 space-y-1 scrollbar-thin">
+                            {selectableProductOptions.length === 0 ? (
+                              <div className="p-3 text-center text-xs text-slate-400">
+                                No products found
+                              </div>
+                            ) : (
+                              selectableProductOptions.map((opt, idx) => {
+                                const isSelected = selectedSkuCode === opt.sku;
+                                return (
+                                  <button
+                                    key={opt.sku || idx}
+                                    type="button"
+                                    onClick={() => handleProductSelect(opt)}
+                                    className={`w-full px-3 py-2 text-xs text-left rounded-lg flex items-center justify-between transition-colors cursor-pointer ${
+                                      isSelected
+                                        ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 font-bold border border-blue-200 dark:border-blue-800'
+                                        : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/50'
+                                    }`}
+                                  >
+                                    <div className="flex flex-col min-w-0 mr-2">
+                                      <span className="font-bold text-slate-900 dark:text-white truncate">
+                                        {opt.name}
+                                      </span>
+                                      <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                        Code: {opt.sku}
+                                      </span>
+                                    </div>
+                                    <div className="flex items-center gap-2 shrink-0">
+                                      <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
+                                        ₹{opt.price}
+                                      </span>
+                                      {isSelected && <Check size={14} className="text-blue-600 dark:text-blue-400" />}
+                                    </div>
+                                  </button>
+                                );
+                              })
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
                   </div>
 
-                  {/* Quantity */}
-                  <div>
+                  {/* 2. SECOND: Quantity */}
+                  <div className="sm:col-span-2">
                     <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-1.5">
                       Quantity <span className="text-red-500">*</span>
                     </label>
@@ -879,23 +1184,26 @@ export const CreateSingleOrderModal: React.FC<CreateSingleOrderModalProps> = ({
                       min={1}
                       value={quantity}
                       onChange={(e) => setQuantity(Math.max(1, parseInt(e.target.value) || 1))}
-                      className="w-full h-10 rounded-xl border border-slate-300 bg-white px-3 font-mono text-xs font-bold text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                      className="w-full h-10 rounded-xl border border-slate-300 bg-white px-3 font-mono text-center text-xs font-bold text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                      required
                     />
                   </div>
 
-                  {/* Product Name Display/Override */}
-                  <div className="sm:col-span-3">
+                  {/* 3. THIRD: Product Code */}
+                  <div className="sm:col-span-4">
                     <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-1.5">
-                      Product Name <span className="text-red-500">*</span>
+                      Product Code <span className="text-red-500">*</span>
                     </label>
                     <input
                       type="text"
-                      value={productName}
-                      onChange={(e) => setProductName(e.target.value)}
-                      placeholder="e.g. FABER FWK 1.2L Multicooker Kettle"
-                      className="w-full h-10 rounded-xl border border-slate-300 bg-white px-3 text-xs font-medium text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                      value={selectedSkuCode}
+                      onChange={(e) => setSelectedSkuCode(e.target.value)}
+                      placeholder="e.g. CPL-ACS-KMS-0084"
+                      className="w-full h-10 rounded-xl border border-slate-300 bg-white px-3 font-mono text-xs font-bold text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                      required
                     />
                   </div>
+
                 </div>
               </div>
 

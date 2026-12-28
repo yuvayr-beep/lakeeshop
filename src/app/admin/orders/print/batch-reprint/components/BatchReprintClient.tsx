@@ -17,6 +17,7 @@ import {
   Layers,
   XCircle,
   RotateCcw,
+  Filter,
   Sparkles,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -28,7 +29,10 @@ import {
   InvoicePrintLayoutFormat,
   InvoiceDocType,
 } from '@/types/invoicePrint';
-import { invoicePrintService } from '@/services/invoicePrint.service';
+import {
+  invoicePrintService,
+  buildReprintPayloadFromValidItems,
+} from '@/services/invoicePrint.service';
 
 const PER_PAGE_OPTIONS = [10, 15, 25, 50];
 
@@ -132,36 +136,7 @@ export default function BatchReprintClient() {
     return validItems.filter((item) => selectedIdentifiers.includes(item.identifier));
   }, [validItems, selectedIdentifiers]);
 
-  // Construct ReprintRequestPayload from selected valid items
-  const buildReprintPayload = (items: ValidReprintItem[]): ReprintRequestPayload => {
-    const packRefNos = Array.from(
-      new Set(items.map((i) => i.packRefNo).filter(Boolean) as string[])
-    );
-    const awbNumbers = Array.from(
-      new Set(items.map((i) => i.awbNumber).filter(Boolean) as string[])
-    );
-    const executionRefNos = Array.from(
-      new Set(items.map((i) => i.executionRefNo).filter(Boolean) as string[])
-    );
-    const orderRefNos = Array.from(
-      new Set(items.map((i) => i.orderRefNo).filter(Boolean) as string[])
-    );
-    const invoiceNumbers = Array.from(
-      new Set(items.map((i) => i.invoiceNumber).filter(Boolean) as string[])
-    );
-    const batchNos = Array.from(
-      new Set(items.map((i) => i.batchNo).filter(Boolean) as string[])
-    );
-
-    return {
-      packRefNos: packRefNos.length ? packRefNos : undefined,
-      awbNumbers: awbNumbers.length ? awbNumbers : undefined,
-      executionRefNos: executionRefNos.length ? executionRefNos : undefined,
-      orderRefNos: orderRefNos.length ? orderRefNos : undefined,
-      invoiceNumbers: invoiceNumbers.length ? invoiceNumbers : undefined,
-      batchNos: batchNos.length ? batchNos : undefined,
-    };
-  };
+  const buildReprintPayload = buildReprintPayloadFromValidItems;
 
   // Execute Reprint (1x1, 1x4, Multi, or PS)
   const handleExecuteReprint = async (
@@ -280,53 +255,74 @@ export default function BatchReprintClient() {
       {validationResult && (
         <div className="space-y-6">
           
-          {/* Stat Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm flex items-center justify-between">
-              <div>
-                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Total Submitted</p>
-                <h3 className="text-2xl font-extrabold text-blue-600 dark:text-blue-400 mt-1">
+          {/* Summary Statistics Control Bar (Matching /admin/orders/print/print-invoice) */}
+          <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 p-4 shadow-2xs space-y-3 shrink-0">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+              {/* Heading */}
+              <div className="flex items-center gap-2 shrink-0 pr-3 border-r border-slate-200 dark:border-slate-800">
+                <Filter size={16} className="text-indigo-600 dark:text-indigo-400" />
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-100">
+                  Batch Reprint Summary
+                </h3>
+              </div>
+
+              {/* Total Submitted */}
+              <div className="flex items-center gap-1.5 shrink-0">
+                <Layers size={14} className="text-blue-600 dark:text-blue-400" />
+                <span className="text-slate-500 dark:text-slate-400 font-medium">Total Submitted:</span>
+                <span className="font-bold text-blue-600 dark:text-blue-400">
                   {validationResult.totalSubmitted}
-                </h3>
+                </span>
               </div>
-              <div className="p-3 bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 rounded-xl">
-                <Layers className="h-6 w-6" />
-              </div>
-            </div>
 
-            <div className="p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm flex items-center justify-between">
-              <div>
-                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Valid Items</p>
-                <h3 className="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400 mt-1">
+              <div className="h-3.5 w-px bg-slate-200 dark:bg-slate-800 hidden sm:block shrink-0" />
+
+              {/* Valid Items */}
+              <div className="flex items-center gap-1.5 shrink-0">
+                <CheckCircle2 size={14} className="text-emerald-600 dark:text-emerald-400" />
+                <span className="text-slate-500 dark:text-slate-400 font-medium">Valid Items:</span>
+                <span className="font-bold text-emerald-600 dark:text-emerald-400">
                   {validationResult.validCount}
-                </h3>
+                </span>
               </div>
-              <div className="p-3 bg-emerald-50 dark:bg-emerald-900/30 text-emerald-600 dark:text-emerald-400 rounded-xl">
-                <CheckCircle2 className="h-6 w-6" />
-              </div>
-            </div>
 
-            <div className="p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm flex items-center justify-between">
-              <div>
-                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Invalid Items</p>
-                <h3 className="text-2xl font-extrabold text-rose-600 dark:text-rose-400 mt-1">
+              <div className="h-3.5 w-px bg-slate-200 dark:bg-slate-800 hidden md:block shrink-0" />
+
+              {/* Invalid Items */}
+              <div className="flex items-center gap-1.5 shrink-0">
+                <XCircle size={14} className="text-rose-600 dark:text-rose-400" />
+                <span className="text-slate-500 dark:text-slate-400 font-medium">Invalid Items:</span>
+                <span
+                  className={`font-bold ${
+                    validationResult.invalidCount > 0
+                      ? 'text-rose-600 dark:text-rose-400'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
                   {validationResult.invalidCount}
-                </h3>
+                </span>
               </div>
-              <div className="p-3 bg-rose-50 dark:bg-rose-900/30 text-rose-600 dark:text-rose-400 rounded-xl">
-                <XCircle className="h-6 w-6" />
-              </div>
-            </div>
 
-            <div className="p-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm flex items-center justify-between">
-              <div>
-                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Selected for Reprint</p>
-                <h3 className="text-2xl font-extrabold text-indigo-600 dark:text-indigo-400 mt-1">
-                  {selectedIdentifiers.length}
-                </h3>
+              <div className="h-3.5 w-px bg-slate-200 dark:bg-slate-800 hidden lg:block shrink-0" />
+
+              {/* Selected for Reprint */}
+              <div className="flex items-center gap-1.5 shrink-0">
+                <CheckSquare size={14} className="text-indigo-600 dark:text-indigo-400" />
+                <span className="text-slate-500 dark:text-slate-400 font-medium">Selected:</span>
+                <span className="font-bold text-indigo-600 dark:text-indigo-400">
+                  {selectedIdentifiers.length} items
+                </span>
               </div>
-              <div className="p-3 bg-indigo-50 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400 rounded-xl">
-                <CheckSquare className="h-6 w-6" />
+
+              <div className="h-3.5 w-px bg-slate-200 dark:bg-slate-800 hidden xl:block shrink-0" />
+
+              {/* Doc Format Type */}
+              <div className="flex items-center gap-1.5 shrink-0">
+                <Printer size={14} className="text-amber-600 dark:text-amber-400" />
+                <span className="text-slate-500 dark:text-slate-400 font-medium">Doc Format:</span>
+                <span className="font-bold uppercase text-amber-600 dark:text-amber-400">
+                  {docType}
+                </span>
               </div>
             </div>
           </div>
@@ -353,15 +349,31 @@ export default function BatchReprintClient() {
                 </span>
               </div>
 
-              {/* 4 Reprint Action Buttons for Multiselect */}
+              {/* Reprint Action Buttons for Multiselect (4x6, 1x1, 1x4, Multi, PS) */}
               <div className="flex flex-wrap items-center gap-2">
+                {/* 4x6 Thermal Label */}
+                <button
+                  onClick={() =>
+                    handleExecuteReprint(selectedValidItems, 'thermal-4x6', '4x6 Thermal Label')
+                  }
+                  disabled={selectedIdentifiers.length === 0 || Boolean(printingAction)}
+                  className="inline-flex items-center space-x-2 px-3.5 py-2 text-xs font-bold text-white bg-slate-900 hover:bg-black dark:bg-indigo-600 dark:hover:bg-indigo-700 active:bg-slate-800 rounded-xl shadow transition-all disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  {printingAction === 'reprint-thermal-4x6' ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Printer className="h-4 w-4" />
+                  )}
+                  <span>4x6 Thermal ({selectedIdentifiers.length})</span>
+                </button>
+
                 {/* 1x1 Thermal Label */}
                 <button
                   onClick={() =>
                     handleExecuteReprint(selectedValidItems, '1x1', '1x1 Thermal Label')
                   }
                   disabled={selectedIdentifiers.length === 0 || Boolean(printingAction)}
-                  className="inline-flex items-center space-x-2 px-3.5 py-2 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 active:bg-blue-800 rounded-xl shadow transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+                  className="inline-flex items-center space-x-2 px-3.5 py-2 text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 active:bg-blue-800 rounded-xl shadow transition-all disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                 >
                   {printingAction === 'reprint-1x1' ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
@@ -511,16 +523,56 @@ export default function BatchReprintClient() {
 
                           {/* AWB / Exec Ref */}
                           <td className="py-3.5 px-4">
-                            <div className="text-xs font-mono text-emerald-700 dark:text-emerald-400 font-semibold">
-                              {item.awbNumber || item.executionRefNo || '-'}
-                            </div>
+                            {(() => {
+                              const awb =
+                                item.awbNumber ||
+                                item.awbNo ||
+                                item.awb_no ||
+                                item.awb_number ||
+                                item.courier_awb_no;
+                              const exec =
+                                item.executionRefNo ||
+                                item.execution_ref_no ||
+                                item.execRefNo ||
+                                item.exec_ref_no;
+
+                              if (!awb && !exec) {
+                                return <span className="text-xs text-slate-400 font-mono">-</span>;
+                              }
+
+                              return (
+                                <div className="space-y-0.5">
+                                  {awb && (
+                                    <div className="text-xs font-mono font-bold text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+                                      {awb}
+                                    </div>
+                                  )}
+                                  {exec && (
+                                    <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                                      {awb ? `Exec: ${exec}` : exec}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })()}
                           </td>
 
                           {/* Batch No */}
                           <td className="py-3.5 px-4">
-                            <span className="text-xs font-mono text-indigo-600 dark:text-indigo-400 font-bold">
-                              {item.batchNo || '-'}
-                            </span>
+                            {(() => {
+                              const batch =
+                                item.batchNo ||
+                                item.batch_no ||
+                                item.orderBatchNo ||
+                                item.orderBatchNumber ||
+                                item.order_batch_no ||
+                                item.order_batch_number;
+                              return (
+                                <span className="text-xs font-mono text-indigo-600 dark:text-indigo-400 font-bold whitespace-nowrap">
+                                  {batch || '-'}
+                                </span>
+                              );
+                            })()}
                           </td>
 
                           {/* Client */}
@@ -532,9 +584,17 @@ export default function BatchReprintClient() {
                           <td className="py-3.5 px-4 text-right">
                             <div className="flex items-center justify-end space-x-1.5">
                               <button
+                                onClick={() => handleExecuteReprint([item], 'thermal-4x6', '4x6 Thermal Label')}
+                                disabled={Boolean(printingAction)}
+                                className="px-2 py-1 text-[11px] font-bold text-slate-800 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded border border-slate-300 dark:border-slate-700 transition-colors cursor-pointer"
+                                title="4x6 Thermal Label"
+                              >
+                                4x6
+                              </button>
+                              <button
                                 onClick={() => handleExecuteReprint([item], '1x1', '1x1 Thermal Label')}
                                 disabled={Boolean(printingAction)}
-                                className="px-2 py-1 text-[11px] font-bold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950 hover:bg-blue-100 rounded border border-blue-200 dark:border-blue-800 transition-colors"
+                                className="px-2 py-1 text-[11px] font-bold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-950 hover:bg-blue-100 rounded border border-blue-200 dark:border-blue-800 transition-colors cursor-pointer"
                                 title="1x1 Thermal Label"
                               >
                                 1x1

@@ -3,6 +3,10 @@ import React, { useState, useEffect } from 'react';
 import { X, Loader2, Save, Sparkles, Search } from 'lucide-react';
 import axiosInstance from '@/lib/axios';
 import { toast } from 'sonner';
+import {
+  ensureProductCatalogLoaded,
+  searchCatalogProductsFlexible,
+} from '@/lib/productCatalogSearch';
 
 interface Client {
   id: number;
@@ -148,31 +152,42 @@ export default function CourierProductShareModal({
     }
   }, [open]);
 
-  // Handle product search as query
+  // Handle product search as query (min 3 chars, case-insensitive, multi-keyword)
+  useEffect(() => {
+    if (open) {
+      ensureProductCatalogLoaded().catch(() => {});
+    }
+  }, [open]);
+
   useEffect(() => {
     if (!open) return;
-    if (productSearch.trim().length < 2) {
+    const queryStr = productSearch.trim();
+    if (queryStr.length < 3) {
       setProducts([]);
+      setLoadingProducts(false);
       return;
     }
-    const delayDebounce = setTimeout(() => {
+    let cancelled = false;
+    const delayDebounce = setTimeout(async () => {
       setLoadingProducts(true);
-      const isSku = /^[A-Z0-9]+-[A-Z0-9]+-[A-Z0-9]+-[A-Z0-9]+$/i.test(productSearch);
-      const url = isSku 
-        ? `/prod/products?sku=${encodeURIComponent(productSearch.trim())}` 
-        : `/prod/products?name=${encodeURIComponent(productSearch.trim())}`;
-      
-      axiosInstance
-        .get(url, { headers: { Accept: 'application/x-ndjson' } })
-        .then(({ data }) => {
-          const parsed = parseNdjson(data) as Product[];
-          setProducts(parsed);
-        })
-        .catch((err) => console.error('Failed to load products:', err))
-        .finally(() => setLoadingProducts(false));
-    }, 450);
+      try {
+        const parsed = (await searchCatalogProductsFlexible(queryStr, {
+          minLength: 3,
+          limit: 150,
+        })) as Product[];
+        if (!cancelled) setProducts(parsed);
+      } catch (err) {
+        console.error('Failed to load products:', err);
+        if (!cancelled) setProducts([]);
+      } finally {
+        if (!cancelled) setLoadingProducts(false);
+      }
+    }, 250);
 
-    return () => clearTimeout(delayDebounce);
+    return () => {
+      cancelled = true;
+      clearTimeout(delayDebounce);
+    };
   }, [productSearch, open]);
 
   // Fetch SKUs once product changes
@@ -247,7 +262,8 @@ export default function CourierProductShareModal({
   const handleProductSelect = (prod: Product) => {
     setProductId(String(prod.id));
     setProductSearch(prod.baseProductName);
-    setPriceTypeId(prod.productTypeId);
+    // Ensure priceTypeId is not overwritten by prod.productTypeId
+    setPriceTypeId((prev) => (prev && [1, 2, 3, 4].includes(prev) ? prev : 1));
     setSupplierSkuCode(prod.defaultSku || '');
     setShowProductDropdown(false);
   };
@@ -322,7 +338,7 @@ export default function CourierProductShareModal({
       <div className="relative bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-4xl flex flex-col max-h-[90vh] border border-slate-200 dark:border-slate-800 animate-in fade-in zoom-in-95 duration-200 overflow-hidden">
         
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-150 dark:border-slate-800 flex-shrink-0">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex-shrink-0">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-blue-500/10 flex items-center justify-center text-blue-600 dark:text-blue-400">
               <Sparkles size={18} />
@@ -338,7 +354,7 @@ export default function CourierProductShareModal({
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-650 dark:hover:text-slate-250 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
           >
             <X size={18} />
           </button>
@@ -603,12 +619,12 @@ export default function CourierProductShareModal({
         </form>
 
         {/* Footer Actions */}
-        <div className="px-6 py-4 bg-slate-50 dark:bg-slate-900/50 border-t border-slate-150 dark:border-slate-800 flex items-center justify-end gap-3 flex-shrink-0">
+        <div className="px-6 py-4 bg-slate-50 dark:bg-slate-900/50 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-3 flex-shrink-0">
           <button
             type="button"
             disabled={saving}
             onClick={onClose}
-            className="px-4 py-2 text-xs font-semibold border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-all text-slate-600 dark:text-slate-350 disabled:opacity-50"
+            className="px-4 py-2 text-xs font-semibold border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-all text-slate-600 dark:text-slate-300 disabled:opacity-50"
           >
             Cancel
           </button>

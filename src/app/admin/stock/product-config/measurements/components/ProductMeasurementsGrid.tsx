@@ -293,7 +293,7 @@ export default function ProductMeasurementsGrid({
             <select
               value={perPage}
               onChange={(e) => onPerPageChange(Number(e.target.value))}
-              className="h-7 px-2 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 text-black dark:text-slate-350 cursor-pointer font-medium"
+              className="h-7 px-2 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 text-black dark:text-slate-300 cursor-pointer font-medium"
             >
               {PER_PAGE_OPTIONS.map((n) => (
                 <option key={n} value={n}>

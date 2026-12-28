@@ -3,6 +3,8 @@ import React, { useState, useEffect } from 'react';
 import { X, Truck, Globe, Mail, Shield, Building, MapPin, Calendar, FileText, CheckCircle, XCircle } from 'lucide-react';
 import axiosInstance from '@/lib/axios';
 import { CourierPartner } from '@/types/courier';
+import { getMediaViewUrl } from '@/services/mediaApi';
+import ImageModal from '@/app/admin/components/ImageModal';
 
 interface CourierViewModalProps {
   isOpen: boolean;
@@ -19,6 +21,7 @@ export default function CourierViewModal({
 }: CourierViewModalProps) {
   const [courier, setCourier] = useState<CourierPartner | null>(initialData || null);
   const [loading, setLoading] = useState<boolean>(false);
+  const [logoPreview, setLogoPreview] = useState<string | null>(null);
 
   useEffect(() => {
     if (initialData) {
@@ -51,21 +54,28 @@ export default function CourierViewModal({
         {/* Header */}
         <div className="px-6 py-5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between bg-slate-50/50 dark:bg-slate-900/50">
           <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-1.5 flex items-center justify-center flex-shrink-0 overflow-hidden shadow-sm">
-              {courier?.logoUrl ? (
-                /* eslint-disable-next-line @next/next/no-img-element */
+            {courier?.logoUrl ? (
+              <button
+                type="button"
+                onClick={() => setLogoPreview(getMediaViewUrl(courier.logoUrl))}
+                className="w-12 h-12 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-1.5 flex items-center justify-center flex-shrink-0 overflow-hidden shadow-sm hover:ring-2 hover:ring-[var(--primary)]/50 transition-all cursor-zoom-in"
+                title="Click to view full logo"
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
-                  src={courier.logoUrl}
+                  src={getMediaViewUrl(courier.logoUrl)}
                   alt={courier.courierName}
                   className="max-h-full max-w-full object-contain"
                   onError={(e) => (e.currentTarget.style.display = 'none')}
                 />
-              ) : (
+              </button>
+            ) : (
+              <div className="w-12 h-12 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-1.5 flex items-center justify-center flex-shrink-0 shadow-sm">
                 <Truck size={24} className="text-[var(--primary)]" />
-              )}
-            </div>
+              </div>
+            )}
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-base font-bold text-slate-800 dark:text-white leading-tight">
                   {courier?.courierName || 'Courier Partner Details'}
                 </h2>
@@ -73,6 +83,19 @@ export default function CourierViewModal({
                   <span className="px-2 py-0.5 rounded-md text-[11px] font-mono font-bold bg-[var(--primary-light-bg)] text-[var(--primary)]">
                     {courier.courierCode}
                   </span>
+                )}
+                {courier && (
+                  courier.status !== false ? (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-300/60 dark:border-emerald-800">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                      Active
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-300/60 dark:border-rose-800">
+                      <span className="w-1.5 h-1.5 rounded-full bg-rose-500" />
+                      Blocked
+                    </span>
+                  )
                 )}
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
@@ -127,6 +150,12 @@ export default function CourierViewModal({
                     <p className="text-[10px] font-semibold text-slate-400 uppercase">Courier PAN</p>
                     <p className="text-xs font-bold font-mono text-slate-800 dark:text-white mt-0.5">{courier.courierPan || '-'}</p>
                   </div>
+                  <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
+                    <p className="text-[10px] font-semibold text-slate-400 uppercase">Account Status</p>
+                    <p className={`text-xs font-bold mt-0.5 ${courier.status !== false ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                      {courier.status !== false ? 'Active' : 'Blocked'}
+                    </p>
+                  </div>
                 </div>
               </div>
 
@@ -143,7 +172,7 @@ export default function CourierViewModal({
                       {courier.trackingUrlTemplate || '-'}
                     </p>
                   </div>
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
                       <p className="text-[10px] font-semibold text-slate-400 uppercase">Origin City Code</p>
                       <p className="text-xs font-bold text-slate-800 dark:text-white mt-0.5">{courier.originCityCode || '-'}</p>
@@ -151,6 +180,10 @@ export default function CourierViewModal({
                     <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
                       <p className="text-[10px] font-semibold text-slate-400 uppercase">Origin Branch Code</p>
                       <p className="text-xs font-bold text-slate-800 dark:text-white mt-0.5">{courier.originBranchCode || '-'}</p>
+                    </div>
+                    <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
+                      <p className="text-[10px] font-semibold text-slate-400 uppercase">Barcode Format</p>
+                      <p className="text-xs font-mono font-bold text-slate-800 dark:text-white mt-0.5">{courier.barcodeFormat || 'CODE_39'}</p>
                     </div>
                   </div>
                   <div className="grid grid-cols-2 gap-3">
@@ -239,6 +272,11 @@ export default function CourierViewModal({
           </button>
         </div>
       </div>
+
+      {/* Full Image Preview Modal */}
+      {logoPreview && (
+        <ImageModal src={logoPreview} onClose={() => setLogoPreview(null)} />
+      )}
     </div>
   );
 }

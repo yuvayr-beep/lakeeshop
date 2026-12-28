@@ -25,10 +25,15 @@ import {
   ArrowRight,
   Edit,
   Check,
-  UserCheck
+  UserCheck,
+  X
 } from 'lucide-react';
 import axiosInstance from '@/lib/axios';
 import { adhocOrderService } from '@/services/adhocOrder.service';
+import {
+  ensureProductCatalogLoaded,
+  filterProductsCaseInsensitive,
+} from '@/lib/productCatalogSearch';
 import { toast } from 'sonner';
 
 interface BusinessUnit {
@@ -112,6 +117,13 @@ export default function AdhocPOClient() {
   // Section 1: Client & Order Info
   const [selectedClientId, setSelectedClientId] = useState<string>('');
   const [businessUnitId, setBusinessUnitId] = useState<number>(0);
+
+  // Searchable Client Dropdown States
+  const [clientSearchQuery, setClientSearchQuery] = useState<string>('');
+  const [isClientDropdownOpen, setIsClientDropdownOpen] = useState<boolean>(false);
+  const [highlightedClientIndex, setHighlightedClientIndex] = useState<number>(0);
+  const clientDropdownRef = useRef<HTMLDivElement>(null);
+  const clientSearchInputRef = useRef<HTMLInputElement>(null);
   const [clientOrderNo, setClientOrderNo] = useState<string>('');
   const [orderDate, setOrderDate] = useState<string>(
     new Date().toISOString().split('T')[0]
@@ -201,13 +213,6 @@ export default function AdhocPOClient() {
           (a.clientName || '').localeCompare(b.clientName || '', undefined, { sensitivity: 'base' })
         );
         setClients(parsedClients);
-
-        if (parsedClients.length > 0) {
-          const firstClient = parsedClients[0];
-          setSelectedClientId(String(firstClient.id));
-          const buId = firstClient.businessUnits?.[0]?.id || 0;
-          setBusinessUnitId(buId);
-        }
       } catch (err) {
         console.error('Failed to load clients list:', err);
         toast.error('Failed to load client master list');
@@ -255,12 +260,8 @@ export default function AdhocPOClient() {
     const fetchProducts = async () => {
       setLoadingProducts(true);
       try {
-        const res = await axiosInstance.get('/prod/products', {
-          headers: { Accept: 'application/x-ndjson, application/json' },
-          transformResponse: [(data) => data],
-        });
-        const parsedProds = parseNdjson(res.data);
-        setCatalogProducts(parsedProds);
+        const loaded = await ensureProductCatalogLoaded();
+        setCatalogProducts(loaded as any[]);
       } catch (err) {
         console.error('Failed to load catalog products:', err);
       } finally {
@@ -271,28 +272,70 @@ export default function AdhocPOClient() {
     fetchProducts();
   }, [selectedClientId, clients, parseNdjson]);
 
-  // Close product search dropdown on click outside
+  // Close product & client search dropdowns on click outside
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
         setIsProductDropdownOpen(false);
+      }
+      if (clientDropdownRef.current && !clientDropdownRef.current.contains(e.target as Node)) {
+        setIsClientDropdownOpen(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Filter Catalog Products by search query
+  const clientOptions = useMemo(() => {
+    return clients.map((c) => ({
+      id: c.id.toString(),
+      name: `${c.clientName || c.clientCode}${c.clientCode ? ` (${c.clientCode})` : ''}`,
+    }));
+  }, [clients]);
+
+  const filteredClientOptions = useMemo(() => {
+    if (!clientSearchQuery.trim()) return clientOptions;
+    const q = clientSearchQuery.toLowerCase();
+    return clientOptions.filter((c) => c.name.toLowerCase().includes(q));
+  }, [clientOptions, clientSearchQuery]);
+
+  // Combined options including default "Select" for keyboard navigation
+  const selectableClientOptions = useMemo(() => {
+    const list: Array<{ id: string; name: string }> = [];
+    if (!clientSearchQuery || 'select'.includes(clientSearchQuery.toLowerCase())) {
+      list.push({ id: '', name: 'Select' });
+    }
+    list.push(...filteredClientOptions);
+    return list;
+  }, [clientSearchQuery, filteredClientOptions]);
+
+  // Reset highlighted index when search query or dropdown open state changes
+  useEffect(() => {
+    setHighlightedClientIndex(0);
+  }, [clientSearchQuery, isClientDropdownOpen]);
+
+  const handleSelectClient = (clientIdStr: string) => {
+    setSelectedClientId(clientIdStr);
+    setIsClientDropdownOpen(false);
+    setClientSearchQuery('');
+    setHighlightedClientIndex(0);
+    if (!clientIdStr) {
+      setBusinessUnitId(0);
+      setCatalogProducts([]);
+    } else {
+      const matched = clients.find((c) => String(c.id) === clientIdStr);
+      setBusinessUnitId(matched?.businessUnits?.[0]?.id || 0);
+    }
+  };
+
+  const selectedClientObj = clientOptions.find((c) => c.id === selectedClientId);
+
+  // Filter Catalog Products by case-insensitive keyword search (min 3 chars)
   const filteredCatalogProducts = useMemo(() => {
-    if (!productSearch.trim()) return catalogProducts.slice(0, 30);
-    const query = productSearch.toLowerCase().trim();
-    return catalogProducts
-      .filter((p) => {
-        const name = (p.baseProductName || p.productName || '').toLowerCase();
-        const code = (p.productCode || p.defaultSku || '').toLowerCase();
-        return name.includes(query) || code.includes(query);
-      })
-      .slice(0, 30);
+    const q = productSearch.trim();
+    if (!q) return catalogProducts.slice(0, 30);
+    if (q.length < 3) return [];
+    return filterProductsCaseInsensitive(catalogProducts as any[], q, 50) as typeof catalogProducts;
   }, [catalogProducts, productSearch]);
 
   // Handle Sales Person Selection
@@ -436,6 +479,11 @@ export default function AdhocPOClient() {
 
   // Form Reset
   const handleResetFullForm = () => {
+    setSelectedClientId('');
+    setBusinessUnitId(0);
+    setCatalogProducts([]);
+    setClientSearchQuery('');
+    setIsClientDropdownOpen(false);
     setClientOrderNo('');
     setSelectedSalesPersonUserId('');
     setSelectedSalesPersonName('');
@@ -766,29 +814,118 @@ export default function AdhocPOClient() {
 
         <form onSubmit={handleProceedFromHeader} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
-            {/* Client Select */}
-            <div>
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
-                Client Name <span className="text-red-500">*</span>
+            {/* Client Select (Searchable Dropdown) */}
+            <div className="relative" ref={clientDropdownRef}>
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5 flex items-center justify-between">
+                <span>Client Name <span className="text-red-500">*</span></span>
+                {loadingClients && <span className="text-[10px] text-slate-400 font-normal">Loading...</span>}
               </label>
-              <div className="relative">
-                <select
-                  value={selectedClientId}
-                  onChange={(e) => setSelectedClientId(e.target.value)}
-                  disabled={loadingClients || (showFullForm && items.length > 0)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[var(--primary)] disabled:opacity-60"
-                >
-                  <option value="">-- Select Client --</option>
-                  {clients.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.clientName} ({c.clientCode})
-                    </option>
-                  ))}
-                </select>
-                {loadingClients && (
-                  <Loader2 size={14} className="animate-spin absolute right-3 top-3 text-slate-400" />
-                )}
-              </div>
+              <button
+                type="button"
+                disabled={loadingClients || (showFullForm && items.length > 0)}
+                onClick={() => {
+                  setIsClientDropdownOpen((prev) => !prev);
+                  setTimeout(() => clientSearchInputRef.current?.focus(), 50);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter') {
+                    e.preventDefault();
+                    setIsClientDropdownOpen(true);
+                    setTimeout(() => clientSearchInputRef.current?.focus(), 50);
+                  }
+                }}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold text-slate-800 dark:text-slate-100 flex items-center justify-between text-left transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-[var(--primary)]"
+              >
+                <span className={`truncate mr-1.5 ${selectedClientId ? 'text-slate-800 dark:text-slate-100 font-semibold' : 'text-slate-400 dark:text-slate-500 font-normal'}`}>
+                  {selectedClientObj ? selectedClientObj.name : 'Select'}
+                </span>
+                <ChevronDown size={14} className={`text-slate-400 shrink-0 transition-transform duration-150 ${isClientDropdownOpen ? 'rotate-180 text-blue-600' : ''}`} />
+              </button>
+
+              {/* Dropdown with search in list */}
+              {isClientDropdownOpen && (
+                <div className="absolute left-0 top-full mt-1 w-full min-w-[260px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-100">
+                  {/* Search Input */}
+                  <div className="p-2 border-b border-slate-100 dark:border-slate-700/60 bg-slate-50/60 dark:bg-slate-900/40">
+                    <div className="relative flex items-center">
+                      <Search size={13} className="absolute left-2.5 text-slate-400 pointer-events-none" />
+                      <input
+                        ref={clientSearchInputRef}
+                        type="text"
+                        value={clientSearchQuery}
+                        onChange={(e) => setClientSearchQuery(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'ArrowDown') {
+                            e.preventDefault();
+                            setHighlightedClientIndex((prev) => (prev < selectableClientOptions.length - 1 ? prev + 1 : 0));
+                          } else if (e.key === 'ArrowUp') {
+                            e.preventDefault();
+                            setHighlightedClientIndex((prev) => (prev > 0 ? prev - 1 : selectableClientOptions.length - 1));
+                          } else if (e.key === 'Enter') {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            const target = selectableClientOptions[highlightedClientIndex] || selectableClientOptions[0];
+                            if (target) {
+                              handleSelectClient(target.id);
+                            }
+                          } else if (e.key === 'Escape') {
+                            e.preventDefault();
+                            setIsClientDropdownOpen(false);
+                          }
+                        }}
+                        placeholder="Search client (or use ↑↓)..."
+                        className="w-full h-8 pl-8 pr-7 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      />
+                      {clientSearchQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setClientSearchQuery('')}
+                          className="absolute right-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                        >
+                          <X size={12} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Options List */}
+                  <div className="max-h-56 overflow-y-auto p-1 space-y-0.5 scrollbar-thin">
+                    {selectableClientOptions.length === 0 ? (
+                      <div className="p-3 text-center text-xs text-slate-400">
+                        No clients found
+                      </div>
+                    ) : (
+                      selectableClientOptions.map((opt, idx) => {
+                        const isSelected = selectedClientId === opt.id;
+                        const isHighlighted = idx === highlightedClientIndex;
+                        return (
+                          <button
+                            key={opt.id || 'select-default-client'}
+                            type="button"
+                            ref={(el) => {
+                              if (isHighlighted && el) {
+                                el.scrollIntoView({ block: 'nearest' });
+                              }
+                            }}
+                            onMouseEnter={() => setHighlightedClientIndex(idx)}
+                            onClick={() => handleSelectClient(opt.id)}
+                            className={`w-full px-2.5 py-1.5 text-xs text-left rounded-lg flex items-center justify-between transition-colors ${
+                              isHighlighted
+                                ? 'bg-blue-100 dark:bg-blue-900/60 text-blue-900 dark:text-blue-100 font-bold ring-1 ring-blue-500/30'
+                                : isSelected
+                                ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 font-semibold'
+                                : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/50'
+                            }`}
+                          >
+                            <span className="truncate mr-2">{opt.name}</span>
+                            {isSelected && <Check size={13} className="text-blue-600 dark:text-blue-400 shrink-0" />}
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Client Order No */}

@@ -146,7 +146,7 @@ export default function CourierListScreen({
               setSearchQuery(e.target.value);
               setCurrentPage(1);
             }}
-            className="w-full h-10 pl-9 pr-4 text-xs bg-slate-50/50 hover:bg-slate-50 dark:bg-slate-955 border border-slate-200 hover:border-slate-300 dark:border-slate-800 focus:border-blue-500 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-800 dark:text-slate-200 placeholder:text-slate-400 dark:placeholder:text-slate-505 transition-all font-medium font-sans"
+            className="w-full h-10 pl-9 pr-4 text-xs bg-slate-50/50 hover:bg-slate-50 dark:bg-slate-950 border border-slate-200 hover:border-slate-300 dark:border-slate-800 focus:border-blue-500 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-800 dark:text-slate-200 placeholder:text-slate-400 dark:placeholder:text-slate-500 transition-all font-medium font-sans"
           />
         </div>
         <button
@@ -178,7 +178,7 @@ export default function CourierListScreen({
           </div>
         ) : paginated.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-24 text-slate-400 px-4">
-            <FolderOpen size={44} className="text-slate-300 dark:text-slate-750 mb-3" />
+            <FolderOpen size={44} className="text-slate-300 dark:text-slate-700 mb-3" />
             <p className="text-sm font-medium">No suppliers found</p>
             <p className="text-xs text-slate-500 mt-1">Try relaxing your search terms above.</p>
           </div>
@@ -186,7 +186,7 @@ export default function CourierListScreen({
           <div className="flex-1 overflow-auto scrollbar-thin">
             <table className="w-full text-left border-collapse table-fixed min-w-[700px]">
               <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-950">
-                <tr className="border-b border-slate-150 dark:border-slate-800/80">
+                <tr className="border-b border-slate-200 dark:border-slate-800/80">
                   <th className="w-16 py-3 px-4 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 select-none text-center">S.No</th>
                   <th className="w-24 py-3 px-4 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 select-none">Logo</th>
                   <th className="w-48 py-3 px-4 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 select-none">Supplier Code</th>
@@ -195,7 +195,7 @@ export default function CourierListScreen({
                   <th className="w-28 py-3 px-4 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 text-center select-none">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-150 dark:divide-slate-800/80">
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800/80">
                 {paginated.map((client, index) => {
                   const serialNumber = (currentPage - 1) * itemsPerPage + index + 1;
                   return (
@@ -225,10 +225,10 @@ export default function CourierListScreen({
                       <td className="py-2.5 px-4 text-xs font-bold text-blue-600 dark:text-blue-400 font-mono tracking-wider">
                         {client.clientCode}
                       </td>
-                      <td className="py-2.5 px-4 text-xs font-semibold text-slate-800 dark:text-slate-205 truncate">
+                      <td className="py-2.5 px-4 text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">
                         {client.clientName}
                       </td>
-                      <td className="py-2.5 px-4 text-xs font-medium text-slate-605 dark:text-slate-400 truncate">
+                      <td className="py-2.5 px-4 text-xs font-medium text-slate-600 dark:text-slate-400 truncate">
                         {client.legalName}
                       </td>
                       <td className="py-2.5 px-4 text-center">
@@ -250,7 +250,7 @@ export default function CourierListScreen({
 
         {/* Footer pagination info */}
         {!loading && filteredClients.length > 0 && (
-          <div className="shrink-0 flex flex-col sm:flex-row items-center justify-between gap-3 px-4 py-3 border-t border-slate-250 dark:border-slate-700/60 bg-slate-50/60 dark:bg-slate-800/30">
+          <div className="shrink-0 flex flex-col sm:flex-row items-center justify-between gap-3 px-4 py-3 border-t border-slate-200 dark:border-slate-700/60 bg-slate-50/60 dark:bg-slate-800/30">
             <div className="flex items-center gap-3">
               <span className="text-xs text-black dark:text-slate-400 tabular-nums">
                 Showing {start}–{end} of {total} suppliers

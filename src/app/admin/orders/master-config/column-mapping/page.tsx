@@ -5,7 +5,7 @@ import ColumnMappingClient from './components/ColumnMappingClient';
 import { FileSpreadsheet } from 'lucide-react';
 
 export const metadata: Metadata = {
-  title: 'Client Column Mapping Setup | Admin Orders',
+  title: 'Client Column Mapping | Admin Orders',
   description: 'Map client-specific Excel order columns to standard system order ingestion fields.',
 };
 
@@ -13,7 +13,7 @@ export default function ColumnMappingPage() {
   return (
     <AdminLayout
       fullWidth={true}
-      pageTitle="Client Column Mapping Setup"
+      pageTitle="Client Column Mapping"
       pageSubtitle="Map client-specific Excel order columns to standard system order ingestion fields"
       pageIcon={<FileSpreadsheet className="h-5 w-5 text-blue-600 dark:text-blue-400" />}
     >
@@ -21,4 +21,3 @@ export default function ColumnMappingPage() {
     </AdminLayout>
   );
 }
-

@@ -6,13 +6,17 @@ export interface EligibleBusinessUnitItem {
   businessUnitName: string;
   orderBatchNumber: string;
   orderDate?: string | null;
+  date?: string | null;
   batchDate?: string | null;
   createdAt?: string | null;
   totalOrdersInBatch: number;
   eligibleForStockAssignmentCount: number;
+  totalProductCount?: number;
+  eligibleForStockAssignmentProductCount?: number;
 }
 
 export interface StockAssignmentQueryParams {
+  clientIds?: string | number | (string | number)[];
   fromDate?: string;
   toDate?: string;
   clientId?: number | string;
@@ -47,85 +51,126 @@ export interface StockAssignBatchResponse {
   timestamp?: string;
 }
 
+export interface SingleStockAssignResult {
+  executionId: number;
+  executionRefNo?: string | null;
+  packRefNo?: string | null;
+  executionStatus?: number;
+  isExternalFulfillment?: boolean;
+  success?: boolean;
+  message?: string;
+  remarks?: string | null;
+  assignedCostPrice?: number | null;
+}
+
+export interface SingleStockAssignResponse {
+  success: boolean;
+  message: string;
+  data?: SingleStockAssignResult;
+  timestamp?: string;
+}
+
+// Helper: Parse line-delimited NDJSON or standard JSON array safely
+const parseNdjson = (raw: any): EligibleBusinessUnitItem[] => {
+  if (!raw) return [];
+  if (Array.isArray(raw)) return raw;
+  if (typeof raw === 'object') {
+    if (Array.isArray(raw.data)) return raw.data;
+    if (Array.isArray(raw.content)) return raw.content;
+    if (Array.isArray(raw.items)) return raw.items;
+    if (Array.isArray(raw.result)) return raw.result;
+    return [raw];
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) return parsed;
+      } catch {}
+    }
+
+    const lines = trimmed
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0);
+
+    const records: EligibleBusinessUnitItem[] = [];
+    for (const line of lines) {
+      try {
+        const parsed = JSON.parse(line);
+        if (parsed && typeof parsed === 'object') {
+          if (Array.isArray(parsed.data)) {
+            records.push(...parsed.data);
+          } else if (Array.isArray(parsed)) {
+            records.push(...parsed);
+          } else {
+            records.push(parsed);
+          }
+        }
+      } catch (e) {
+        // Skip malformed line
+      }
+    }
+    return records;
+  }
+  return [];
+};
+
 export const stockAssignmentService = {
-  // 1. Fetch Eligible Business Units for Stock Assignment
+  // 1. Fetch Eligible Business Units for Stock Assignment (supports clientIds multiselect & default all)
   getEligibleBusinessUnits: async (
     params?: StockAssignmentQueryParams
   ): Promise<EligibleBusinessUnitItem[]> => {
     const queryParams: Record<string, any> = {};
 
-    if (params?.fromDate) queryParams.fromDate = params.fromDate;
-    if (params?.toDate) queryParams.toDate = params.toDate;
-    if (params?.clientId && String(params.clientId) !== 'ALL') {
-      queryParams.clientId = params.clientId;
+    if (params?.clientIds !== undefined && params?.clientIds !== null) {
+      let cIds = '';
+      if (Array.isArray(params.clientIds)) {
+        cIds = params.clientIds.filter(Boolean).join(',');
+      } else {
+        cIds = String(params.clientIds);
+      }
+      if (cIds && cIds !== 'ALL') {
+        queryParams.clientIds = cIds;
+      }
+    } else if (params?.clientId && String(params.clientId) !== 'ALL') {
+      queryParams.clientIds = String(params.clientId);
     }
+
     if (params?.businessUnitId && String(params.businessUnitId) !== 'ALL') {
       queryParams.businessUnitId = params.businessUnitId;
     }
 
+    // Logging cURL command
+    const qs = Object.entries(queryParams)
+      .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v)).replace(/%2C/g, ',')}`)
+      .join('&');
+    const endpointUrl = `/order/stock-assignment/eligible-business-units${qs ? `?${qs}` : ''}`;
+
+    console.log('====================================');
+    console.log(`[API REQUEST] GET ${endpointUrl}`);
+    console.log('cURL command:');
+    console.log(
+      `curl -X 'GET' \\\n  'https://v2.lakeetech.com${endpointUrl}' \\\n  -H 'accept: application/x-ndjson' \\\n  -H 'Authorization: Bearer YOUR_TOKEN_HERE'`
+    );
+    console.log('====================================');
+
     const response = await axiosInstance.get('/order/stock-assignment/eligible-business-units', {
       params: queryParams,
+      paramsSerializer: (p) => {
+        return Object.entries(p)
+          .filter(([_, v]) => v !== undefined && v !== null && v !== '')
+          .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v)).replace(/%2C/g, ',')}`)
+          .join('&');
+      },
+      responseType: 'text',
       headers: {
         accept: 'application/x-ndjson, application/json, */*',
       },
-      transformResponse: [(data) => data],
     });
 
-    const rawData = response.data;
-    if (!rawData) return [];
-
-    if (typeof rawData === 'object' && Array.isArray(rawData)) {
-      return rawData;
-    }
-
-    if (typeof rawData === 'object' && (rawData as any).data && Array.isArray((rawData as any).data)) {
-      return (rawData as any).data;
-    }
-
-    if (typeof rawData === 'string') {
-      const trimmed = rawData.trim();
-      if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
-        try {
-          return JSON.parse(trimmed);
-        } catch {
-          // Fall through
-        }
-      }
-
-      if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
-        try {
-          const parsed = JSON.parse(trimmed);
-          if (parsed && parsed.data && Array.isArray(parsed.data)) {
-            return parsed.data;
-          }
-          if (parsed && typeof parsed === 'object') {
-            return [parsed as EligibleBusinessUnitItem];
-          }
-        } catch {
-          // Fall through
-        }
-      }
-
-      const lines = trimmed.split('\n').filter((l) => l.trim().length > 0);
-      const records: EligibleBusinessUnitItem[] = [];
-
-      for (const line of lines) {
-        try {
-          const parsed = JSON.parse(line.trim());
-          if (parsed && typeof parsed === 'object') {
-            if (parsed.data && Array.isArray(parsed.data)) {
-              return parsed.data;
-            }
-            records.push(parsed);
-          }
-        } catch (e) {
-          console.warn('Failed to parse NDJSON line in stock assignment:', line);
-        }
-      }
-      return records;
-    }
-
-    return [];
+    return parseNdjson(response.data);
   },
 
   // 2. Trigger Stock Assignment for Selected Order Batch Numbers
@@ -182,5 +227,31 @@ export const stockAssignmentService = {
     link.click();
     link.remove();
     window.URL.revokeObjectURL(downloadUrl);
+  },
+
+  // 5. POST /order/stock-assignment/single/{executionId}
+  // Manual single order stock assignment
+  assignSingleStock: async (executionId: number): Promise<SingleStockAssignResponse> => {
+    const url = `/order/stock-assignment/single/${executionId}`;
+    try {
+      const response = await axiosInstance.post(url, '', {
+        headers: {
+          accept: 'application/json',
+          'Content-Type': 'application/json',
+        },
+      });
+      return response.data;
+    } catch (err: any) {
+      const errMsg =
+        err.response?.data?.message ||
+        err.response?.data?.error ||
+        err.message ||
+        'Failed to assign stock';
+      return {
+        success: false,
+        message: errMsg,
+        data: err.response?.data?.data,
+      };
+    }
   },
 };

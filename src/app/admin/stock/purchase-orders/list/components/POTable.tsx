@@ -1,6 +1,6 @@
 'use client';
 import React from 'react';
-import { Edit2, FileText, Table, Mail, Trash2, ChevronLeft, ChevronRight, Check } from 'lucide-react';
+import { Edit2, FileText, Table, Mail, MailX, Trash2, ChevronLeft, ChevronRight, Check } from 'lucide-react';
 import Badge from '@/components/ui/Badge';
 
 interface PurchaseOrder {
@@ -27,6 +27,7 @@ interface POTableProps {
   onDownloadPdf: (order: PurchaseOrder) => void;
   onDownloadExcel: (order: PurchaseOrder) => void;
   onSendEmail: (order: PurchaseOrder) => void;
+  onMarkEmailNotSent: (order: PurchaseOrder) => void;
   onCancel: (order: PurchaseOrder) => void;
   onShowItems: (order: PurchaseOrder) => void;
   page: number;
@@ -57,6 +58,7 @@ export default function POTable({
   onDownloadPdf,
   onDownloadExcel,
   onSendEmail,
+  onMarkEmailNotSent,
   onCancel,
   onShowItems,
   page,
@@ -129,6 +131,11 @@ export default function POTable({
                 const isSelected = selectedIds.includes(po.id);
                 const sNo = start + index;
                 const statusInfo = statusConfig[po.status] || { label: po.status, variant: 'muted' };
+                const normalizedEmailStatus = String(po.emailStatus || '').toUpperCase();
+                const isEmailSent =
+                  po.emailSent === true ||
+                  normalizedEmailStatus === 'SENT' ||
+                  normalizedEmailStatus === 'EMAIL_SENT';
 
                 return (
                   <tr
@@ -145,10 +152,10 @@ export default function POTable({
                     <td className="px-3 py-3 font-mono text-xs text-[var(--primary)] font-semibold whitespace-nowrap">
                       {po.poNumber}
                     </td>
-                    <td className="px-3 py-3 text-xs text-slate-600 dark:text-slate-350 whitespace-nowrap">
+                    <td className="px-3 py-3 text-xs text-slate-600 dark:text-slate-300 whitespace-nowrap">
                       {po.poDate}
                     </td>
-                    <td className="px-3 py-3 text-xs text-slate-600 dark:text-slate-350 truncate max-w-[150px]" title={warehouses[po.warehouseId] || `ID: ${po.warehouseId}`}>
+                    <td className="px-3 py-3 text-xs text-slate-600 dark:text-slate-300 truncate max-w-[150px]" title={warehouses[po.warehouseId] || `ID: ${po.warehouseId}`}>
                       {warehouses[po.warehouseId] || `Warehouse ${po.warehouseId}`}
                     </td>
                     <td className="px-3 py-3 text-xs font-medium text-slate-800 dark:text-slate-200">
@@ -196,13 +203,23 @@ export default function POTable({
                         >
                           <Table size={14} />
                         </button>
-                        <button
-                          onClick={() => onSendEmail(po)}
-                          className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 hover:text-amber-500 transition-colors"
-                          title="Send Email"
-                        >
-                          <Mail size={14} />
-                        </button>
+                        {isEmailSent ? (
+                          <button
+                            onClick={() => onMarkEmailNotSent(po)}
+                            className="p-1.5 rounded-lg hover:bg-rose-50 dark:hover:bg-rose-950/40 text-rose-500 hover:text-rose-600 transition-colors"
+                            title="Email Sent — Click to mark NOT SENT & set PO to Draft"
+                          >
+                            <MailX size={14} />
+                          </button>
+                        ) : (
+                          <button
+                            onClick={() => onSendEmail(po)}
+                            className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 hover:text-amber-500 transition-colors"
+                            title="Send Email"
+                          >
+                            <Mail size={14} />
+                          </button>
+                        )}
                         {po.status !== 'CANCELLED' && (
                           <button
                             onClick={() => onCancel(po)}
@@ -234,7 +251,7 @@ export default function POTable({
               <select
                 value={perPage}
                 onChange={(e) => onPerPageChange(Number(e.target.value))}
-                className="h-7 px-2 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md focus:outline-none focus:ring-1 focus:ring-[var(--primary)] text-slate-700 dark:text-slate-350 cursor-pointer font-medium"
+                className="h-7 px-2 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md focus:outline-none focus:ring-1 focus:ring-[var(--primary)] text-slate-700 dark:text-slate-300 cursor-pointer font-medium"
               >
                 {PER_PAGE_OPTIONS.map((opt) => (
                   <option key={`per-page-${opt}`} value={opt}>

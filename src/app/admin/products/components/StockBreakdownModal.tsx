@@ -119,7 +119,7 @@ export default function StockBreakdownModal({
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80">
                     {items.map((it, idx) => (
-                      <tr key={`item-${idx}`} className="hover:bg-slate-50/60 dark:hover:bg-slate-850/40 transition-colors">
+                      <tr key={`item-${idx}`} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/40 transition-colors">
                         <td className="px-3.5 py-2.5">
                           <div className="flex flex-col">
                             <span className="font-semibold text-slate-800 dark:text-slate-200">{it.productName || `Product #${it.productId}`}</span>

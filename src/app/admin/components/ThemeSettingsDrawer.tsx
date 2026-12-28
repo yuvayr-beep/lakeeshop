@@ -1,14 +1,17 @@
 'use client';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, Sun, Moon, Palette, Check, RefreshCw, Sparkles, Sliders, Pipette } from 'lucide-react';
+import { X, Sun, Moon, Palette, Check, RefreshCw, Sparkles, Sliders, Pipette, PanelLeft, PanelTop, Layout, Snowflake } from 'lucide-react';
 import { useAppDispatch, useAppSelector } from '@/redux/hooks';
 import {
   setFullTheme,
+  setMenuLayout,
+  setSnowfallEnabled,
   THEME_COLORS,
   ThemeColor,
   ThemeMode,
+  MenuLayout,
   applyThemeToDom,
   adjustColorBrightness,
   hexToRgba
@@ -35,11 +38,17 @@ export default function ThemeSettingsDrawer({ isOpen, onClose }: ThemeSettingsDr
   const currentMode = useAppSelector((s) => s.theme.mode) || 'light';
   const currentColor = useAppSelector((s) => s.theme.color) || 'blue';
   const currentCustomHex = useAppSelector((s) => s.theme.customHex) || '#ec4899';
+  const currentLayout = useAppSelector((s) => s.theme.menuLayout) || 'vertical';
+  const currentSnowfall = useAppSelector((s) => s.theme.snowfallEnabled);
 
   const [mounted, setMounted] = useState(false);
   const [selectedMode, setSelectedMode] = useState<ThemeMode>(currentMode);
   const [selectedColor, setSelectedColor] = useState<ThemeColor>(currentColor);
   const [customHex, setCustomHexValue] = useState<string>(currentCustomHex);
+  const [selectedLayout, setSelectedLayout] = useState<MenuLayout>(currentLayout);
+  const [selectedSnowfall, setSelectedSnowfall] = useState<boolean>(currentSnowfall);
+  const initialLayoutRef = useRef<MenuLayout>(currentLayout);
+  const initialSnowfallRef = useRef<boolean>(currentSnowfall);
 
   useEffect(() => {
     setMounted(true);
@@ -51,13 +60,27 @@ export default function ThemeSettingsDrawer({ isOpen, onClose }: ThemeSettingsDr
       setSelectedMode(currentMode);
       setSelectedColor(currentColor);
       setCustomHexValue(currentCustomHex);
+      setSelectedLayout(currentLayout);
+      setSelectedSnowfall(currentSnowfall);
+      initialLayoutRef.current = currentLayout;
+      initialSnowfallRef.current = currentSnowfall;
     }
-  }, [isOpen, currentMode, currentColor, currentCustomHex]);
+  }, [isOpen]); // Snapshot initial state when drawer opens
 
   // Live preview when user clicks options
+  const handlePreviewSnowfall = (enabled: boolean) => {
+    setSelectedSnowfall(enabled);
+    dispatch(setSnowfallEnabled(enabled));
+  };
+
+  const handlePreviewLayout = (layout: MenuLayout) => {
+    setSelectedLayout(layout);
+    dispatch(setMenuLayout(layout));
+  };
+
   const handlePreviewMode = (mode: ThemeMode) => {
     setSelectedMode(mode);
-    applyThemeToDom(mode, selectedColor, customHex);
+    applyThemeToDom(mode, selectedColor, customHex, selectedLayout);
   };
 
   const handlePreviewColor = (color: ThemeColor, hexVal?: string) => {
@@ -81,8 +104,16 @@ export default function ThemeSettingsDrawer({ isOpen, onClose }: ThemeSettingsDr
   };
 
   const handleApply = () => {
-    dispatch(setFullTheme({ mode: selectedMode, color: selectedColor, customHex }));
-    toast.success('Theme & color settings saved successfully!');
+    dispatch(
+      setFullTheme({
+        mode: selectedMode,
+        color: selectedColor,
+        customHex,
+        menuLayout: selectedLayout,
+        snowfallEnabled: selectedSnowfall,
+      })
+    );
+    toast.success('Theme & layout settings saved successfully!');
     onClose();
   };
 
@@ -90,13 +121,29 @@ export default function ThemeSettingsDrawer({ isOpen, onClose }: ThemeSettingsDr
     setSelectedMode('light');
     setSelectedColor('blue');
     setCustomHexValue('#ec4899');
-    dispatch(setFullTheme({ mode: 'light', color: 'blue', customHex: '#ec4899' }));
-    toast.info('Theme reset to default (Light & Royal Blue)');
+    setSelectedLayout('vertical');
+    setSelectedSnowfall(true);
+    dispatch(
+      setFullTheme({
+        mode: 'light',
+        color: 'blue',
+        customHex: '#ec4899',
+        menuLayout: 'vertical',
+        snowfallEnabled: true,
+      })
+    );
+    toast.info('Theme reset to default (Vertical Menu, Light & Royal Blue)');
   };
 
   const handleCloseWithoutSaving = () => {
-    // Revert to store state
-    applyThemeToDom(currentMode, currentColor, currentCustomHex);
+    // Revert to initial store state
+    if (selectedLayout !== initialLayoutRef.current) {
+      dispatch(setMenuLayout(initialLayoutRef.current));
+    }
+    if (selectedSnowfall !== initialSnowfallRef.current) {
+      dispatch(setSnowfallEnabled(initialSnowfallRef.current));
+    }
+    applyThemeToDom(currentMode, currentColor, currentCustomHex, initialLayoutRef.current);
     onClose();
   };
 
@@ -159,6 +206,110 @@ export default function ThemeSettingsDrawer({ isOpen, onClose }: ThemeSettingsDr
 
             {/* Scrollable Content */}
             <div className="flex-1 overflow-y-auto p-6 space-y-6 scrollbar-thin">
+              {/* Section 0: Menu Layout Structure */}
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <div className="flex items-center gap-2">
+                    <Layout size={16} className="text-slate-500 dark:text-slate-400" />
+                    <h3 className="text-xs font-700 uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Layout Structure
+                    </h3>
+                  </div>
+                  <span className="text-[10px] font-semibold text-slate-400">Choose your layout</span>
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mb-3">
+                  Switch between classic vertical sidebar and top horizontal menu bar
+                </p>
+
+                <div className="grid grid-cols-2 gap-3">
+                  {/* Vertical Option */}
+                  <button
+                    type="button"
+                    onClick={() => handlePreviewLayout('vertical')}
+                    className={`relative p-3 rounded-2xl border-2 text-left transition-all cursor-pointer ${
+                      selectedLayout === 'vertical'
+                        ? 'border-blue-600 dark:border-blue-500 bg-blue-50/50 dark:bg-blue-900/20 shadow-sm'
+                        : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-white dark:bg-slate-800/40'
+                    }`}
+                  >
+                    {selectedLayout === 'vertical' && (
+                      <div className="absolute top-2.5 right-2.5 w-5 h-5 rounded-full bg-blue-600 text-white flex items-center justify-center">
+                        <Check size={12} />
+                      </div>
+                    )}
+                    {/* Mini Vertical Wireframe */}
+                    <div className="h-14 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 flex overflow-hidden mb-2.5">
+                      <div className="w-7 h-full bg-slate-200/80 dark:bg-slate-800 border-r border-slate-200 dark:border-slate-700 p-1.5 flex flex-col gap-1">
+                        <span className="w-full h-1.5 rounded bg-blue-500/70" />
+                        <span className="w-4/5 h-1 rounded bg-slate-300 dark:bg-slate-600" />
+                        <span className="w-full h-1 rounded bg-slate-300 dark:bg-slate-600" />
+                        <span className="w-3/4 h-1 rounded bg-slate-300 dark:bg-slate-600" />
+                      </div>
+                      <div className="flex-1 flex flex-col">
+                        <div className="h-3 border-b border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/80 px-1.5 flex items-center justify-end gap-1">
+                          <span className="w-1.5 h-1.5 rounded-full bg-slate-300 dark:bg-slate-600" />
+                        </div>
+                        <div className="flex-1 p-1.5 grid grid-cols-2 gap-1">
+                          <span className="rounded bg-slate-200/70 dark:bg-slate-800/70" />
+                          <span className="rounded bg-slate-200/70 dark:bg-slate-800/70" />
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <PanelLeft size={14} className={selectedLayout === 'vertical' ? 'text-blue-600 dark:text-blue-400' : 'text-slate-400'} />
+                      <div>
+                        <p className="text-xs font-700 text-slate-800 dark:text-white leading-tight">Vertical</p>
+                        <p className="text-[10px] text-slate-500">Default sidebar</p>
+                      </div>
+                    </div>
+                  </button>
+
+                  {/* Horizontal Option */}
+                  <button
+                    type="button"
+                    onClick={() => handlePreviewLayout('horizontal')}
+                    className={`relative p-3 rounded-2xl border-2 text-left transition-all cursor-pointer ${
+                      selectedLayout === 'horizontal'
+                        ? 'border-blue-600 dark:border-blue-500 bg-blue-50/50 dark:bg-blue-900/20 shadow-sm'
+                        : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 bg-white dark:bg-slate-800/40'
+                    }`}
+                  >
+                    {selectedLayout === 'horizontal' && (
+                      <div className="absolute top-2.5 right-2.5 w-5 h-5 rounded-full bg-blue-600 text-white flex items-center justify-center">
+                        <Check size={12} />
+                      </div>
+                    )}
+                    {/* Mini Horizontal Wireframe */}
+                    <div className="h-14 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 flex flex-col overflow-hidden mb-2.5">
+                      <div className="h-3 border-b border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/80 px-1.5 flex items-center justify-between">
+                        <span className="w-4 h-1.5 rounded bg-blue-500/70" />
+                        <span className="w-1.5 h-1.5 rounded-full bg-slate-300 dark:bg-slate-600" />
+                      </div>
+                      <div className="h-2.5 border-b border-slate-200 dark:border-slate-700 bg-slate-200/70 dark:bg-slate-800 px-1.5 flex items-center gap-1">
+                        <span className="w-3 h-1 rounded bg-blue-500/70" />
+                        <span className="w-3 h-1 rounded bg-slate-300 dark:bg-slate-600" />
+                        <span className="w-3 h-1 rounded bg-slate-300 dark:bg-slate-600" />
+                        <span className="w-3 h-1 rounded bg-slate-300 dark:bg-slate-600" />
+                      </div>
+                      <div className="flex-1 p-1.5 grid grid-cols-3 gap-1">
+                        <span className="rounded bg-slate-200/70 dark:bg-slate-800/70" />
+                        <span className="rounded bg-slate-200/70 dark:bg-slate-800/70" />
+                        <span className="rounded bg-slate-200/70 dark:bg-slate-800/70" />
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <PanelTop size={14} className={selectedLayout === 'horizontal' ? 'text-blue-600 dark:text-blue-400' : 'text-slate-400'} />
+                      <div>
+                        <p className="text-xs font-700 text-slate-800 dark:text-white leading-tight">Horizontal</p>
+                        <p className="text-[10px] text-slate-500">Top menu bar</p>
+                      </div>
+                    </div>
+                  </button>
+                </div>
+              </div>
+
+              <hr className="border-slate-100 dark:border-slate-800" />
+
               {/* Section 1: Appearance Mode */}
               <div>
                 <div className="flex items-center gap-2 mb-3">
@@ -214,6 +365,57 @@ export default function ThemeSettingsDrawer({ isOpen, onClose }: ThemeSettingsDr
                         <Check size={12} />
                       </div>
                     )}
+                  </button>
+                </div>
+              </div>
+
+              <hr className="border-slate-100 dark:border-slate-800" />
+
+              {/* Section 1.5: Seasonal Effects (Snowfall) */}
+              <div>
+                <div className="flex items-center gap-2 mb-3">
+                  <Snowflake size={16} className="text-slate-500 dark:text-slate-400" />
+                  <h3 className="text-xs font-700 uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Seasonal Effect
+                  </h3>
+                </div>
+                <div className="flex items-center justify-between gap-3 p-3.5 rounded-2xl border-2 border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-800/40">
+                  <div className="flex items-center gap-3">
+                    <div
+                      className={`w-9 h-9 rounded-xl flex items-center justify-center transition-colors ${
+                        selectedSnowfall
+                          ? 'bg-sky-500 text-white shadow-sm'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-400'
+                      }`}
+                    >
+                      <Snowflake size={18} />
+                    </div>
+                    <div>
+                      <p className="text-xs font-700 text-slate-800 dark:text-white">
+                        Snowfall &amp; Drift
+                      </p>
+                      <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                        {selectedSnowfall
+                          ? 'Enabled across app (sweep cursor to clear)'
+                          : 'Disabled across entire application'}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={selectedSnowfall}
+                    aria-label="Toggle snowfall effect"
+                    onClick={() => handlePreviewSnowfall(!selectedSnowfall)}
+                    className={`relative inline-flex h-6 w-11 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-blue-500 ${
+                      selectedSnowfall ? 'bg-blue-600' : 'bg-slate-300 dark:bg-slate-700'
+                    }`}
+                  >
+                    <span
+                      className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+                        selectedSnowfall ? 'translate-x-5' : 'translate-x-0'
+                      }`}
+                    />
                   </button>
                 </div>
               </div>

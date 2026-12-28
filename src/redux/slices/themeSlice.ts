@@ -2,6 +2,7 @@ import { createSlice, PayloadAction } from '@reduxjs/toolkit';
 
 export type ThemeMode = 'light' | 'dark';
 export type ThemeColor = 'blue' | 'purple' | 'emerald' | 'rose' | 'amber' | 'cyan' | 'indigo' | 'custom';
+export type MenuLayout = 'vertical' | 'horizontal';
 
 export interface ThemeColorOption {
   id: ThemeColor;
@@ -122,7 +123,7 @@ export function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
-export function applyThemeToDom(mode: ThemeMode, color: ThemeColor, customHex?: string) {
+export function applyThemeToDom(mode: ThemeMode, color: ThemeColor, customHex?: string, menuLayout: MenuLayout = 'vertical') {
   if (typeof window === 'undefined') return;
   const root = document.documentElement;
 
@@ -156,18 +157,23 @@ export function applyThemeToDom(mode: ThemeMode, color: ThemeColor, customHex?: 
   root.style.setProperty('--primary-light-bg', bgSoftHex);
   root.style.setProperty('--ring', ringHex);
   root.setAttribute('data-theme-color', color);
+  root.setAttribute('data-menu-layout', menuLayout);
 }
 
 interface ThemeState {
   mode: ThemeMode;
   color: ThemeColor;
   customHex: string;
+  menuLayout: MenuLayout;
+  snowfallEnabled: boolean;
 }
 
 const getInitialState = (): ThemeState => {
   let mode: ThemeMode = 'light';
   let color: ThemeColor = 'blue';
   let customHex = '#ec4899';
+  let menuLayout: MenuLayout = 'vertical';
+  let snowfallEnabled = true;
   if (typeof window !== 'undefined') {
     const savedMode = localStorage.getItem('themeMode') as ThemeMode;
     if (savedMode === 'dark' || savedMode === 'light') mode = savedMode;
@@ -177,8 +183,15 @@ const getInitialState = (): ThemeState => {
 
     const savedCustomHex = localStorage.getItem('themeCustomHex');
     if (savedCustomHex) customHex = savedCustomHex;
+
+    const savedLayout = localStorage.getItem('themeMenuLayout') as MenuLayout;
+    if (savedLayout === 'horizontal' || savedLayout === 'vertical') menuLayout = savedLayout;
+
+    const savedSnowfall = localStorage.getItem('snowfallEnabled');
+    if (savedSnowfall === 'false') snowfallEnabled = false;
+    else if (savedSnowfall === 'true') snowfallEnabled = true;
   }
-  return { mode, color, customHex };
+  return { mode, color, customHex, menuLayout, snowfallEnabled };
 };
 
 const themeSlice = createSlice({
@@ -215,11 +228,33 @@ const themeSlice = createSlice({
         applyThemeToDom(state.mode, 'custom', action.payload);
       }
     },
-    setFullTheme(state, action: PayloadAction<{ mode: ThemeMode; color: ThemeColor; customHex?: string }>) {
+    setMenuLayout(state, action: PayloadAction<MenuLayout>) {
+      state.menuLayout = action.payload;
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('themeMenuLayout', action.payload);
+      }
+      applyThemeToDom(state.mode, state.color, state.customHex, action.payload);
+    },
+    setFullTheme(
+      state,
+      action: PayloadAction<{
+        mode: ThemeMode;
+        color: ThemeColor;
+        customHex?: string;
+        menuLayout?: MenuLayout;
+        snowfallEnabled?: boolean;
+      }>
+    ) {
       state.mode = action.payload.mode;
       state.color = action.payload.color;
       if (action.payload.customHex) {
         state.customHex = action.payload.customHex;
+      }
+      if (action.payload.menuLayout) {
+        state.menuLayout = action.payload.menuLayout;
+      }
+      if (typeof action.payload.snowfallEnabled === 'boolean') {
+        state.snowfallEnabled = action.payload.snowfallEnabled;
       }
       if (typeof window !== 'undefined') {
         localStorage.setItem('themeMode', action.payload.mode);
@@ -227,18 +262,51 @@ const themeSlice = createSlice({
         if (action.payload.customHex) {
           localStorage.setItem('themeCustomHex', action.payload.customHex);
         }
+        if (action.payload.menuLayout) {
+          localStorage.setItem('themeMenuLayout', action.payload.menuLayout);
+        }
+        if (typeof action.payload.snowfallEnabled === 'boolean') {
+          localStorage.setItem('snowfallEnabled', String(action.payload.snowfallEnabled));
+        }
       }
-      applyThemeToDom(action.payload.mode, action.payload.color, action.payload.customHex || state.customHex);
+      applyThemeToDom(
+        action.payload.mode,
+        action.payload.color,
+        action.payload.customHex || state.customHex,
+        action.payload.menuLayout || state.menuLayout
+      );
+    },
+    setSnowfallEnabled(state, action: PayloadAction<boolean>) {
+      state.snowfallEnabled = action.payload;
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('snowfallEnabled', String(action.payload));
+      }
+    },
+    toggleSnowfall(state) {
+      state.snowfallEnabled = !state.snowfallEnabled;
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('snowfallEnabled', String(state.snowfallEnabled));
+      }
     },
     setTheme(state, action: PayloadAction<ThemeMode>) {
       state.mode = action.payload;
       if (typeof window !== 'undefined') {
         localStorage.setItem('themeMode', action.payload);
       }
-      applyThemeToDom(state.mode, state.color, state.customHex);
+      applyThemeToDom(state.mode, state.color, state.customHex, state.menuLayout);
     },
   },
 });
 
-export const { toggleTheme, setThemeMode, setThemeColor, setCustomHex, setFullTheme, setTheme } = themeSlice.actions;
+export const {
+  toggleTheme,
+  setThemeMode,
+  setThemeColor,
+  setCustomHex,
+  setMenuLayout,
+  setFullTheme,
+  setSnowfallEnabled,
+  toggleSnowfall,
+  setTheme,
+} = themeSlice.actions;
 export default themeSlice.reducer;

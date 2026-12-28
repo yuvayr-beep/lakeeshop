@@ -179,9 +179,16 @@ export default function POManagementClient() {
       });
 
       const parsedOrders = parseNdjson(response.data) as PurchaseOrder[];
-      setOrders(parsedOrders);
-      setTotal(parsedOrders.length);
-      setTotalPages(Math.ceil(parsedOrders.length / perPage));
+      const visibleOrders = filters.status
+        ? parsedOrders
+        : parsedOrders.filter(
+            (po) =>
+              String(po.status ?? '').toUpperCase() !== 'CANCELLED' &&
+              String(po.status ?? '') !== '5'
+          );
+      setOrders(visibleOrders);
+      setTotal(visibleOrders.length);
+      setTotalPages(Math.max(1, Math.ceil(visibleOrders.length / perPage)));
       setSelectedIds([]);
     } catch (err) {
       console.error(err);
@@ -200,6 +207,11 @@ export default function POManagementClient() {
       fetchPurchaseOrders();
     }
   }, [isReady, fetchPurchaseOrders]);
+
+  const handleFiltersChange = (newFilters: typeof filters) => {
+    setFilters(newFilters);
+    setPage(1);
+  };
 
   const handleResetFilters = () => {
     setFilters({
@@ -273,6 +285,55 @@ export default function POManagementClient() {
     } catch (err) {
       console.error(err);
       toast.error('Failed to dispatch email.', { id: toastId });
+    }
+  };
+
+  const handleMarkEmailNotSent = async (order: PurchaseOrder) => {
+    if (
+      !window.confirm(
+        `Mark email as NOT SENT for PO #${order.poNumber} and change its status to DRAFT?`
+      )
+    ) {
+      return;
+    }
+    const toastId = toast.loading(`Updating email status for PO #${order.poNumber}...`);
+    let emailUpdated = false;
+    try {
+      const emailRes = await axiosInstance.patch(
+        `/stock/purchase-orders/${order.id}/email-status?emailStatus=NOT_SENT`,
+        undefined,
+        { headers: { Accept: '*/*' } }
+      );
+      if (emailRes.data && emailRes.data.success === false) {
+        throw new Error(emailRes.data.message || 'Failed to update email status.');
+      }
+      emailUpdated = true;
+
+      toast.loading(`Changing PO #${order.poNumber} status to DRAFT...`, { id: toastId });
+      const statusRes = await axiosInstance.patch(
+        `/stock/purchase-orders/${order.id}/status?status=DRAFT`,
+        undefined,
+        { headers: { Accept: '*/*' } }
+      );
+      if (statusRes.data && statusRes.data.success === false) {
+        throw new Error(statusRes.data.message || 'Failed to change PO status to DRAFT.');
+      }
+
+      toast.success(`Email marked as NOT SENT and PO #${order.poNumber} reverted to DRAFT.`, {
+        id: toastId,
+      });
+      fetchPurchaseOrders();
+    } catch (err: any) {
+      console.error(err);
+      if (emailUpdated) {
+        fetchPurchaseOrders();
+      }
+      toast.error(
+        err?.response?.data?.message ||
+          err?.message ||
+          'Failed to update email status or PO status.',
+        { id: toastId }
+      );
     }
   };
 
@@ -384,7 +445,7 @@ export default function POManagementClient() {
       {/* Top Control Toolbar (Start Date, End Date, Supplier, Advanced Filters, Refresh, Upload, Create PO) */}
       <POFilters
         filters={filters}
-        onChange={setFilters}
+        onChange={handleFiltersChange}
         onReset={handleResetFilters}
         actionButtons={
           <>
@@ -453,7 +514,7 @@ export default function POManagementClient() {
                 setShowUploadArea(false);
                 setSelectedFile(null);
               }}
-              className="px-2.5 py-1 text-slate-500 hover:text-slate-700 dark:hover:text-slate-350 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-850 rounded-lg transition-all"
+              className="px-2.5 py-1 text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-all"
             >
               Cancel
             </button>
@@ -461,7 +522,7 @@ export default function POManagementClient() {
 
           <div className="flex flex-col items-center justify-center p-6 border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-2xl shadow-sm">
             <label
-              className="flex flex-col items-center justify-center w-full max-w-lg h-36 border-2 border-dashed border-slate-350 hover:border-[var(--primary)] dark:border-slate-750 dark:hover:border-[var(--primary)] bg-slate-50/50 hover:bg-slate-100/50 dark:bg-slate-950/20 dark:hover:bg-slate-950/40 rounded-xl cursor-pointer transition-all p-4 text-center"
+              className="flex flex-col items-center justify-center w-full max-w-lg h-36 border-2 border-dashed border-slate-300 hover:border-[var(--primary)] dark:border-slate-700 dark:hover:border-[var(--primary)] bg-slate-50/50 hover:bg-slate-100/50 dark:bg-slate-950/20 dark:hover:bg-slate-950/40 rounded-xl cursor-pointer transition-all p-4 text-center"
             >
               <div className="flex flex-col items-center justify-center space-y-2 pointer-events-none">
                 <div className="p-2.5 bg-[var(--primary-light-bg)] text-[var(--primary)] rounded-xl shadow-sm">
@@ -474,7 +535,7 @@ export default function POManagementClient() {
                     <span>Drag your file here or <span className="text-[var(--primary)] hover:underline">Browse</span></span>
                   )}
                 </p>
-                <p className="text-[10px] text-slate-450">File format: .xls & .xlsx</p>
+                <p className="text-[10px] text-slate-400">File format: .xls & .xlsx</p>
               </div>
               <input
                 type="file"
@@ -491,7 +552,7 @@ export default function POManagementClient() {
             <div className="flex items-center gap-3 mt-5">
               <button
                 onClick={handleDownloadTemplate}
-                className="flex items-center gap-1.5 px-4 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-750 text-slate-650 dark:text-slate-300 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-750 transition-colors shadow-sm"
+                className="flex items-center gap-1.5 px-4 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 transition-colors shadow-sm"
               >
                 <Download size={12} />
                 Download Template Excel
@@ -541,6 +602,7 @@ export default function POManagementClient() {
             onDownloadPdf={handleDownloadPdf}
             onDownloadExcel={handleDownloadExcel}
             onSendEmail={handleSendEmail}
+            onMarkEmailNotSent={handleMarkEmailNotSent}
             onCancel={handleCancel}
             onShowItems={handleShowItems}
             page={page}
@@ -606,12 +668,12 @@ export default function POManagementClient() {
                         const penQty = item.pendingQty !== undefined ? Number(item.pendingQty) : (Number(item.quantity) - recQty);
 
                         return (
-                          <tr key={item.id || idx} className="hover:bg-slate-50 dark:hover:bg-slate-800/50 text-slate-650 dark:text-slate-300 font-medium">
+                          <tr key={item.id || idx} className="hover:bg-slate-50 dark:hover:bg-slate-800/50 text-slate-600 dark:text-slate-300 font-medium">
                             <td className="px-4 py-3 text-slate-400 font-normal">{idx + 1}</td>
                             <td className="px-4 py-3 font-semibold text-slate-800 dark:text-slate-200">{item.productName}</td>
                             <td className="px-4 py-3 font-mono text-slate-700 dark:text-slate-400">{item.vendorSku}</td>
                             <td className="px-4 py-3 font-mono text-slate-500">{item.hsnCode || '-'}</td>
-                            <td className="px-4 py-3 text-right font-mono text-slate-850 dark:text-slate-100">{Number(item.quantity).toFixed(2)}</td>
+                            <td className="px-4 py-3 text-right font-mono text-slate-800 dark:text-slate-100">{Number(item.quantity).toFixed(2)}</td>
                             <td className="px-4 py-3 text-right font-mono text-emerald-600 dark:text-emerald-400">{recQty.toFixed(2)}</td>
                             <td className="px-4 py-3 text-right font-mono text-amber-600 dark:text-amber-400">{penQty.toFixed(2)}</td>
                             <td className="px-4 py-3 text-right font-mono text-slate-800 dark:text-slate-200">{Number(item.totalOrderQty || 0).toFixed(2)}</td>
@@ -629,7 +691,7 @@ export default function POManagementClient() {
             <div className="bg-slate-50 dark:bg-slate-800/40 px-5 py-4 border-t border-slate-200 dark:border-slate-800 flex justify-center">
               <button
                 onClick={() => setSelectedPoForItems(null)}
-                className="h-9 px-6 bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-250 font-semibold rounded-xl text-xs transition-colors shadow-sm"
+                className="h-9 px-6 bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold rounded-xl text-xs transition-colors shadow-sm"
               >
                 CLOSE
               </button>
@@ -648,7 +710,7 @@ export default function POManagementClient() {
           <div className="flex gap-2 justify-end">
             <button
               onClick={() => setDeleteConfirmOpen(false)}
-              className="px-4 py-2 border border-slate-200 dark:border-slate-850 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold rounded-xl text-slate-650 dark:text-slate-350 transition-all"
+              className="px-4 py-2 border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold rounded-xl text-slate-600 dark:text-slate-300 transition-all"
             >
               Cancel
             </button>
@@ -669,8 +731,8 @@ export default function POManagementClient() {
             <p className="text-xs text-slate-800 dark:text-slate-200 font-semibold">
               Delete multiple purchase orders?
             </p>
-            <p className="text-[10px] text-slate-450 dark:text-slate-500 mt-1 font-medium leading-relaxed">
-              You are about to delete <span className="font-bold text-slate-850 dark:text-white">{selectedIds.length} selected purchase orders</span>. This action cannot be undone.
+            <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-1 font-medium leading-relaxed">
+              You are about to delete <span className="font-bold text-slate-800 dark:text-white">{selectedIds.length} selected purchase orders</span>. This action cannot be undone.
             </p>
           </div>
         </div>

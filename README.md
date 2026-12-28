@@ -1,95 +1,118 @@
-<<<<<<< HEAD
-# Next.js
+# LakeeShop ERP
 
-A modern Next.js 15 application built with TypeScript and Tailwind CSS.
+A modern Enterprise Resource Planning (ERP) platform built with Next.js 15, React 19, TypeScript, and Tailwind CSS.
 
-## 🚀 Features
+---
 
-- **Next.js 15** - Latest version with improved performance and features
-- **React 19** - Latest React version with enhanced capabilities
-- **Tailwind CSS** - Utility-first CSS framework for rapid UI development
+## 🚀 Quick Start & Run Commands
 
-## 🛠️ Installation
+### 1. Install Dependencies
+```bash
+npm install
+```
 
-1. Install dependencies:
-  ```bash
-  npm install
-  # or
-  yarn install
+### 2. Run Local Development Server
+Starts the Next.js development server on **port 4028** pointing to the **Development API (`https://v2.lakeetech.com`)**:
+```bash
+npm run dev
+```
+> Open [http://localhost:4028](http://localhost:4028) in your browser.
+
+---
+
+## 📦 Build Commands
+
+### A. Build for Development Server (`v2.lakeetech.com`)
+Compiles an optimized production build pre-configured for the **Development Environment**:
+```bash
+npm run build:dev
+```
+* **Target Backend**: `https://v2.lakeetech.com`
+* **Config Loaded**: `.env.development`
+
+---
+
+### B. Build for Production Server (`newv2.lakeetech.com`)
+Compiles an optimized production build configured for the **Production Environment**:
+```bash
+npm run build
+# OR
+npm run build:prod
+```
+* **Target Backend**: `https://newv2.lakeetech.com`
+* **Config Loaded**: `.env.production`
+
+---
+
+### C. Run Production Server (After Build)
+To serve the compiled application locally or on your server:
+```bash
+npm run serve
+```
+
+---
+
+## 🛠️ All Available Scripts
+
+| Command | Description | Target Environment |
+| :--- | :--- | :--- |
+| `npm run dev` | Starts development server on port `4028` | Development (`v2.lakeetech.com`) |
+| `npm run build:dev` | Compiles optimized build for dev server | Development (`v2.lakeetech.com`) |
+| `npm run build` | Compiles optimized build for production | Production (`newv2.lakeetech.com`) |
+| `npm run build:prod` | Explicit alias for production build | Production (`newv2.lakeetech.com`) |
+| `npm run serve` | Starts production server after build (`next start`) | Active Build |
+| `npm run lint` | Runs ESLint to check code quality | All |
+| `npm run lint:fix` | Runs ESLint and automatically fixes issues | All |
+| `npm run format` | Formats codebase using Prettier | All |
+| `npm run type-check` | Runs TypeScript compilation check (`tsc --noEmit`) | All |
+
+---
+
+## 🌐 Environment Files
+
+The application automatically selects the appropriate API backend via environment variables:
+
+* **`.env.development`** (Development / Staging):
+  ```ini
+  API_BASE_URL=https://v2.lakeetech.com
+  NEXT_PUBLIC_API_URL=https://v2.lakeetech.com
+  NEXT_PUBLIC_SITE_URL=https://v2.lakee1508operation.com/
   ```
 
-2. Start the development server:
-  ```bash
-  npm run dev
-  # or
-  yarn dev
+* **`.env.production`** (Production):
+  ```ini
+  API_BASE_URL=https://newv2.lakeetech.com
+  NEXT_PUBLIC_API_URL=https://newv2.lakeetech.com
+  NEXT_PUBLIC_SITE_URL=https://newv2.lakeetech.com/
   ```
-3. Open [http://localhost:4028](http://localhost:4028) with your browser to see the result.
 
-## 📁 Project Structure
+* **`next.config.mjs`** handles the `/api/proxy/:path*` rewrite dynamically to avoid CORS issues in both environments.
+
+---
+
+## 📁 Key Directories
 
 ```
-nextjs/
-├── public/             # Static assets
+lakeeshop/
+├── public/                     # Static assets, logos, and icons
+├── scripts/                    # Environment build scripts (build.mjs)
 ├── src/
-│   ├── app/            # App router components
-│   │   ├── layout.tsx  # Root layout component
-│   │   └── page.tsx    # Main page component
-│   ├── components/     # Reusable UI components
-│   ├── styles/         # Global styles and Tailwind configuration
-├── next.config.mjs     # Next.js configuration
-├── package.json        # Project dependencies and scripts
-├── postcss.config.js   # PostCSS configuration
-└── tailwind.config.js  # Tailwind CSS configuration
-
+│   ├── app/                    # Next.js App Router (pages & screens)
+│   │   ├── admin/              # ERP Admin module routes
+│   │   │   ├── orders/         # Orders, Reports, Reship, Pre-Orders
+│   │   │   ├── products/       # Products, Catalogs, Sharing
+│   │   │   ├── courier/        # Logistics, Partners, Manifests, Actuals
+│   │   │   ├── pricing/        # Cost Price, Courier Price, Sales Prices
+│   │   │   └── stock/          # Inventory, GRN, Stocktaking
+│   ├── components/             # Reusable UI components
+│   ├── constants/              # Navigation, Menu Data (menuData.ts)
+│   ├── hooks/                  # Custom React hooks (SSE streaming, etc.)
+│   ├── lib/                    # Axios instance & HTTP clients
+│   ├── redux/                  # State management store & slices
+│   ├── services/               # API service layer (pricing, orders, etc.)
+│   └── types/                  # TypeScript interfaces & DTOs
+├── .env.development           # Dev environment variables
+├── .env.production            # Prod environment variables
+├── next.config.mjs             # Next.js & API proxy configuration
+└── package.json                # Dependencies and npm scripts
 ```
-
-## 🧩 Page Editing
-
-You can start editing the page by modifying `src/app/page.tsx`. The page auto-updates as you edit the file.
-
-## 🎨 Styling
-
-This project uses Tailwind CSS for styling with the following features:
-- Utility-first approach for rapid development
-- Custom theme configuration
-- Responsive design utilities
-- PostCSS and Autoprefixer integration
-
-## 📦 Available Scripts
-
-- `npm run dev` - Start development server on port 4028
-- `npm run build` - Build the application for production
-- `npm run start` - Start the development server
-- `npm run serve` - Start the production server
-- `npm run lint` - Run ESLint to check code quality
-- `npm run lint:fix` - Fix ESLint issues automatically
-- `npm run format` - Format code with Prettier
-
-## 📱 Deployment
-
-Build the application for production:
-
-  ```bash
-  npm run build
-  ```
-
-## 📚 Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial
-
-You can check out the [Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## 🙏 Acknowledgments
-
-- Built with [Rocket.new](https://rocket.new)
-- Powered by Next.js and React
-- Styled with Tailwind CSS
-
-Built with ❤️ on Rocket.new
-=======
-# lakeeerp
->>>>>>> e94e96645ac7615f530ba0f92fd938e7f253a924

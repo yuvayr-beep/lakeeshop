@@ -481,8 +481,8 @@ export default function StagnantStockClient() {
           ) : (
             <div className="flex-1 overflow-x-auto overflow-y-auto scrollbar-thin">
               <table className="w-full text-left border-collapse text-xs min-w-full whitespace-nowrap">
-                <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-955 border-b border-slate-100 dark:border-slate-800 shadow-2xs">
-                  <tr className="bg-slate-50 dark:bg-slate-955 text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-950 border-b border-slate-100 dark:border-slate-800 shadow-2xs">
+                  <tr className="bg-slate-50 dark:bg-slate-950 text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 whitespace-nowrap">
                     <th className="py-2.5 px-3 whitespace-nowrap cursor-pointer hover:text-slate-800 dark:hover:text-white" onClick={() => handleSort('product_code')}>
                       <div className="flex items-center gap-1">
                         <span>Product Code</span>
@@ -596,7 +596,7 @@ export default function StagnantStockClient() {
           {/* =================================================================== */}
           {/* FOOTER BAR */}
           {/* =================================================================== */}
-          <div className="p-3.5 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs bg-slate-50/50 dark:bg-slate-955/20 shrink-0">
+          <div className="p-3.5 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs bg-slate-50/50 dark:bg-slate-950/20 shrink-0">
             <div className="text-slate-500 dark:text-slate-400 font-medium">
               {viewAll ? (
                 <span>Showing <span className="font-bold text-amber-600 dark:text-amber-400">All {sortedData.length} Stagnant Stock Products</span></span>

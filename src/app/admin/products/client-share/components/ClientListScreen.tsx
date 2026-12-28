@@ -1,6 +1,7 @@
 'use client';
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { Search, RefreshCw, Eye, Image as ImageIcon, Briefcase, AlertCircle, FolderOpen, ArrowUp, ArrowDown, ArrowUpDown } from 'lucide-react';
+import { Search, RefreshCw, Eye, Image as ImageIcon, Briefcase, AlertCircle, FolderOpen, ArrowUp, ArrowDown, ArrowUpDown, ArrowRightLeft } from 'lucide-react';
+import ClientShareMigrationModal from './ClientShareMigrationModal';
 import axiosInstance from '@/lib/axios';
 import { toast } from 'sonner';
 
@@ -22,7 +23,7 @@ interface ClientListScreenProps {
   setLoading: React.Dispatch<React.SetStateAction<boolean>>;
 }
 
-const PER_PAGE_OPTIONS = [10, 20, 50];
+const PER_PAGE_OPTIONS: Array<number | 'ALL'> = [10, 20, 50, 1000, 'ALL'];
 
 const parseNdjson = (data: any): any[] => {
   if (!data) return [];
@@ -55,8 +56,9 @@ export default function ClientListScreen({
   const [error, setError] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
-  const [itemsPerPage, setItemsPerPage] = useState(10);
+  const [itemsPerPage, setItemsPerPage] = useState<number | 'ALL'>(10);
   const [failedLogos, setFailedLogos] = useState<Record<number, boolean>>({});
+  const [migrationModalOpen, setMigrationModalOpen] = useState(false);
 
   // Sort state - default A to Z by Client Name
   const [sortField, setSortField] = useState<'clientName' | 'clientCode' | 'legalName'>('clientName');
@@ -119,11 +121,12 @@ export default function ClientListScreen({
 
   // Paginated clients
   const paginated = useMemo(() => {
+    if (itemsPerPage === 'ALL') return filteredClients;
     const start = (currentPage - 1) * itemsPerPage;
     return filteredClients.slice(start, start + itemsPerPage);
   }, [filteredClients, currentPage, itemsPerPage]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredClients.length / itemsPerPage));
+  const totalPages = itemsPerPage === 'ALL' ? 1 : Math.max(1, Math.ceil(filteredClients.length / itemsPerPage));
 
   // Pagination calculation
   const pageNumbers = useMemo(() => {
@@ -142,8 +145,8 @@ export default function ClientListScreen({
     return pages;
   }, [totalPages, currentPage]);
 
-  const start = filteredClients.length === 0 ? 0 : (currentPage - 1) * itemsPerPage + 1;
-  const end = Math.min(currentPage * itemsPerPage, filteredClients.length);
+  const start = filteredClients.length === 0 ? 0 : itemsPerPage === 'ALL' ? 1 : (currentPage - 1) * itemsPerPage + 1;
+  const end = itemsPerPage === 'ALL' ? filteredClients.length : Math.min(currentPage * itemsPerPage, filteredClients.length);
   const total = filteredClients.length;
 
   return (
@@ -171,6 +174,14 @@ export default function ClientListScreen({
         >
           <RefreshCw size={15} className={loading ? 'animate-spin' : ''} />
         </button>
+        {/* <button
+          onClick={() => setMigrationModalOpen(true)}
+          className="flex items-center gap-1.5 px-3.5 h-10 border border-blue-200 dark:border-blue-800/80 bg-blue-50/70 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-900/40 text-blue-700 dark:text-blue-300 rounded-xl text-xs font-bold transition-all shadow-sm shrink-0"
+          title="Convert Old ERP Excel/CSV into 25-column template"
+        >
+          <ArrowRightLeft size={14} />
+          <span>Old ERP Migration</span>
+        </button> */}
       </div>
 
       {/* Table Section */}
@@ -193,7 +204,7 @@ export default function ClientListScreen({
           </div>
         ) : paginated.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-24 text-slate-400 px-4">
-            <FolderOpen size={44} className="text-slate-300 dark:text-slate-750 mb-3" />
+            <FolderOpen size={44} className="text-slate-300 dark:text-slate-700 mb-3" />
             <p className="text-sm font-medium">No clients found</p>
             <p className="text-xs text-slate-500 mt-1">Try relaxing your search terms above.</p>
           </div>
@@ -201,7 +212,7 @@ export default function ClientListScreen({
           <div className="flex-1 overflow-auto scrollbar-thin">
             <table className="w-full text-left border-collapse table-fixed min-w-[700px]">
               <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-950">
-                <tr className="border-b border-slate-150 dark:border-slate-800/80">
+                <tr className="border-b border-slate-200 dark:border-slate-800/80">
                   <th className="w-16 py-3 px-4 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 select-none text-center">S.No</th>
                   <th className="w-24 py-3 px-4 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 select-none">Logo</th>
                   <th 
@@ -246,9 +257,9 @@ export default function ClientListScreen({
                   <th className="w-28 py-3 px-4 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 text-center select-none">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-150 dark:divide-slate-800/80">
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800/80">
                 {paginated.map((client, index) => {
-                  const serialNumber = (currentPage - 1) * itemsPerPage + index + 1;
+                  const serialNumber = itemsPerPage === 'ALL' ? index + 1 : (currentPage - 1) * itemsPerPage + index + 1;
                   return (
                     <tr
                       key={client.id}
@@ -301,7 +312,7 @@ export default function ClientListScreen({
 
         {/* Footer pagination info */}
         {!loading && filteredClients.length > 0 && (
-          <div className="shrink-0 flex flex-col sm:flex-row items-center justify-between gap-3 px-4 py-3 border-t border-slate-250 dark:border-slate-700/60 bg-slate-50/60 dark:bg-slate-800/30">
+          <div className="shrink-0 flex flex-col sm:flex-row items-center justify-between gap-3 px-4 py-3 border-t border-slate-200 dark:border-slate-700/60 bg-slate-50/60 dark:bg-slate-800/30">
             <div className="flex items-center gap-3">
               <span className="text-xs text-black dark:text-slate-400 tabular-nums">
                 Showing {start}–{end} of {total} clients
@@ -311,7 +322,8 @@ export default function ClientListScreen({
                 <select
                   value={itemsPerPage}
                   onChange={(e) => {
-                    setItemsPerPage(Number(e.target.value));
+                    const val = e.target.value;
+                    setItemsPerPage(val === 'ALL' ? 'ALL' : Number(val));
                     setCurrentPage(1);
                   }}
                   className="h-7 px-2 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 text-black dark:text-slate-300"
@@ -358,6 +370,11 @@ export default function ClientListScreen({
           </div>
         )}
       </div>
+      <ClientShareMigrationModal
+        open={migrationModalOpen}
+        onClose={() => setMigrationModalOpen(false)}
+        onSuccess={fetchClients}
+      />
     </div>
   );
 }

@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { SearchSelect } from './ProductSidebar';
 import axiosInstance from '@/lib/axios';
+import { logProductApiCurl, logProductApiResponse, logProductApiError } from '../ProductCreateScreen';
 import { toast } from 'sonner';
 
 type Tab = 'general' | 'inventory' | 'shipping' | 'linked' | 'attributes' | 'combo' | 'alternate' | 'advanced';
@@ -21,7 +22,7 @@ const TABS: { id: Tab; label: string; icon: React.ReactNode; desc: string }[] = 
   { id: 'advanced', label: 'Advanced', icon: <Settings2 size={15} />, desc: 'Notes & order' },
 ];
 
-function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
+function Field({ label, hint, children }: { label: React.ReactNode; hint?: string; children: React.ReactNode }) {
   return (
     <div className="grid grid-cols-[180px_1fr] gap-x-6 gap-y-1 items-start py-2 border-b border-slate-300 dark:border-slate-700 last:border-b-0">
       <div className="pt-1.5">
@@ -37,7 +38,7 @@ function StyledInput(props: React.InputHTMLAttributes<HTMLInputElement>) {
   return (
     <input
       {...props}
-      className={`w-full h-9 px-3 text-sm bg-white dark:bg-slate-950 border border-slate-400 dark:border-slate-650 rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--primary)] text-slate-955 dark:text-white font-medium placeholder:text-slate-500 ${props.className ?? ''}`}
+      className={`w-full h-9 px-3 text-sm bg-white dark:bg-slate-950 border border-slate-400 dark:border-slate-600 rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--primary)] text-slate-950 dark:text-white font-medium placeholder:text-slate-500 ${props.className ?? ''}`}
     />
   );
 }
@@ -47,7 +48,7 @@ function StyledSelect({ children, ...props }: React.SelectHTMLAttributes<HTMLSel
     <div className="relative">
       <select
         {...props}
-        className="w-full h-9 px-3 pr-8 text-sm bg-white dark:bg-slate-950 border border-slate-400 dark:border-slate-650 rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--primary)] text-slate-955 dark:text-white font-medium appearance-none"
+        className="w-full h-9 px-3 pr-8 text-sm bg-white dark:bg-slate-950 border border-slate-400 dark:border-slate-600 rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--primary)] text-slate-950 dark:text-white font-medium appearance-none"
       >
         {children}
       </select>
@@ -68,6 +69,7 @@ export interface ProductDataState {
   modelNumber: string;
   selectedHsn: string;
   eanCode: string;
+  countryOfOrigin: string;
   // Inventory
   sku: string;
   manageStock: boolean;
@@ -127,6 +129,7 @@ export const defaultProductDataState: ProductDataState = {
   modelNumber: '',
   selectedHsn: '',
   eanCode: '',
+  countryOfOrigin: '',
   sku: '',
   manageStock: false,
   stockQty: '',
@@ -139,7 +142,7 @@ export const defaultProductDataState: ProductDataState = {
   width: '',
   height: '',
   shippingClass: '',
-  preferredShipmentMode: '',
+  preferredShipmentMode: 'DP',
   upsells: '',
   crossSells: '',
   variant: '',
@@ -301,10 +304,16 @@ export default function ProductDataTabs({ data, onChange, hideLinkedProducts, pr
       };
 
       if (editingSkuId) {
-        await axiosInstance.put(`/prod/sku/${editingSkuId}`, payload);
+        const skuUrl = `/prod/sku/${editingSkuId}`;
+        logProductApiCurl('PUT', skuUrl, payload, 'application/json');
+        const res = await axiosInstance.put(skuUrl, payload);
+        logProductApiResponse('PUT', skuUrl, res.status, res.data);
         toast.success('SKU updated successfully');
       } else {
-        await axiosInstance.post('/prod/sku', payload);
+        const skuUrl = '/prod/sku';
+        logProductApiCurl('POST', skuUrl, payload, 'application/json');
+        const res = await axiosInstance.post(skuUrl, payload);
+        logProductApiResponse('POST', skuUrl, res.status, res.data);
         toast.success('SKU added successfully');
       }
 
@@ -855,7 +864,7 @@ export default function ProductDataTabs({ data, onChange, hideLinkedProducts, pr
     set('comboProducts', data.comboProducts.map((c) => c.componentProductId === id ? { ...c, quantity: qty } : c));
   };
 
-  const inputCls = 'w-full h-9 px-3 text-sm bg-white dark:bg-slate-955 border border-slate-400 dark:border-slate-655 rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--primary)] text-slate-955 dark:text-white font-medium placeholder:text-slate-500';
+  const inputCls = 'w-full h-9 px-3 text-sm bg-white dark:bg-slate-950 border border-slate-400 dark:border-slate-600 rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--primary)] text-slate-950 dark:text-white font-medium placeholder:text-slate-500';
   const toggleCls = (active: boolean) => `relative inline-flex h-5 w-9 items-center rounded-full transition-colors cursor-pointer ${active ? 'bg-[var(--primary)]' : 'bg-slate-400 dark:bg-slate-600'}`;
 
   return (
@@ -867,7 +876,7 @@ export default function ProductDataTabs({ data, onChange, hideLinkedProducts, pr
           <select
             value={data.productType}
             onChange={(e) => set('productType', e.target.value as 'simple' | 'grouped')}
-            className="h-8 pl-3 pr-8 text-sm bg-white dark:bg-slate-955 border border-slate-400 dark:border-slate-655 rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--primary)] text-slate-955 dark:text-white font-medium appearance-none"
+            className="h-8 pl-3 pr-8 text-sm bg-white dark:bg-slate-950 border border-slate-400 dark:border-slate-600 rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--primary)] text-slate-950 dark:text-white font-medium appearance-none"
           >
             <option value="simple">Single product</option>
             <option value="grouped">Combo product</option>
@@ -969,6 +978,9 @@ export default function ProductDataTabs({ data, onChange, hideLinkedProducts, pr
               <Field label="EAN Code" hint="Barcode identifier">
                 <StyledInput placeholder="e.g. TESTEANCODE113" value={data.eanCode} onChange={(e) => set('eanCode', e.target.value)} />
               </Field>
+              <Field label="Country of Origin" hint="Country where product is manufactured">
+                <StyledInput placeholder="e.g. India" value={data.countryOfOrigin} onChange={(e) => set('countryOfOrigin', e.target.value)} />
+              </Field>
             </div>
           )}
 
@@ -980,7 +992,7 @@ export default function ProductDataTabs({ data, onChange, hideLinkedProducts, pr
               </Field>
 
               {productId && (
-                <div className="mt-8 border-t border-slate-350 dark:border-slate-700/60 pt-6">
+                <div className="mt-8 border-t border-slate-300 dark:border-slate-700/60 pt-6">
                   <div className="flex justify-between items-center mb-4">
                     <div>
                       <h4 className="text-sm font-semibold text-slate-900 dark:text-slate-100">Product Stock Keeping Units (SKUs)</h4>
@@ -1008,18 +1020,18 @@ export default function ProductDataTabs({ data, onChange, hideLinkedProducts, pr
                     <div className="py-8 text-center text-xs text-slate-500">Loading SKUs...</div>
                   ) : skus.length === 0 ? (
                     <div className="py-6 text-center border border-dashed border-slate-300 dark:border-slate-800 rounded-xl">
-                      <p className="text-xs text-slate-500 dark:text-slate-450">No additional SKUs created yet.</p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">No additional SKUs created yet.</p>
                     </div>
                   ) : (
                     <div className="overflow-x-auto border border-slate-300 dark:border-slate-800 rounded-xl">
-                      <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-850">
+                      <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-800">
                         <thead className="bg-slate-50 dark:bg-slate-900/50">
                           <tr>
-                            <th className="px-4 py-2 text-left text-[10px] font-bold text-slate-450 dark:text-slate-400 uppercase tracking-wider">SKU Code</th>
-                            <th className="px-4 py-2 text-left text-[10px] font-bold text-slate-450 dark:text-slate-400 uppercase tracking-wider">Price</th>
-                            <th className="px-4 py-2 text-left text-[10px] font-bold text-slate-450 dark:text-slate-400 uppercase tracking-wider">Attributes</th>
-                            <th className="px-4 py-2 text-left text-[10px] font-bold text-slate-450 dark:text-slate-400 uppercase tracking-wider">Status</th>
-                            <th className="px-4 py-2 text-right text-[10px] font-bold text-slate-450 dark:text-slate-400 uppercase tracking-wider">Actions</th>
+                            <th className="px-4 py-2 text-left text-[10px] font-bold text-slate-400 dark:text-slate-400 uppercase tracking-wider">SKU Code</th>
+                            <th className="px-4 py-2 text-left text-[10px] font-bold text-slate-400 dark:text-slate-400 uppercase tracking-wider">Price</th>
+                            <th className="px-4 py-2 text-left text-[10px] font-bold text-slate-400 dark:text-slate-400 uppercase tracking-wider">Attributes</th>
+                            <th className="px-4 py-2 text-left text-[10px] font-bold text-slate-400 dark:text-slate-400 uppercase tracking-wider">Status</th>
+                            <th className="px-4 py-2 text-right text-[10px] font-bold text-slate-400 dark:text-slate-400 uppercase tracking-wider">Actions</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-200 dark:divide-slate-800 bg-white dark:bg-slate-950">
@@ -1027,7 +1039,7 @@ export default function ProductDataTabs({ data, onChange, hideLinkedProducts, pr
                             const isPrimary = skuItem.skuCode === data.sku || skuItem.isDefault;
                             return (
                               <tr key={skuItem.skuId} className="hover:bg-slate-50/50 dark:hover:bg-slate-900/10">
-                                <td className="px-4 py-2.5 text-xs font-mono font-bold text-slate-800 dark:text-slate-250">
+                                <td className="px-4 py-2.5 text-xs font-mono font-bold text-slate-800 dark:text-slate-200">
                                   {skuItem.skuCode}
                                 </td>
                                 <td className="px-4 py-2.5 text-xs text-slate-700 dark:text-slate-300 font-semibold">
@@ -1037,7 +1049,7 @@ export default function ProductDataTabs({ data, onChange, hideLinkedProducts, pr
                                   <div className="flex gap-1.5 flex-wrap">
                                     {skuItem.attributes && Object.entries(skuItem.attributes).map(([k, v]) => (
                                       v ? (
-                                        <span key={k} className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-[10px] font-medium text-slate-650 dark:text-slate-400">
+                                        <span key={k} className="px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-[10px] font-medium text-slate-600 dark:text-slate-400">
                                           {k}: <strong className="text-slate-800 dark:text-slate-200">{String(v)}</strong>
                                         </span>
                                       ) : null
@@ -1050,7 +1062,7 @@ export default function ProductDataTabs({ data, onChange, hideLinkedProducts, pr
                                       Default / Primary
                                     </span>
                                   ) : (
-                                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-slate-100 dark:bg-slate-900 text-slate-550 dark:text-slate-400">
+                                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-slate-100 dark:bg-slate-900 text-slate-500 dark:text-slate-400">
                                       Additional
                                     </span>
                                   )}
@@ -1102,9 +1114,8 @@ export default function ProductDataTabs({ data, onChange, hideLinkedProducts, pr
                   <StyledInput type="number" step="0.1" placeholder="Height" value={data.height} onChange={(e) => set('height', e.target.value)} />
                 </div>
               </Field>
-              <Field label="Preferred Shipment Mode">
-                <StyledSelect value={data.preferredShipmentMode} onChange={(e) => set('preferredShipmentMode', e.target.value)}>
-                  <option value="">Select</option>
+              <Field label={<span className="flex items-center gap-1">Preferred Shipment Mode <span className="text-red-500 font-bold">*</span></span>}>
+                <StyledSelect value={data.preferredShipmentMode || 'DP'} onChange={(e) => set('preferredShipmentMode', e.target.value)}>
                   {shipmentModes.map((sm) => (
                     <option key={sm.modeCode} value={sm.modeCode}>
                       {sm.displayName}
@@ -1266,11 +1277,11 @@ export default function ProductDataTabs({ data, onChange, hideLinkedProducts, pr
           {activeTab === 'alternate' && (
             <div>
               {!productId ? (
-                <div className="text-center py-10 px-4 bg-slate-50 dark:bg-slate-800/10 border border-dashed border-slate-200 dark:border-slate-850 rounded-xl">
-                  <p className="text-sm font-semibold text-slate-650 dark:text-slate-300">
+                <div className="text-center py-10 px-4 bg-slate-50 dark:bg-slate-800/10 border border-dashed border-slate-200 dark:border-slate-800 rounded-xl">
+                  <p className="text-sm font-semibold text-slate-600 dark:text-slate-300">
                     Alternate products can only be configured after the product has been created.
                   </p>
-                  <p className="text-xs text-slate-500 dark:text-slate-455 mt-1">
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                     Please publish/save the product first.
                   </p>
                 </div>
@@ -1297,7 +1308,7 @@ export default function ProductDataTabs({ data, onChange, hideLinkedProducts, pr
                       No alternate products added yet. Click "Add Alternate Product" to configure.
                     </div>
                   ) : (
-                    <div className="overflow-x-auto border border-slate-200 dark:border-slate-750 rounded-xl">
+                    <div className="overflow-x-auto border border-slate-200 dark:border-slate-700 rounded-xl">
                       <table className="min-w-full divide-y divide-slate-200 dark:divide-slate-800">
                         <thead className="bg-slate-50 dark:bg-slate-900/50">
                           <tr>
@@ -1313,7 +1324,7 @@ export default function ProductDataTabs({ data, onChange, hideLinkedProducts, pr
                             const name = availableProducts.find((p) => p.id === alt.alternateProductId)?.name || `Product #${alt.alternateProductId}`;
                             return (
                               <tr key={alt.alternateId} className="hover:bg-slate-50/50 dark:hover:bg-slate-900/10">
-                                <td className="px-4 py-3 text-xs font-mono font-bold text-slate-650 dark:text-slate-350">
+                                <td className="px-4 py-3 text-xs font-mono font-bold text-slate-600 dark:text-slate-300">
                                   #{alt.alternateProductId}
                                 </td>
                                 <td className="px-4 py-3 text-xs font-semibold text-slate-800 dark:text-slate-200">
@@ -1323,7 +1334,7 @@ export default function ProductDataTabs({ data, onChange, hideLinkedProducts, pr
                                   {alt.priority}
                                 </td>
                                 <td className="px-4 py-3 text-xs text-center">
-                                  <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-850 p-0.5 bg-slate-50 dark:bg-slate-900/50">
+                                  <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-800 p-0.5 bg-slate-50 dark:bg-slate-900/50">
                                     <button
                                       type="button"
                                       disabled={idx === 0}
@@ -1333,7 +1344,7 @@ export default function ProductDataTabs({ data, onChange, hideLinkedProducts, pr
                                     >
                                       <ArrowUp size={14} />
                                     </button>
-                                    <div className="w-px bg-slate-200 dark:bg-slate-850 mx-0.5" />
+                                    <div className="w-px bg-slate-200 dark:bg-slate-800 mx-0.5" />
                                     <button
                                       type="button"
                                       disabled={idx === alternates.length - 1}

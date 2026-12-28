@@ -4,6 +4,7 @@ import { X, ChevronRight, ChevronLeft, Check, Truck, Building2, Settings2, Shiel
 import axiosInstance from '@/lib/axios';
 import { toast } from 'sonner';
 import { CourierPartner, CourierFormData } from '@/types/courier';
+import MediaImageUpload from '@/app/admin/components/MediaImageUpload';
 
 interface CourierWizardModalProps {
   isOpen: boolean;
@@ -25,6 +26,7 @@ const INITIAL_FORM: CourierFormData = {
   trackingUrlTemplate: '',
   originCityCode: '',
   originBranchCode: '',
+  barcodeFormat: 'CODE_39',
   emailId: '',
   ccEmailIds: '',
   logoUrl: '',
@@ -53,8 +55,10 @@ export default function CourierWizardModal({
   const [currentStep, setCurrentStep] = useState<number>(1);
   const [formData, setFormData] = useState<CourierFormData>(INITIAL_FORM);
   const [submitting, setSubmitting] = useState<boolean>(false);
+  const [backendErrors, setBackendErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
+    setBackendErrors({});
     if (courierToEdit) {
       setFormData({
         courierCode: courierToEdit.courierCode || '',
@@ -69,6 +73,7 @@ export default function CourierWizardModal({
         trackingUrlTemplate: courierToEdit.trackingUrlTemplate || '',
         originCityCode: courierToEdit.originCityCode || '',
         originBranchCode: courierToEdit.originBranchCode || '',
+        barcodeFormat: courierToEdit.barcodeFormat || 'CODE_39',
         emailId: courierToEdit.emailId || '',
         ccEmailIds: courierToEdit.ccEmailIds || '',
         logoUrl: courierToEdit.logoUrl || '',
@@ -85,7 +90,7 @@ export default function CourierWizardModal({
         abwChargeWaiveOff: courierToEdit.abwChargeWaiveOff ?? false,
         hasPreAllottedAwb: courierToEdit.hasPreAllottedAwb ?? false,
         isEnablePreOrder: courierToEdit.isEnablePreOrder ?? false,
-        attributes: courierToEdit.attributes || '',
+        attributes: courierToEdit.attributes || {},
       });
     } else {
       setFormData(INITIAL_FORM);
@@ -111,8 +116,16 @@ export default function CourierWizardModal({
         toast.error('Courier Code is required');
         return false;
       }
+      if (formData.courierCode.trim().length > 50) {
+        toast.error('Courier Code cannot exceed 50 characters');
+        return false;
+      }
       if (!formData.courierName.trim()) {
         toast.error('Courier Name is required');
+        return false;
+      }
+      if (formData.courierName.trim().length > 100) {
+        toast.error('Courier Name cannot exceed 100 characters');
         return false;
       }
     }
@@ -136,31 +149,113 @@ export default function CourierWizardModal({
     }
 
     setSubmitting(true);
+    setBackendErrors({});
     const toastId = toast.loading(courierToEdit ? 'Updating Courier Partner...' : 'Creating Courier Partner...');
+
+    let parsedAttributes: any = {};
+    if (formData.attributes) {
+      if (typeof formData.attributes === 'object') {
+        parsedAttributes = formData.attributes;
+      } else if (typeof formData.attributes === 'string') {
+        try {
+          parsedAttributes = JSON.parse(formData.attributes);
+        } catch {
+          parsedAttributes = {};
+        }
+      }
+    }
 
     const payload = {
       ...formData,
+      barcodeFormat: formData.barcodeFormat || 'CODE_39',
+      courierPan: formData.courierPan?.trim() || null,
+      websiteAddress: formData.websiteAddress?.trim() || null,
+      trackingUrlTemplate: formData.trackingUrlTemplate?.trim() || null,
+      originCityCode: formData.originCityCode?.trim() || null,
+      originBranchCode: formData.originBranchCode?.trim() || null,
+      vendorNo: formData.vendorNo?.trim() || null,
+      description: formData.description?.trim() || null,
+      emailId: formData.emailId?.trim() || null,
+      ccEmailIds: formData.ccEmailIds?.trim() || null,
+      logoUrl: formData.logoUrl?.trim() || null,
+      remarks: formData.remarks?.trim() || null,
+      courierSinceDate: formData.courierSinceDate || null,
       liabilityLimitAmt: Number(formData.liabilityLimitAmt) || 0,
       fscPercentage: Number(formData.fscPercentage) || 0,
       abwChargeAmount: Number(formData.abwChargeAmount) || 0,
       dimWeightFactor: Number(formData.dimWeightFactor) || 0,
       thresholdQuantity: Number(formData.thresholdQuantity) || 0,
+      attributes: parsedAttributes,
     };
 
+    const method = courierToEdit ? 'PUT' : 'POST';
+    const url = courierToEdit ? `/courier/${courierToEdit.id}` : '/courier';
+
+    console.group(`[Courier Partner ${courierToEdit ? 'Edit' : 'Create'}] ${courierToEdit?.courierName || formData.courierName}`);
+    console.log('Method:', method);
+    console.log('URL:', url);
+    console.log('Request Payload:', payload);
+    console.groupEnd();
+
     try {
+      let response;
       if (courierToEdit) {
-        await axiosInstance.put(`/courier/${courierToEdit.id}`, payload);
+        response = await axiosInstance.put(`/courier/${courierToEdit.id}`, payload);
         toast.success('Courier Partner updated successfully!', { id: toastId });
       } else {
-        await axiosInstance.post('/courier', payload);
+        response = await axiosInstance.post('/courier', payload);
         toast.success('Courier Partner created successfully!', { id: toastId });
       }
+      console.log(`[Courier Partner ${courierToEdit ? 'Edit' : 'Create'} Response - Success]:`, response?.data);
       onSuccess();
       onClose();
     } catch (err: any) {
-      console.error('Failed to save courier:', err);
-      const errMsg = err.response?.data?.message || 'Failed to save courier partner details.';
-      toast.error(errMsg, { id: toastId });
+      console.group(`[Courier Partner ${courierToEdit ? 'Edit' : 'Create'} Response - Error]`);
+      console.error('Status:', err.response?.status);
+      console.error('Data:', err.response?.data);
+      console.error('Full Error:', err);
+      console.groupEnd();
+
+      const resData = err.response?.data;
+      let errMsg = resData?.message || 'Failed to save courier partner details.';
+
+      if (resData?.errors && typeof resData.errors === 'object') {
+        const errorEntries = Object.entries(resData.errors);
+        if (errorEntries.length > 0) {
+          errMsg = `${errMsg}: ${errorEntries.map(([_, msg]) => msg).join(', ')}`;
+          setBackendErrors(resData.errors as Record<string, string>);
+
+          const step1Fields = [
+            'courierCode',
+            'courierName',
+            'description',
+            'vendorNo',
+            'businessName',
+            'websiteAddress',
+            'courierSinceDate',
+            'courierPan',
+          ];
+          const step2Fields = [
+            'trackingUrlTemplate',
+            'originCityCode',
+            'originBranchCode',
+            'barcodeFormat',
+            'emailId',
+            'ccEmailIds',
+            'logoUrl',
+          ];
+
+          if (errorEntries.some(([k]) => step2Fields.includes(k))) {
+            setCurrentStep(2);
+          } else if (errorEntries.some(([k]) => step1Fields.includes(k))) {
+            setCurrentStep(1);
+          } else {
+            setCurrentStep(3);
+          }
+        }
+      }
+
+      toast.error(errMsg, { id: toastId, duration: 6000 });
     } finally {
       setSubmitting(false);
     }
@@ -457,6 +552,22 @@ export default function CourierWizardModal({
                   />
                 </div>
 
+                {/* Barcode Format */}
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                    Barcode Format
+                  </label>
+                  <select
+                    value={formData.barcodeFormat}
+                    onChange={(e) => handleInputChange('barcodeFormat', e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold font-mono text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[var(--primary)] cursor-pointer"
+                  >
+                    <option value="CODE_39">CODE_39</option>
+                    <option value="CODE_128">CODE_128</option>
+                  </select>
+                  <p className="text-[10px] text-slate-400 mt-1">Select symbology for shipping label barcodes</p>
+                </div>
+
                 {/* Email ID */}
                 <div>
                   <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
@@ -479,38 +590,70 @@ export default function CourierWizardModal({
                   <input
                     type="text"
                     value={formData.ccEmailIds}
-                    onChange={(e) => handleInputChange('ccEmailIds', e.target.value)}
+                    onChange={(e) => {
+                      handleInputChange('ccEmailIds', e.target.value);
+                      if (backendErrors['ccEmailIds']) {
+                        setBackendErrors((prev) => {
+                          const next = { ...prev };
+                          delete next['ccEmailIds'];
+                          return next;
+                        });
+                      }
+                    }}
                     placeholder="orders@lakee.com, support@lakee.com"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[var(--primary)]"
+                    className={`w-full px-3.5 py-2.5 rounded-xl border text-xs font-medium focus:outline-none focus:ring-2 ${
+                      backendErrors['ccEmailIds']
+                        ? 'border-red-400 dark:border-red-500 bg-red-50/20 text-red-900 dark:text-red-200 focus:ring-red-500'
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 focus:ring-[var(--primary)]'
+                    }`}
                   />
+                  {backendErrors['ccEmailIds'] && (
+                    <div className="flex items-center justify-between mt-1 text-[11px] text-red-500 font-semibold">
+                      <span>{backendErrors['ccEmailIds']}</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const emails = formData.ccEmailIds
+                            .split(',')
+                            .map((e) => e.trim())
+                            .filter(Boolean);
+                          let valid = '';
+                          for (const email of emails) {
+                            if ((valid ? valid + ',' + email : email).length <= 255) {
+                              valid = valid ? valid + ',' + email : email;
+                            }
+                          }
+                          handleInputChange('ccEmailIds', valid);
+                          setBackendErrors((prev) => {
+                            const next = { ...prev };
+                            delete next['ccEmailIds'];
+                            return next;
+                          });
+                        }}
+                        className="text-[10px] text-blue-600 dark:text-blue-400 underline hover:font-bold cursor-pointer"
+                      >
+                        Auto-trim to 255 chars
+                      </button>
+                    </div>
+                  )}
                   <p className="text-[10px] text-slate-400 mt-1">Comma-separated email list</p>
                 </div>
 
-                {/* Logo URL */}
+                {/* Courier Logo Upload via Media API */}
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                    Courier Logo URL
-                  </label>
-                  <div className="flex items-center gap-3">
-                    <input
-                      type="url"
-                      value={formData.logoUrl}
-                      onChange={(e) => handleInputChange('logoUrl', e.target.value)}
-                      placeholder="https://logo.url/logo.png"
-                      className="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-medium text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-[var(--primary)]"
-                    />
-                    {formData.logoUrl && (
-                      <div className="w-10 h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 p-1 flex items-center justify-center flex-shrink-0 overflow-hidden">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={formData.logoUrl}
-                          alt="Logo Preview"
-                          className="max-h-full max-w-full object-contain"
-                          onError={(e) => (e.currentTarget.style.display = 'none')}
-                        />
-                      </div>
-                    )}
-                  </div>
+                  <MediaImageUpload
+                    value={formData.logoUrl}
+                    onChange={(url) => handleInputChange('logoUrl', url)}
+                    label="Courier Partner Logo"
+                    helperText="Upload PNG, JPG, WEBP, SVG (stored via Media API)"
+                    folderPath="couriers"
+                    disabled={submitting}
+                  />
+                  {backendErrors.logoUrl && (
+                    <p className="text-[11px] font-semibold text-rose-500 mt-1 flex items-center gap-1">
+                      <span>•</span> {backendErrors.logoUrl}
+                    </p>
+                  )}
                 </div>
               </div>
             </div>

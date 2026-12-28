@@ -5,7 +5,6 @@ import {
   Building2, Layers, Truck, ShieldAlert, ShieldCheck, Search, Loader2, 
   ChevronRight, ArrowLeft, RefreshCw, AlertCircle, CheckCircle2, Package, PackageX, Filter, Tag, CheckSquare, Square, X, Folder, FolderOpen
 } from 'lucide-react';
-import AdminLayout from '@/app/admin/components/AdminLayout';
 import axiosInstance from '@/lib/axios';
 import { toast } from 'sonner';
 
@@ -933,13 +932,7 @@ export default function CourierExclusionsClient() {
     products.length > 0 && products.every((p) => selectedProductIds.includes(p.id));
 
   return (
-    <AdminLayout
-      fullWidth={true}
-      pageTitle="Client & Product Courier Blocklists"
-      pageSubtitle="Courier Partners > Exclusions Engine"
-      pageIcon={<ShieldAlert className="h-5 w-5 text-amber-500" />}
-    >
-      <div className="space-y-6 pb-12">
+    <div className="space-y-6 pb-12">
         {/* Tab Navigation & Inline Action */}
         <div className="border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4 pb-1">
           <div className="flex items-center gap-2">
@@ -1705,6 +1698,5 @@ export default function CourierExclusionsClient() {
         )}
 
       </div>
-    </AdminLayout>
   );
 }

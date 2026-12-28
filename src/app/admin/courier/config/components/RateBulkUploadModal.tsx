@@ -1,6 +1,6 @@
 'use client';
-import React, { useState } from 'react';
-import { X, Upload, Download, FileSpreadsheet, Loader2 } from 'lucide-react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
+import { X, Upload, Download, FileSpreadsheet, Loader2, CheckCircle2, RefreshCw } from 'lucide-react';
 import axiosInstance from '@/lib/axios';
 import { toast } from 'sonner';
 import { CourierPartner } from '@/types/courier';
@@ -32,6 +32,34 @@ export default function RateBulkUploadModal({
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [parsing, setParsing] = useState<boolean>(false);
   const [uploading, setUploading] = useState<boolean>(false);
+  const [dragActive, setDragActive] = useState<boolean>(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Form Reset / Refresh Handler
+  const resetForm = useCallback(() => {
+    setUploadMode('UPSERT');
+    setParsedData([]);
+    setFileName('');
+    setSelectedFile(null);
+    setParsing(false);
+    setUploading(false);
+    setDragActive(false);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  }, []);
+
+  // Automatically refresh/reset the form every time the modal is opened
+  useEffect(() => {
+    if (isOpen) {
+      resetForm();
+    }
+  }, [isOpen, resetForm]);
+
+  const handleClose = () => {
+    resetForm();
+    onClose();
+  };
 
   if (!isOpen) return null;
 
@@ -145,10 +173,34 @@ export default function RateBulkUploadModal({
     }
   };
 
-  // Handle File Selection
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  // Drag and drop event handlers
+  const handleDrag = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.type === 'dragenter' || e.type === 'dragover') {
+      setDragActive(true);
+    } else if (e.type === 'dragleave') {
+      setDragActive(false);
+    }
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDragActive(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) {
+      processFile(file);
+    }
+  };
+
+  // Process File (both file selection and drag & drop)
+  const processFile = async (file: File) => {
+    const extension = file.name.split('.').pop()?.toLowerCase();
+    if (!['xlsx', 'xls', 'csv'].includes(extension || '')) {
+      toast.error('Invalid file type. Please upload an Excel (.xlsx, .xls) or CSV file.');
+      return;
+    }
 
     setSelectedFile(file);
     setFileName(file.name);
@@ -197,6 +249,17 @@ export default function RateBulkUploadModal({
     }
   };
 
+  // Handle File Input Selection
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      processFile(file);
+    }
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
+
   // Submit Bulk Upload API Call: POST /courier/rates/upload?mode=OVERWRITE|UPSERT
   const handleUploadSubmit = async () => {
     if (!selectedFile) {
@@ -223,6 +286,7 @@ export default function RateBulkUploadModal({
 
       const msg = res.data?.message || `Rate card slabs uploaded successfully in ${uploadMode} mode`;
       toast.success(msg, { id: toastId });
+      resetForm();
       onSuccess();
       onClose();
     } catch (err: any) {
@@ -253,7 +317,8 @@ export default function RateBulkUploadModal({
             </div>
           </div>
           <button
-            onClick={onClose}
+            type="button"
+            onClick={handleClose}
             className="w-8 h-8 rounded-xl flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
           >
             <X size={18} />
@@ -331,24 +396,58 @@ export default function RateBulkUploadModal({
           </div>
 
           {/* File Upload Box */}
-          <div className="border-2 border-dashed border-slate-200 dark:border-slate-700 rounded-3xl p-6 text-center bg-slate-50/50 dark:bg-slate-900/50 hover:bg-slate-50 transition-colors">
-            <Upload size={32} className="mx-auto text-slate-400 mb-2" />
-            <p className="text-xs font-bold text-slate-700 dark:text-slate-300">
-              Drag & Drop Excel File here, or click to browse
+          <div
+            onDragEnter={handleDrag}
+            onDragLeave={handleDrag}
+            onDragOver={handleDrag}
+            onDrop={handleDrop}
+            onClick={() => fileInputRef.current?.click()}
+            className={`border-2 border-dashed rounded-3xl p-6 text-center transition-all cursor-pointer ${
+              dragActive
+                ? 'border-[var(--primary)] bg-[var(--primary-light-bg)] scale-[1.01]'
+                : selectedFile
+                ? 'border-emerald-500/80 bg-emerald-50/30 dark:bg-emerald-950/20'
+                : 'border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-900/50 hover:bg-slate-50 dark:hover:bg-slate-800/40 hover:border-slate-300 dark:hover:border-slate-600'
+            }`}
+          >
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".xlsx, .xls, .csv"
+              onChange={handleFileChange}
+              className="hidden"
+            />
+            <div className="w-12 h-12 rounded-2xl bg-emerald-100/70 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mx-auto mb-2">
+              <Upload size={24} className={dragActive ? 'animate-bounce' : ''} />
+            </div>
+            <p className="text-xs font-bold text-slate-700 dark:text-slate-200">
+              {dragActive ? (
+                <span className="text-[var(--primary)] font-extrabold">Drop your Excel file here...</span>
+              ) : selectedFile ? (
+                <span className="text-emerald-600 dark:text-emerald-400">{fileName}</span>
+              ) : (
+                <span>
+                  Drag & Drop Excel File here, or <span className="text-emerald-600 dark:text-emerald-400 underline">click to browse</span>
+                </span>
+              )}
             </p>
             <p className="text-[11px] text-slate-400 mt-1 mb-3">Supports .xlsx, .xls, and .csv files</p>
-            <label className="inline-flex items-center gap-2 px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold rounded-xl cursor-pointer shadow transition-colors">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                fileInputRef.current?.click();
+              }}
+              className="inline-flex items-center gap-2 px-4 py-2 bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold rounded-xl cursor-pointer shadow transition-colors"
+            >
               <FileSpreadsheet size={15} />
               Browse Excel File
-              <input
-                type="file"
-                accept=".xlsx, .xls, .csv"
-                onChange={handleFileChange}
-                className="hidden"
-              />
-            </label>
+            </button>
             {fileName && (
-              <p className="text-xs font-bold text-[var(--primary)] mt-3">Selected File: {fileName}</p>
+              <p className="text-xs font-bold text-emerald-600 dark:text-emerald-400 mt-3 flex items-center justify-center gap-1.5">
+                <CheckCircle2 size={14} />
+                Selected: {fileName}
+              </p>
             )}
           </div>
 
@@ -396,25 +495,41 @@ export default function RateBulkUploadModal({
         </div>
 
         {/* Footer */}
-        <div className="p-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50 flex items-center justify-end gap-3">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-2.5 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-          >
-            Cancel
-          </button>
+        <div className="p-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50 flex items-center justify-between gap-3">
+          <div>
+            {(selectedFile || parsedData.length > 0) && (
+              <button
+                type="button"
+                onClick={resetForm}
+                disabled={uploading}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors cursor-pointer"
+              >
+                <RefreshCw size={13} />
+                Reset Form
+              </button>
+            )}
+          </div>
 
-          <button
-            type="button"
-            onClick={handleUploadSubmit}
-            disabled={uploading || !selectedFile}
-            className="flex items-center gap-2 px-6 py-2.5 rounded-xl text-xs font-bold text-white shadow-md transition-all hover:opacity-95 disabled:opacity-50"
-            style={{ backgroundColor: 'var(--primary)' }}
-          >
-            {uploading ? <Loader2 size={15} className="animate-spin" /> : <Upload size={15} />}
-            {uploading ? 'Uploading...' : `Upload Rates (${parsedData.length > 0 ? parsedData.length : 'File'})`}
-          </button>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={handleClose}
+              className="px-4 py-2.5 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            >
+              Cancel
+            </button>
+
+            <button
+              type="button"
+              onClick={handleUploadSubmit}
+              disabled={uploading || !selectedFile}
+              className="flex items-center gap-2 px-6 py-2.5 rounded-xl text-xs font-bold text-white shadow-md transition-all hover:opacity-95 disabled:opacity-50"
+              style={{ backgroundColor: 'var(--primary)' }}
+            >
+              {uploading ? <Loader2 size={15} className="animate-spin" /> : <Upload size={15} />}
+              {uploading ? 'Uploading...' : `Upload Rates (${parsedData.length > 0 ? parsedData.length : 'File'})`}
+            </button>
+          </div>
         </div>
       </div>
     </div>

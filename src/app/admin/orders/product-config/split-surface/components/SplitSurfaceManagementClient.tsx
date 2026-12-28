@@ -1,6 +1,16 @@
 'use client';
-import React, { useState, useMemo, useEffect, useCallback } from 'react';
-import { Search, Filter, Download, Upload, RefreshCw, Package, AlertCircle, List, LayoutGrid } from 'lucide-react';
+import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
+import {
+  Search,
+  Filter,
+  Download,
+  Upload,
+  RefreshCw,
+  Package,
+  AlertCircle,
+  List,
+  LayoutGrid,
+} from 'lucide-react';
 import SplitSurfaceTable from './SplitSurfaceTable';
 import SplitSurfaceGrid from './SplitSurfaceGrid';
 import SplitSurfaceEditModal from './SplitSurfaceEditModal';
@@ -11,6 +21,7 @@ import SplitSurfaceExportModal from './SplitSurfaceExportModal';
 import EmptyState from '@/components/ui/EmptyState';
 import { Product, ProductImage } from '@/app/admin/products/list/data/mockProducts';
 import axiosInstance from '@/lib/axios';
+import { parseProductsNdjson } from '@/lib/productCatalogSearch';
 import { toast } from 'sonner';
 import { useRouter } from 'next/navigation';
 
@@ -72,7 +83,10 @@ interface ApiProduct {
 
 const getCategoryLeaf = (categoryPath?: string) => {
   if (!categoryPath) return '-';
-  const parts = categoryPath.split('>').map((part) => part.trim()).filter(Boolean);
+  const parts = categoryPath
+    .split('>')
+    .map((part) => part.trim())
+    .filter(Boolean);
   return parts[parts.length - 1] || categoryPath;
 };
 
@@ -100,10 +114,15 @@ const toProduct = (product: ApiProduct): Product => {
     productTypeName: product.productTypeName || '-',
     modelName: product.modelName || '-',
     modelNumber: product.modelNumber || '-',
-    taxSlab: product.taxPercentage !== null && product.taxPercentage !== undefined ? `${product.taxPercentage}%` : '-',
+    taxSlab:
+      product.taxPercentage !== null && product.taxPercentage !== undefined
+        ? `${product.taxPercentage}%`
+        : '-',
     status: product.status ? 'active' : 'inactive',
-    productStatusCode: product.productStatusCode || (product as any).product_status_code || 'TEMP_BLOCKED',
-    offlineStatusCode: product.offlineStatusCode || (product as any).offline_status_code || 'OFFLINE',
+    productStatusCode:
+      product.productStatusCode || (product as any).product_status_code || 'TEMP_BLOCKED',
+    offlineStatusCode:
+      product.offlineStatusCode || (product as any).offline_status_code || 'OFFLINE',
     defaultCourierPrice: product.defaultCourierPrice ?? 0,
     uom: '',
     hsnCode: product.hsnCode || '-',
@@ -111,7 +130,8 @@ const toProduct = (product: ApiProduct): Product => {
     mrp: Number(product.mrp ?? 0),
     stockQty: 0,
     shipMode: product.preferredShipmentMode || '-',
-    weight: product.weight !== null && product.weight !== undefined ? `${product.weight}` : undefined,
+    weight:
+      product.weight !== null && product.weight !== undefined ? `${product.weight}` : undefined,
     dimensions: length || width || height ? `${length}x${width}x${height}` : undefined,
     description: product.shortDescription,
     isCombo: Boolean(product.isCombo),
@@ -119,42 +139,66 @@ const toProduct = (product: ApiProduct): Product => {
     createdAt: product.createdAt || '',
     updatedAt: product.updatedAt || '',
     isSplit: Boolean(product.isSplit),
-    splitQuantity: product.splitQuantity !== null && product.splitQuantity !== undefined ? Number(product.splitQuantity) : null,
-    surfaceQuantity: product.surfaceQuantity !== null && product.surfaceQuantity !== undefined ? Number(product.surfaceQuantity) : 1,
+    splitQuantity:
+      product.splitQuantity !== null && product.splitQuantity !== undefined
+        ? Number(product.splitQuantity)
+        : null,
+    surfaceQuantity:
+      product.surfaceQuantity !== null && product.surfaceQuantity !== undefined
+        ? Number(product.surfaceQuantity)
+        : 1,
   };
 };
 
-const parseNdjson = (raw: string): any[] => {
-  const trimmed = raw.trim();
-  if (!trimmed) return [];
-  try {
-    const parsed = JSON.parse(trimmed);
-    return Array.isArray(parsed) ? parsed : [parsed];
-  } catch {
-    return trimmed
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .map((line) => JSON.parse(line));
-  }
-};
+const parseNdjson = (raw: unknown): any[] => parseProductsNdjson(raw);
 
-const fetchProductData = async (search: string, filters: SplitSurfaceFiltersState): Promise<ApiProduct[]> => {
+const isSkuLikeQuery = (value: string): boolean =>
+  /^[A-Z0-9-]+$/i.test(value) && value.includes('-');
+
+const applyClientFilters = (list: ApiProduct[], filters: SplitSurfaceFiltersState): ApiProduct[] =>
+  list.filter((p) => {
+    if (
+      filters.categoryCode &&
+      p.categoryPath &&
+      !p.categoryPath.toLowerCase().includes(filters.categoryCode.toLowerCase())
+    ) {
+      return false;
+    }
+    if (filters.brand && p.brandName !== filters.brand) return false;
+    if (filters.productType && p.productTypeName !== filters.productType) return false;
+    if (filters.isSplit !== '' && Boolean(p.isSplit) !== (filters.isSplit === 'true')) return false;
+    return true;
+  });
+
+const fetchProductData = async (
+  search: string,
+  filters: SplitSurfaceFiltersState,
+  signal?: AbortSignal
+): Promise<ApiProduct[]> => {
   const q = search.trim();
-  if (!q) {
+  const buildFilterParams = () => {
     const params = new URLSearchParams();
     if (filters.categoryCode) params.append('sku', filters.categoryCode);
     if (filters.brand) params.append('brand', filters.brand);
     if (filters.productType) params.append('productType', filters.productType);
     if (filters.isSplit !== '') params.append('isSplit', filters.isSplit);
+    return params;
+  };
 
+  if (!q) {
+    const params = buildFilterParams();
     const queryString = params.toString();
     const url = `/prod/products?${queryString ? `${queryString}&` : ''}_t=${Date.now()}`;
 
     const response = await axiosInstance.get<string>(url, {
-      headers: { Accept: 'application/x-ndjson', 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' },
+      headers: {
+        Accept: 'application/x-ndjson, application/json, */*',
+        'Cache-Control': 'no-cache',
+        Pragma: 'no-cache',
+      },
       responseType: 'text',
       transformResponse: [(data) => data],
+      signal,
     });
     return parseNdjson(response.data) as ApiProduct[];
   }
@@ -163,49 +207,110 @@ const fetchProductData = async (search: string, filters: SplitSurfaceFiltersStat
   let isBulkSkuSearch = false;
 
   if (q.includes(',') || q.includes(';') || q.includes('\n') || q.includes('\r')) {
-    skuParts = q.split(/[,\n\r;]+/).map(p => p.trim()).filter(Boolean);
+    skuParts = q
+      .split(/[,\n\r;]+/)
+      .map((p) => p.trim())
+      .filter(Boolean);
     isBulkSkuSearch = skuParts.length > 0;
   } else {
-    const spaceParts = q.split(/\s+/).map(p => p.trim()).filter(Boolean);
-    const isAllSkus = spaceParts.length > 1 && spaceParts.every(p => /^[A-Z0-9]+-[A-Z0-9]+-[A-Z0-9]+-[A-Z0-9]+$/i.test(p));
+    const spaceParts = q
+      .split(/\s+/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+    const isAllSkus =
+      spaceParts.length > 1 &&
+      spaceParts.every((p) => /^[A-Z0-9]+-[A-Z0-9]+-[A-Z0-9]+-[A-Z0-9]+$/i.test(p));
     if (isAllSkus) {
       skuParts = spaceParts;
       isBulkSkuSearch = true;
     }
   }
 
-  let responseData = '';
+  let rawList: ApiProduct[] = [];
   if (isBulkSkuSearch) {
-    const response = await axiosInstance.post<string>(
-      `/prod/products/by-skus?_t=${Date.now()}`,
-      { skus: skuParts },
-      {
-        headers: { Accept: 'application/x-ndjson', 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' },
-        responseType: 'text',
-        transformResponse: [(data) => data],
-      }
-    );
-    responseData = response.data;
+    try {
+      const response = await axiosInstance.post<string>(
+        `/prod/products/bulk?_t=${Date.now()}`,
+        skuParts,
+        {
+          headers: {
+            Accept: 'application/x-ndjson, application/json, */*',
+            'Content-Type': 'application/json',
+            'Cache-Control': 'no-cache',
+            Pragma: 'no-cache',
+          },
+          responseType: 'text',
+          transformResponse: [(data) => data],
+          signal,
+        }
+      );
+      rawList = parseNdjson(response.data) as ApiProduct[];
+    } catch (bulkErr: any) {
+      if (bulkErr?.code === 'ERR_CANCELED' || signal?.aborted) throw bulkErr;
+      const response = await axiosInstance.post<string>(
+        `/prod/products/by-skus?_t=${Date.now()}`,
+        { skus: skuParts },
+        {
+          headers: {
+            Accept: 'application/json, application/x-ndjson, */*',
+            'Cache-Control': 'no-cache',
+            Pragma: 'no-cache',
+          },
+          responseType: 'text',
+          transformResponse: [(data) => data],
+          signal,
+        }
+      );
+      rawList = parseNdjson(response.data) as ApiProduct[];
+    }
   } else {
-    const response = await axiosInstance.get<string>(
-      `/prod/products/search?q=${encodeURIComponent(q)}&_t=${Date.now()}`,
-      {
-        headers: { Accept: 'application/x-ndjson', 'Cache-Control': 'no-cache', 'Pragma': 'no-cache' },
-        responseType: 'text',
-        transformResponse: [(data) => data],
+    try {
+      const response = await axiosInstance.get<string>(
+        `/prod/products/search?q=${encodeURIComponent(q)}&_t=${Date.now()}`,
+        {
+          headers: {
+            Accept: 'application/json, application/x-ndjson, */*',
+            'Cache-Control': 'no-cache',
+            Pragma: 'no-cache',
+          },
+          responseType: 'text',
+          transformResponse: [(data) => data],
+          signal,
+        }
+      );
+      rawList = parseNdjson(response.data) as ApiProduct[];
+    } catch (searchErr: any) {
+      if (searchErr?.code === 'ERR_CANCELED' || signal?.aborted) throw searchErr;
+      const params = buildFilterParams();
+      if (isSkuLikeQuery(q)) {
+        if (!filters.categoryCode) {
+          params.append('sku', q);
+        }
+      } else {
+        params.append('name', q);
       }
-    );
-    responseData = response.data;
+      const fallbackRes = await axiosInstance.get<string>(
+        `/prod/products?${params.toString()}&_t=${Date.now()}`,
+        {
+          headers: {
+            Accept: 'application/x-ndjson, application/json, */*',
+            'Cache-Control': 'no-cache',
+            Pragma: 'no-cache',
+          },
+          responseType: 'text',
+          transformResponse: [(data) => data],
+          signal,
+        }
+      );
+      rawList = parseNdjson(fallbackRes.data) as ApiProduct[];
+      if (isSkuLikeQuery(q) && filters.categoryCode) {
+        const qLower = q.toLowerCase();
+        rawList = rawList.filter((p) => (p.defaultSku || '').toLowerCase().includes(qLower));
+      }
+    }
   }
 
-  const list = parseNdjson(responseData) as ApiProduct[];
-  return list.filter((p) => {
-    if (filters.categoryCode && p.categoryPath && !p.categoryPath.toLowerCase().includes(filters.categoryCode.toLowerCase())) return false;
-    if (filters.brand && p.brandName !== filters.brand) return false;
-    if (filters.productType && p.productTypeName !== filters.productType) return false;
-    if (filters.isSplit !== '' && Boolean(p.isSplit) !== (filters.isSplit === 'true')) return false;
-    return true;
-  });
+  return applyClientFilters(rawList, filters);
 };
 
 const initialFilters: SplitSurfaceFiltersState = {
@@ -256,7 +361,9 @@ export default function SplitSurfaceManagementClient() {
       const [brandsRes, typesRes, catsRes] = await Promise.allSettled([
         axiosInstance.get('/prod/brands', { headers: { Accept: 'application/x-ndjson' } }),
         axiosInstance.get('/prod/types', { headers: { Accept: 'application/x-ndjson' } }),
-        axiosInstance.get('/prod/categories/client/0/export', { headers: { Accept: 'application/x-ndjson' } }),
+        axiosInstance.get('/prod/categories/client/0/export', {
+          headers: { Accept: 'application/x-ndjson' },
+        }),
       ]);
 
       if (brandsRes.status === 'fulfilled') setBrands(parseNdjson(brandsRes.value.data));
@@ -290,25 +397,50 @@ export default function SplitSurfaceManagementClient() {
     loadFilterOptions();
   }, [loadFilterOptions]);
 
+  const abortRef = useRef<AbortController | null>(null);
+  const requestIdRef = useRef<number>(0);
+
   const loadProducts = useCallback(async () => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const reqId = ++requestIdRef.current;
+
     setLoading(true);
     setError(null);
     try {
-      const apiProducts = await fetchProductData(search, filters);
+      const apiProducts = await fetchProductData(search, filters, controller.signal);
+      if (reqId !== requestIdRef.current) return;
       const mapped = apiProducts.map(toProduct);
       setProducts(mapped);
     } catch (err: any) {
+      if (
+        err?.code === 'ERR_CANCELED' ||
+        controller.signal.aborted ||
+        reqId !== requestIdRef.current
+      ) {
+        return;
+      }
       console.error('Error fetching product list:', err);
       setError('Failed to load products. Please check server or retry.');
       toast.error('Failed to load products');
     } finally {
-      setLoading(false);
+      if (reqId === requestIdRef.current) {
+        setLoading(false);
+      }
     }
   }, [search, filters]);
 
   useEffect(() => {
-    loadProducts();
-  }, [loadProducts]);
+    const delay = search.trim() ? 300 : 0;
+    const timer = setTimeout(() => {
+      loadProducts();
+    }, delay);
+    return () => {
+      clearTimeout(timer);
+      abortRef.current?.abort();
+    };
+  }, [loadProducts, search]);
 
   const handleSort = (col: keyof Product) => {
     if (sortCol === col) {
@@ -362,7 +494,12 @@ export default function SplitSurfaceManagementClient() {
   };
 
   // On Save Success in Edit Modal -> update state locally immediately
-  const handleEditSuccess = (updatedFields: { id: string; isSplit: boolean; splitQuantity: number | null; surfaceQuantity: number }) => {
+  const handleEditSuccess = (updatedFields: {
+    id: string;
+    isSplit: boolean;
+    splitQuantity: number | null;
+    surfaceQuantity: number;
+  }) => {
     setProducts((prev) =>
       prev.map((p) => {
         if (p.id === updatedFields.id) {
@@ -384,7 +521,9 @@ export default function SplitSurfaceManagementClient() {
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
-            <h1 className="text-xl font-bold text-slate-900 dark:text-white">Split & Surface Config</h1>
+            <h1 className="text-xl font-bold text-slate-900 dark:text-white">
+              Split & Surface Config
+            </h1>
             <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300">
               Product Configuration
             </span>
@@ -428,7 +567,10 @@ export default function SplitSurfaceManagementClient() {
         <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
           {/* Search Input */}
           <div className="relative flex-1 w-full">
-            <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+            <Search
+              size={16}
+              className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400"
+            />
             <input
               type="text"
               placeholder="Search by SKU, Product Name, or comma-separated SKUs..."
@@ -516,7 +658,9 @@ export default function SplitSurfaceManagementClient() {
       {loading ? (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/60 rounded-xl p-12 text-center flex flex-col items-center justify-center gap-3">
           <RefreshCw size={28} className="animate-spin text-blue-600" />
-          <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">Loading products...</p>
+          <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">
+            Loading products...
+          </p>
         </div>
       ) : error ? (
         <div className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800/40 rounded-xl p-8 text-center text-red-600 dark:text-red-400 flex flex-col items-center gap-3">
@@ -601,10 +745,7 @@ export default function SplitSurfaceManagementClient() {
         onSuccess={loadProducts}
       />
 
-      <SplitSurfaceExportModal
-        open={exportModalOpen}
-        onClose={() => setExportModalOpen(false)}
-      />
+      <SplitSurfaceExportModal open={exportModalOpen} onClose={() => setExportModalOpen(false)} />
     </div>
   );
 }

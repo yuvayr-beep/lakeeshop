@@ -19,16 +19,35 @@ export const awbBatchJobsService = {
     if (filters.toDate) params.toDate = filters.toDate;
     if (filters.courierServiceId) params.courierServiceId = filters.courierServiceId;
 
-    const response = await axiosInstance.get<AwbBatchJobsListApiResponse | AwbBatchJobItem[]>(
+    const response = await axiosInstance.get(
       '/order/execution/awb-assignment/job/list',
       { params }
     );
 
-    if (Array.isArray(response.data)) {
-      return response.data;
+    const raw = response.data;
+    if (Array.isArray(raw)) {
+      return raw;
     }
-    if (response.data && Array.isArray((response.data as AwbBatchJobsListApiResponse).data)) {
-      return (response.data as AwbBatchJobsListApiResponse).data;
+    if (raw && typeof raw === 'object' && Array.isArray((raw as any).data)) {
+      return (raw as any).data;
+    }
+    if (typeof raw === 'string') {
+      try {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+        if (parsed && Array.isArray(parsed.data)) return parsed.data;
+      } catch {
+        const parsedArr: AwbBatchJobItem[] = [];
+        raw.split(/\r?\n/).forEach((line) => {
+          const trimmed = line.trim();
+          if (trimmed) {
+            try {
+              parsedArr.push(JSON.parse(trimmed));
+            } catch (e) {}
+          }
+        });
+        if (parsedArr.length > 0) return parsedArr;
+      }
     }
     return [];
   },
@@ -84,25 +103,75 @@ export const awbBatchJobsService = {
   // 6. Download Failed AWB Requests Excel
   // GET /order/execution/awb-assignment/job/{jobId}/failed/download?format=excel
   downloadFailedReport: async (jobId: string, format: string = 'excel'): Promise<void> => {
-    const url = `/order/execution/awb-assignment/job/${encodeURIComponent(jobId)}/failed/download`;
-    const response = await axiosInstance.get(url, {
-      params: { format },
-      responseType: 'blob',
-      headers: { Accept: '*/*' },
-    });
+    try {
+      const url = `/order/execution/awb-assignment/job/${encodeURIComponent(jobId)}/failed/download`;
+      const response = await axiosInstance.get(url, {
+        params: { format },
+        responseType: 'blob',
+        headers: { Accept: '*/*' },
+      });
 
-    const filename = `${jobId}_failed_requests.xlsx`;
-    const blob = new Blob([response.data], {
-      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-    });
-    const downloadUrl = window.URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = downloadUrl;
-    link.setAttribute('download', filename);
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    window.URL.revokeObjectURL(downloadUrl);
+      const filename = `${jobId}_failed_requests.xlsx`;
+      const blob = new Blob([response.data], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      });
+      const downloadUrl = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = downloadUrl;
+      link.setAttribute('download', filename);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(downloadUrl);
+    } catch (err: any) {
+      if (err.response?.data instanceof Blob) {
+        try {
+          const text = await err.response.data.text();
+          const parsed = JSON.parse(text);
+          throw new Error(parsed.message || parsed.error || 'Failed to download failed report');
+        } catch (e: any) {
+          if (e.message && e.message !== 'Failed to download failed report') throw e;
+        }
+      }
+      throw err;
+    }
+  },
+
+  // 7. Download Success AWB Requests Excel
+  // GET /order/execution/awb-assignment/job/{jobId}/success/download?format=excel
+  downloadSuccessReport: async (jobId: string, format: string = 'excel'): Promise<void> => {
+    try {
+      const url = `/order/execution/awb-assignment/job/${encodeURIComponent(jobId)}/success/download`;
+      const response = await axiosInstance.get(url, {
+        params: { format },
+        responseType: 'blob',
+        headers: { Accept: '*/*' },
+      });
+
+      const filename = `${jobId}_success_requests.xlsx`;
+      const blob = new Blob([response.data], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      });
+      const downloadUrl = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = downloadUrl;
+      link.setAttribute('download', filename);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(downloadUrl);
+    } catch (err: any) {
+      if (err.response?.data instanceof Blob) {
+        try {
+          const text = await err.response.data.text();
+          const parsed = JSON.parse(text);
+          throw new Error(parsed.message || parsed.error || 'Failed to download success report');
+        } catch (e: any) {
+          if (e.message && e.message !== 'Failed to download success report') throw e;
+        }
+      }
+      throw err;
+    }
   },
 
   // Helper: Fetch Courier Partners for First Filter Dropdown

@@ -23,6 +23,47 @@ interface StateItem {
   stateCode: string;
 }
 
+// 37 Standard Indian States & Union Territories with GST codes (matching backend /order/pincode/states)
+export const DEFAULT_INDIAN_STATES: StateItem[] = [
+  { stateName: 'Andaman and Nicobar Islands', stateCode: '35' },
+  { stateName: 'Andhra Pradesh', stateCode: '37' },
+  { stateName: 'Arunachal Pradesh', stateCode: '12' },
+  { stateName: 'Assam', stateCode: '18' },
+  { stateName: 'Bihar', stateCode: '10' },
+  { stateName: 'Chandigarh', stateCode: '04' },
+  { stateName: 'Chhattisgarh', stateCode: '22' },
+  { stateName: 'Dadra and Nagar Haveli and Daman and Diu', stateCode: '26' },
+  { stateName: 'Delhi', stateCode: '07' },
+  { stateName: 'Goa', stateCode: '30' },
+  { stateName: 'Gujarat', stateCode: '24' },
+  { stateName: 'Haryana', stateCode: '06' },
+  { stateName: 'Himachal Pradesh', stateCode: '02' },
+  { stateName: 'Jammu and Kashmir', stateCode: '01' },
+  { stateName: 'Jharkhand', stateCode: '20' },
+  { stateName: 'Karnataka', stateCode: '29' },
+  { stateName: 'Kerala', stateCode: '32' },
+  { stateName: 'Ladakh', stateCode: '38' },
+  { stateName: 'Lakshadweep', stateCode: '31' },
+  { stateName: 'Madhya Pradesh', stateCode: '23' },
+  { stateName: 'Maharashtra', stateCode: '27' },
+  { stateName: 'Manipur', stateCode: '14' },
+  { stateName: 'Meghalaya', stateCode: '17' },
+  { stateName: 'Mizoram', stateCode: '15' },
+  { stateName: 'Nagaland', stateCode: '13' },
+  { stateName: 'Odisha', stateCode: '21' },
+  { stateName: 'Other Territory', stateCode: '97' },
+  { stateName: 'Puducherry', stateCode: '34' },
+  { stateName: 'Punjab', stateCode: '03' },
+  { stateName: 'Rajasthan', stateCode: '08' },
+  { stateName: 'Sikkim', stateCode: '11' },
+  { stateName: 'Tamil Nadu', stateCode: '33' },
+  { stateName: 'Telangana', stateCode: '36' },
+  { stateName: 'Tripura', stateCode: '16' },
+  { stateName: 'Uttar Pradesh', stateCode: '09' },
+  { stateName: 'Uttarakhand', stateCode: '05' },
+  { stateName: 'West Bengal', stateCode: '19' },
+];
+
 // NDJSON & JSON Parser helper
 const parseNdjson = (raw: any): any[] => {
   if (!raw) return [];
@@ -49,9 +90,9 @@ const parseNdjson = (raw: any): any[] => {
 };
 
 export default function PincodeRegistryClient() {
-  // Main Data States
+  // Main Data States (defaults to DEFAULT_INDIAN_STATES so dropdown is immediately populated)
   const [pincodes, setPincodes] = useState<PincodeItem[]>([]);
-  const [states, setStates] = useState<StateItem[]>([]);
+  const [states, setStates] = useState<StateItem[]>(DEFAULT_INDIAN_STATES);
   const [loadingPincodes, setLoadingPincodes] = useState(false);
   const [loadingStates, setLoadingStates] = useState(false);
 
@@ -110,13 +151,56 @@ export default function PincodeRegistryClient() {
   const fetchStates = useCallback(async () => {
     setLoadingStates(true);
     try {
-      const response = await axiosInstance.get('/order/pincode/states');
-      const data = response.data?.data || response.data;
-      if (Array.isArray(data)) {
-        setStates(data);
+      const response = await axiosInstance.get('/order/pincode/states', {
+        headers: { Accept: '*/*' },
+      });
+      console.log('[/order/pincode/states response]:', response.data);
+
+      let rawData: any = response.data;
+
+      // 1. If string, attempt JSON parse or NDJSON parse
+      if (typeof rawData === 'string') {
+        const trimmed = rawData.trim();
+        try {
+          rawData = JSON.parse(trimmed);
+        } catch {
+          rawData = parseNdjson(trimmed);
+        }
       }
+
+      // 2. Extract array from possible envelopes
+      let items: any[] = [];
+      if (Array.isArray(rawData)) {
+        items = rawData;
+      } else if (Array.isArray(rawData?.data)) {
+        items = rawData.data;
+      } else if (Array.isArray(rawData?.states)) {
+        items = rawData.states;
+      } else if (Array.isArray(rawData?.result)) {
+        items = rawData.result;
+      }
+
+      // 3. Normalize items to ensure stateName and stateCode are populated
+      if (items.length > 0) {
+        const parsedStates: StateItem[] = items
+          .map((item: any) => ({
+            stateName: item.stateName || item.state_name || item.name || '',
+            stateCode: String(item.stateCode || item.state_code || item.code || ''),
+          }))
+          .filter((item: StateItem) => item.stateName);
+
+        if (parsedStates.length > 0) {
+          setStates(parsedStates);
+          return;
+        }
+      }
+
+      // 4. Fallback to default Indian states if API returned empty
+      setStates((prev) => (prev.length > 0 ? prev : DEFAULT_INDIAN_STATES));
     } catch (err) {
       console.error('Fetch states error:', err);
+      // Fallback on error to ensure dropdown is never empty
+      setStates((prev) => (prev.length > 0 ? prev : DEFAULT_INDIAN_STATES));
     } finally {
       setLoadingStates(false);
     }
@@ -171,6 +255,13 @@ export default function PincodeRegistryClient() {
   useEffect(() => {
     fetchStates();
   }, [fetchStates]);
+
+  // Ensure states are fetched when create modal opens
+  useEffect(() => {
+    if (isCreateModalOpen && states.length === 0) {
+      fetchStates();
+    }
+  }, [isCreateModalOpen, states.length, fetchStates]);
 
   useEffect(() => {
     if (isPincodeSearchValid && isCitySearchValid) {
@@ -764,7 +855,7 @@ export default function PincodeRegistryClient() {
                   <MapPin size={20} />
                 </div>
                 <div>
-                  <h3 className="text-base font-bold text-slate-850 dark:text-white">Add New Pincode</h3>
+                  <h3 className="text-base font-bold text-slate-800 dark:text-white">Add New Pincode</h3>
                   <p className="text-xs text-slate-400">Add serviceability pincode to master registry</p>
                 </div>
               </div>
@@ -878,7 +969,7 @@ export default function PincodeRegistryClient() {
                   <UploadCloud size={20} />
                 </div>
                 <div>
-                  <h3 className="text-base font-bold text-slate-850 dark:text-white">Bulk Excel Upload</h3>
+                  <h3 className="text-base font-bold text-slate-800 dark:text-white">Bulk Excel Upload</h3>
                   <p className="text-xs text-slate-400">Import pincodes via spreadsheet template</p>
                 </div>
               </div>
@@ -963,7 +1054,7 @@ export default function PincodeRegistryClient() {
             </div>
 
             <div className="space-y-1.5">
-              <h3 className="text-lg font-bold text-slate-850 dark:text-white">
+              <h3 className="text-lg font-bold text-slate-800 dark:text-white">
                 Confirm Pincode Deletion
               </h3>
               <p className="text-xs text-slate-600 dark:text-slate-300 font-medium leading-relaxed">
@@ -1016,7 +1107,7 @@ export default function PincodeRegistryClient() {
             </div>
 
             <div className="space-y-1.5">
-              <h3 className="text-lg font-bold text-slate-850 dark:text-white">
+              <h3 className="text-lg font-bold text-slate-800 dark:text-white">
                 {feedbackPopup.title}
               </h3>
               <p className="text-xs text-slate-600 dark:text-slate-300 font-medium leading-relaxed">

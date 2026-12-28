@@ -1,7 +1,8 @@
 'use client';
-import React, { useState, useRef, useEffect } from 'react';
-import { ImagePlus, X, Plus, Upload, ChevronDown, Loader2, FolderOpen } from 'lucide-react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
+import { ImagePlus, X, Plus, Upload, ChevronDown, Loader2, FolderOpen, Search } from 'lucide-react';
 import axiosInstance from '@/lib/axios';
+import { logProductApiCurl, logProductApiResponse, logProductApiError } from '../ProductCreateScreen';
 import { toast } from 'sonner';
 import { uploadMediaFile, getMediaViewUrl } from '@/services/mediaApi';
 
@@ -43,11 +44,11 @@ const parseNdjson = (raw: any): any[] => {
   return [trimmed];
 };
 
-function Panel({ title, badge, headerActions, children }: { title: string; badge?: string; headerActions?: React.ReactNode; children: React.ReactNode }) {
+function Panel({ title, badge, headerActions, children }: { title: React.ReactNode; badge?: string; headerActions?: React.ReactNode; children: React.ReactNode }) {
   return (
     <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl">
       <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between rounded-t-xl">
-        <span className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wide">{title}</span>
+        <span className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wide flex items-center gap-1">{title}</span>
         <div className="flex items-center gap-2">
           {badge && (
             <span className="text-xs px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-900/30 text-indigo-600 dark:text-indigo-400">{badge}</span>
@@ -466,7 +467,7 @@ export function SearchSelect<T>({
           setIsOpen(!isOpen);
           setSearch('');
         }}
-        className="w-full h-9 px-3 pr-8 text-left text-sm bg-white dark:bg-slate-950 border border-slate-400 dark:border-slate-650 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-955 dark:text-white font-medium flex items-center justify-between"
+        className="w-full h-9 px-3 pr-8 text-left text-sm bg-white dark:bg-slate-950 border border-slate-400 dark:border-slate-600 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-950 dark:text-white font-medium flex items-center justify-between"
       >
         <span className="truncate">
           {selectedItem ? getLabel(selectedItem) : placeholder}
@@ -486,7 +487,7 @@ export function SearchSelect<T>({
               onChange={(e) => setSearch(e.target.value)}
               onKeyDown={handleInputKeyDown}
               placeholder="Type to search & press Enter..."
-              className="w-full h-8 px-2 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded focus:outline-none focus:ring-1 focus:ring-indigo-500 text-slate-955 dark:text-white font-medium"
+              className="w-full h-8 px-2 text-xs bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded focus:outline-none focus:ring-1 focus:ring-indigo-500 text-slate-950 dark:text-white font-medium"
             />
           </div>
           <div className="overflow-y-auto flex-1 max-h-48 py-1">
@@ -564,7 +565,7 @@ function SidebarSelectBox({ title, items, selected, onSelect, onAdd, addTitle }:
               <button type="button" onClick={() => setShowCreate(false)} className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"><X size={14} /></button>
             </div>
             <div className="p-4">
-              <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="Name" className="w-full h-9 px-3 text-sm bg-white dark:bg-slate-955 border border-slate-400 dark:border-slate-650 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-955 dark:text-white font-medium placeholder:text-slate-500" />
+              <input type="text" value={name} onChange={(e) => setName(e.target.value)} placeholder="Name" className="w-full h-9 px-3 text-sm bg-white dark:bg-slate-950 border border-slate-400 dark:border-slate-600 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-950 dark:text-white font-medium placeholder:text-slate-500" />
             </div>
             <div className="px-4 py-3 border-t border-slate-200 dark:border-slate-700 flex justify-end gap-2">
               <button type="button" onClick={() => setShowCreate(false)} className="px-3 py-2 text-xs font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors">Cancel</button>
@@ -612,31 +613,34 @@ function TreeNode({
   selectedId,
   onSelect,
   expandedIds,
-  onToggleExpand
+  onToggleExpand,
+  codePathById,
 }: {
   node: CategoryNode;
   selectedId: string;
   onSelect: (id: string) => void;
   expandedIds: Set<number>;
   onToggleExpand: (id: number) => void;
+  codePathById?: Map<number, string>;
 }) {
   const hasChildren = node.children.length > 0;
   const isExpanded = expandedIds.has(node.categoryId);
   const isSelected = String(node.categoryId) === selectedId;
+  const nodeCodePath = codePathById?.get(node.categoryId) || node.categoryCode || '';
 
   return (
     <div className="pl-3 relative">
-      <div className="flex items-center gap-2 py-1 text-sm group">
+      <div className="flex items-center gap-2 py-1 text-sm group whitespace-nowrap">
         {hasChildren ? (
           <button
             type="button"
             onClick={() => onToggleExpand(node.categoryId)}
-            className="w-4 h-4 flex items-center justify-center rounded hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-400 dark:text-slate-500 transition-colors"
+            className="w-4 h-4 flex-shrink-0 flex items-center justify-center rounded hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-400 dark:text-slate-500 transition-colors"
           >
             {isExpanded ? '▼' : '►'}
           </button>
         ) : (
-          <div className="w-4 h-4" />
+          <div className="w-4 h-4 flex-shrink-0" />
         )}
 
         <button
@@ -663,7 +667,7 @@ function TreeNode({
               onSelect(String(node.categoryId));
             }
           }}
-          className={`flex items-center gap-1.5 cursor-pointer select-none truncate ${hasChildren
+          className={`flex items-center gap-1.5 cursor-pointer select-none whitespace-nowrap ${hasChildren
             ? 'text-slate-600 dark:text-slate-400 font-medium'
             : isSelected
               ? 'text-indigo-600 dark:text-indigo-400 font-semibold'
@@ -673,7 +677,12 @@ function TreeNode({
           <span className="text-sm flex-shrink-0">
             {hasChildren ? '📁' : '📄'}
           </span>
-          <span className="truncate">{node.categoryName}</span>
+          <span>{node.categoryName}</span>
+          {nodeCodePath && (
+            <span className="text-[11px] font-mono text-slate-400 dark:text-slate-500 font-normal">
+              ({nodeCodePath})
+            </span>
+          )}
         </span>
       </div>
 
@@ -687,6 +696,7 @@ function TreeNode({
               onSelect={onSelect}
               expandedIds={expandedIds}
               onToggleExpand={onToggleExpand}
+              codePathById={codePathById}
             />
           ))}
         </div>
@@ -700,6 +710,13 @@ export function CategoriesBox({ categoryId, onCategoryChange }: { categoryId: st
   const [treeCategories, setTreeCategories] = useState<CategoryNode[]>([]);
   const [loading, setLoading] = useState(true);
   const [expandedIds, setExpandedIds] = useState<Set<number>>(new Set());
+  const [categorySearch, setCategorySearch] = useState('');
+  const [searchExpandedIds, setSearchExpandedIds] = useState<Set<number>>(new Set());
+  const [focusedCategoryId, setFocusedCategoryId] = useState<string>(categoryId || '');
+
+  useEffect(() => {
+    setFocusedCategoryId(categoryId || '');
+  }, [categoryId]);
 
   const [showCreate, setShowCreate] = useState(false);
   const [newCategory, setNewCategory] = useState({
@@ -746,7 +763,9 @@ export function CategoriesBox({ categoryId, onCategoryChange }: { categoryId: st
         clientId: 0
       };
 
+      logProductApiCurl('POST', '/prod/categories', payload, 'application/json');
       const response = await axiosInstance.post('/prod/categories', payload);
+      logProductApiResponse('POST', '/prod/categories', response.status, response.data);
       const created = response.data;
 
       const updatedFlat = [...flatCategories, created];
@@ -834,8 +853,95 @@ export function CategoriesBox({ categoryId, onCategoryChange }: { categoryId: st
     }
   }, [categoryId, flatCategories]);
 
+  const codePathById = useMemo(() => {
+    const byId = new Map<number, any>();
+    flatCategories.forEach((c) => {
+      if (c && c.categoryId !== undefined && c.categoryId !== null) {
+        byId.set(Number(c.categoryId), c);
+      }
+    });
+    const paths = new Map<number, string>();
+    flatCategories.forEach((c) => {
+      const cid = Number(c?.categoryId);
+      if (!cid) return;
+      const parts: string[] = [];
+      let curr: any = c;
+      const visited = new Set<number>();
+      while (curr && !visited.has(Number(curr.categoryId))) {
+        visited.add(Number(curr.categoryId));
+        if (curr.categoryCode) parts.unshift(String(curr.categoryCode));
+        curr =
+          curr.parentId !== null && curr.parentId !== undefined
+            ? byId.get(Number(curr.parentId))
+            : undefined;
+      }
+      paths.set(cid, parts.filter(Boolean).join('-'));
+    });
+    return paths;
+  }, [flatCategories]);
+
+  const { displayedTree, computedSearchExpandedIds } = useMemo(() => {
+    const rawQuery = categorySearch.trim().toLowerCase();
+    if (!rawQuery) {
+      return {
+        displayedTree: treeCategories,
+        computedSearchExpandedIds: new Set<number>(),
+      };
+    }
+
+    const tokens = rawQuery.split(/\s+/).filter(Boolean);
+    const expandIds = new Set<number>();
+
+    const filterNode = (node: CategoryNode): CategoryNode | null => {
+      const fullCodePath = (codePathById.get(node.categoryId) || node.categoryCode || '').toLowerCase();
+      const nameLower = (node.categoryName || '').toLowerCase();
+      const ownCodeLower = (node.categoryCode || '').toLowerCase();
+      const haystack = `${nameLower} ${ownCodeLower} ${fullCodePath}`;
+
+      const selfMatches =
+        fullCodePath === rawQuery ||
+        ownCodeLower === rawQuery ||
+        haystack.includes(rawQuery) ||
+        tokens.every((tok) => haystack.includes(tok));
+
+      const filteredChildren = node.children
+        .map(filterNode)
+        .filter((child): child is CategoryNode => child !== null);
+
+      if (filteredChildren.length > 0) {
+        expandIds.add(node.categoryId);
+        return { ...node, children: filteredChildren };
+      }
+
+      if (selfMatches) {
+        return node;
+      }
+
+      return null;
+    };
+
+    const roots = treeCategories
+      .map(filterNode)
+      .filter((n): n is CategoryNode => n !== null);
+
+    return { displayedTree: roots, computedSearchExpandedIds: expandIds };
+  }, [categorySearch, treeCategories, codePathById]);
+
+  useEffect(() => {
+    if (categorySearch.trim()) {
+      setSearchExpandedIds(computedSearchExpandedIds);
+    } else {
+      setSearchExpandedIds(new Set());
+    }
+  }, [categorySearch, computedSearchExpandedIds]);
+
+  const isSearchingCategories = categorySearch.trim().length > 0;
+  const activeExpandedIds = isSearchingCategories ? searchExpandedIds : expandedIds;
+
   const toggleExpand = (id: number) => {
-    setExpandedIds((prev) => {
+    const isCurrentlyExpanded = activeExpandedIds.has(id);
+    const setter = isSearchingCategories ? setSearchExpandedIds : setExpandedIds;
+    setter((prev) => {
       const next = new Set(prev);
       if (next.has(id)) {
         next.delete(id);
@@ -844,13 +950,32 @@ export function CategoriesBox({ categoryId, onCategoryChange }: { categoryId: st
       }
       return next;
     });
+
+    if (!isCurrentlyExpanded) {
+      setFocusedCategoryId(String(id));
+    } else {
+      const collapsed = flatCategories.find((c) => Number(c?.categoryId) === id);
+      const parentIdStr =
+        collapsed && collapsed.parentId !== null && collapsed.parentId !== undefined
+          ? String(collapsed.parentId)
+          : '';
+      setFocusedCategoryId(parentIdStr || categoryId || '');
+    }
   };
 
-  const codePath = getCategoryCodePath(categoryId, flatCategories);
+  const handleSelectCategory = (id: string) => {
+    setFocusedCategoryId(id);
+    onCategoryChange(id);
+  };
+
+  const displayCategoryId = focusedCategoryId || categoryId;
+  const codePath =
+    (displayCategoryId ? codePathById.get(Number(displayCategoryId)) : '') ||
+    getCategoryCodePath(displayCategoryId, flatCategories);
 
   return (
     <Panel
-      title="Categories"
+      title={<>Categories <span className="text-red-500 font-bold">*</span></>}
       headerActions={
         <button
           type="button"
@@ -863,9 +988,36 @@ export function CategoriesBox({ categoryId, onCategoryChange }: { categoryId: st
       }
     >
       <div className="space-y-3">
-        {categoryId && codePath && (
+        {displayCategoryId && codePath && (
           <div className="text-red-600 dark:text-red-500 font-bold text-sm font-mono tracking-wide">
             {codePath}
+          </div>
+        )}
+
+        {/* Search by category name or code */}
+        {!loading && (
+          <div className="relative">
+            <Search
+              size={13}
+              className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+            />
+            <input
+              type="text"
+              value={categorySearch}
+              onChange={(e) => setCategorySearch(e.target.value)}
+              placeholder="Search name or code (e.g. HOK-KAP-AFY)..."
+              className="w-full h-8 pl-8 pr-7 text-xs bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+            />
+            {categorySearch && (
+              <button
+                type="button"
+                onClick={() => setCategorySearch('')}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                title="Clear search"
+              >
+                <X size={13} />
+              </button>
+            )}
           </div>
         )}
 
@@ -875,26 +1027,27 @@ export function CategoriesBox({ categoryId, onCategoryChange }: { categoryId: st
             Loading categories…
           </div>
         ) : (
-          <div className="max-h-96 overflow-y-auto scrollbar-thin">
+          <div className="max-h-96 overflow-auto scrollbar-thin">
             {/* <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider mb-2">
               Root
             </div> */}
-            {treeCategories.length > 0 ? (
-              <div className="space-y-1">
-                {treeCategories.map((root) => (
+            {displayedTree.length > 0 ? (
+              <div className="space-y-1 min-w-max pr-2">
+                {displayedTree.map((root) => (
                   <TreeNode
                     key={root.categoryId}
                     node={root}
                     selectedId={categoryId}
-                    onSelect={onCategoryChange}
-                    expandedIds={expandedIds}
+                    onSelect={handleSelectCategory}
+                    expandedIds={activeExpandedIds}
                     onToggleExpand={toggleExpand}
+                    codePathById={codePathById}
                   />
                 ))}
               </div>
             ) : (
               <div className="text-center py-4 text-xs text-slate-400">
-                No categories found
+                {isSearchingCategories ? 'No matching categories found' : 'No categories found'}
               </div>
             )}
           </div>
@@ -920,7 +1073,7 @@ export function CategoriesBox({ categoryId, onCategoryChange }: { categoryId: st
                     setNewCategory({ ...newCategory, categoryName: name, categoryCode: code });
                   }}
                   placeholder="Category Name"
-                  className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-850 dark:text-slate-200 transition-all font-semibold"
+                  className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-800 dark:text-slate-200 transition-all font-semibold"
                 />
               </div>
               <div>
@@ -930,7 +1083,7 @@ export function CategoriesBox({ categoryId, onCategoryChange }: { categoryId: st
                   value={newCategory.categoryCode}
                   onChange={(e) => setNewCategory({ ...newCategory, categoryCode: e.target.value.toUpperCase().replace(/[^A-Z0-9]+/g, '_') })}
                   placeholder="e.g. ELECTRONICS"
-                  className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-850 dark:text-slate-200 transition-all font-mono font-semibold"
+                  className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-800 dark:text-slate-200 transition-all font-mono font-semibold"
                 />
               </div>
               <div>
@@ -1025,7 +1178,7 @@ export function BrandBox({ brandId, onBrandChange }: { brandId: string; onBrandC
   };
 
   return (
-    <Panel title="Brand">
+    <Panel title={<>Brand <span className="text-red-500 font-bold">*</span></>}>
       <div className="flex gap-2">
         <SearchSelect
           value={brandId}
@@ -1056,7 +1209,7 @@ export function BrandBox({ brandId, onBrandChange }: { brandId: string; onBrandC
                   value={newBrand.brandName}
                   onChange={(e) => setNewBrand({ ...newBrand, brandName: e.target.value })}
                   placeholder="Brand Name"
-                  className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-850 dark:text-slate-200 transition-all font-semibold"
+                  className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-800 dark:text-slate-200 transition-all font-semibold"
                 />
               </div>
               <div>
@@ -1066,7 +1219,7 @@ export function BrandBox({ brandId, onBrandChange }: { brandId: string; onBrandC
                   value={newBrand.description}
                   onChange={(e) => setNewBrand({ ...newBrand, description: e.target.value })}
                   placeholder="Description"
-                  className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-855 dark:text-slate-200 transition-all"
+                  className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-800 dark:text-slate-200 transition-all"
                 />
               </div>
               <div>
@@ -1076,7 +1229,7 @@ export function BrandBox({ brandId, onBrandChange }: { brandId: string; onBrandC
                   value={newBrand.logoUrl}
                   onChange={(e) => setNewBrand({ ...newBrand, logoUrl: e.target.value })}
                   placeholder="e.g. lakeeshop.com"
-                  className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-855 dark:text-slate-200 transition-all"
+                  className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-800 dark:text-slate-200 transition-all"
                 />
               </div>
               <div>
@@ -1086,7 +1239,7 @@ export function BrandBox({ brandId, onBrandChange }: { brandId: string; onBrandC
                   value={newBrand.email}
                   onChange={(e) => setNewBrand({ ...newBrand, email: e.target.value })}
                   placeholder="e.g. brand@gmail.com"
-                  className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-855 dark:text-slate-200 transition-all"
+                  className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-800 dark:text-slate-200 transition-all"
                 />
               </div>
               <div>
@@ -1096,7 +1249,7 @@ export function BrandBox({ brandId, onBrandChange }: { brandId: string; onBrandC
                   value={newBrand.ccEmail}
                   onChange={(e) => setNewBrand({ ...newBrand, ccEmail: e.target.value })}
                   placeholder="e.g. brand-cc@gmail.com"
-                  className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-855 dark:text-slate-200 transition-all"
+                  className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-800 dark:text-slate-200 transition-all"
                 />
               </div>
             </div>
@@ -1174,7 +1327,7 @@ export function ProductTypeBox({ productTypeId, onProductTypeChange }: { product
   };
 
   return (
-    <Panel title="Product Type">
+    <Panel title={<>Product Type <span className="text-red-500 font-bold">*</span></>}>
       <div className="flex gap-2">
         <SearchSelect
           value={productTypeId}
@@ -1209,7 +1362,7 @@ export function ProductTypeBox({ productTypeId, onProductTypeChange }: { product
                     setNewType({ ...newType, displayName: name, code });
                   }}
                   placeholder="Product Type Name (e.g. Smart Phone)"
-                  className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-855 dark:text-slate-200 transition-all font-semibold"
+                  className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-800 dark:text-slate-200 transition-all font-semibold"
                 />
               </div>
               <div>
@@ -1219,7 +1372,7 @@ export function ProductTypeBox({ productTypeId, onProductTypeChange }: { product
                   value={newType.code}
                   onChange={(e) => setNewType({ ...newType, code: e.target.value.toUpperCase().replace(/[^A-Z0-9]+/g, '_') })}
                   placeholder="e.g. PHONE1"
-                  className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-855 dark:text-slate-200 transition-all font-mono font-semibold"
+                  className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-800 dark:text-slate-200 transition-all font-mono font-semibold"
                 />
               </div>
               <div>
@@ -1229,7 +1382,7 @@ export function ProductTypeBox({ productTypeId, onProductTypeChange }: { product
                   value={newType.namingTemplate}
                   onChange={(e) => setNewType({ ...newType, namingTemplate: e.target.value })}
                   placeholder="e.g. {brand} {model_name} {capacity} {color}"
-                  className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-855 dark:text-slate-200 transition-all"
+                  className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-800 dark:text-slate-200 transition-all"
                 />
               </div>
             </div>

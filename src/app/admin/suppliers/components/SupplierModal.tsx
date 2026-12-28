@@ -199,7 +199,7 @@ export default function SupplierModal({ open, onClose, onSuccess, supplier }: Su
         <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div className="space-y-1">
-              <label className="text-xs font-semibold text-slate-700 dark:text-slate-350">
+              <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                 Supplier Code <span className="text-red-500">*</span>
               </label>
               <input
@@ -209,12 +209,12 @@ export default function SupplierModal({ open, onClose, onSuccess, supplier }: Su
                 value={supplierCode}
                 onChange={(e) => setSupplierCode(e.target.value)}
                 placeholder="e.g. TESTSUP001"
-                className="w-full h-10 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 focus:border-blue-500 dark:border-slate-700/80 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-855 dark:text-slate-200 transition-all disabled:opacity-60 disabled:cursor-not-allowed"
+                className="w-full h-10 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 focus:border-blue-500 dark:border-slate-700/80 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-800 dark:text-slate-200 transition-all disabled:opacity-60 disabled:cursor-not-allowed"
               />
             </div>
 
             <div className="space-y-1">
-              <label className="text-xs font-semibold text-slate-700 dark:text-slate-350">
+              <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                 Supplier Name <span className="text-red-500">*</span>
               </label>
               <input
@@ -223,12 +223,12 @@ export default function SupplierModal({ open, onClose, onSuccess, supplier }: Su
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="e.g. TESTYUVA"
-                className="w-full h-10 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 focus:border-blue-500 dark:border-slate-700/80 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-855 dark:text-slate-200 transition-all"
+                className="w-full h-10 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 focus:border-blue-500 dark:border-slate-700/80 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-800 dark:text-slate-200 transition-all"
               />
             </div>
 
             <div className="space-y-1">
-              <label className="text-xs font-semibold text-slate-700 dark:text-slate-350">
+              <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                 Legal Name <span className="text-red-500">*</span>
               </label>
               <input
@@ -237,20 +237,20 @@ export default function SupplierModal({ open, onClose, onSuccess, supplier }: Su
                 value={legalName}
                 onChange={(e) => setLegalName(e.target.value)}
                 placeholder="e.g. TESTYUVA PVT LTD"
-                className="w-full h-10 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 focus:border-blue-500 dark:border-slate-700/80 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-855 dark:text-slate-200 transition-all"
+                className="w-full h-10 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 focus:border-blue-500 dark:border-slate-700/80 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-800 dark:text-slate-200 transition-all"
               />
             </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div className="space-y-1">
-              <label className="text-xs font-semibold text-slate-700 dark:text-slate-355">
+              <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                 Supplier Category
               </label>
               <select
                 value={categoryId}
                 onChange={(e) => setCategoryId(Number(e.target.value) || '')}
-                className="w-full h-10 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 focus:border-blue-500 dark:border-slate-700/80 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-855 dark:text-slate-200 transition-all"
+                className="w-full h-10 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 focus:border-blue-500 dark:border-slate-700/80 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-800 dark:text-slate-200 transition-all"
               >
                 <option value="">Select Category</option>
                 {categories.map((c) => (
@@ -260,7 +260,7 @@ export default function SupplierModal({ open, onClose, onSuccess, supplier }: Su
             </div>
 
             <div className="space-y-1">
-              <label className="text-xs font-semibold text-slate-700 dark:text-slate-355">
+              <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                 PAN No
               </label>
               <input
@@ -269,12 +269,12 @@ export default function SupplierModal({ open, onClose, onSuccess, supplier }: Su
                 onChange={(e) => setPan(e.target.value.toUpperCase())}
                 placeholder="e.g. ADHG1234F"
                 maxLength={10}
-                className="w-full h-10 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 focus:border-blue-500 dark:border-slate-700/80 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-855 dark:text-slate-200 transition-all"
+                className="w-full h-10 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 focus:border-blue-500 dark:border-slate-700/80 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-800 dark:text-slate-200 transition-all"
               />
             </div>
 
             <div className="space-y-1">
-              <label className="text-xs font-semibold text-slate-700 dark:text-slate-355">
+              <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                 Website URL
               </label>
               <input
@@ -282,14 +282,14 @@ export default function SupplierModal({ open, onClose, onSuccess, supplier }: Su
                 value={website}
                 onChange={(e) => setWebsite(e.target.value)}
                 placeholder="e.g. https://www.usha.com"
-                className="w-full h-10 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 focus:border-blue-500 dark:border-slate-700/80 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-855 dark:text-slate-200 transition-all"
+                className="w-full h-10 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 focus:border-blue-500 dark:border-slate-700/80 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-800 dark:text-slate-200 transition-all"
               />
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3">
             <div className="space-y-1">
-              <label className="text-xs font-semibold text-slate-700 dark:text-slate-355">
+              <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                 Lead Days
               </label>
               <input
@@ -297,12 +297,12 @@ export default function SupplierModal({ open, onClose, onSuccess, supplier }: Su
                 min={0}
                 value={leadDays}
                 onChange={(e) => setLeadDays(Number(e.target.value) || 0)}
-                className="w-full h-10 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 focus:border-blue-500 dark:border-slate-700/80 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-855 dark:text-slate-200 transition-all"
+                className="w-full h-10 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 focus:border-blue-500 dark:border-slate-700/80 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-800 dark:text-slate-200 transition-all"
               />
             </div>
 
             <div className="space-y-1">
-              <label className="text-xs font-semibold text-slate-700 dark:text-slate-355">
+              <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                 Default Discount (%)
               </label>
               <input
@@ -312,12 +312,12 @@ export default function SupplierModal({ open, onClose, onSuccess, supplier }: Su
                 step="0.01"
                 value={defaultDiscountPercent}
                 onChange={(e) => setDefaultDiscountPercent(Number(e.target.value) || 0)}
-                className="w-full h-10 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 focus:border-blue-500 dark:border-slate-700/80 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-855 dark:text-slate-200 transition-all"
+                className="w-full h-10 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 focus:border-blue-500 dark:border-slate-700/80 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-800 dark:text-slate-200 transition-all"
               />
             </div>
 
             <div className="space-y-1">
-              <label className="text-xs font-semibold text-slate-700 dark:text-slate-355">
+              <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                 Payment Terms (Days)
               </label>
               <input
@@ -325,12 +325,12 @@ export default function SupplierModal({ open, onClose, onSuccess, supplier }: Su
                 min={0}
                 value={paymentTermsDays}
                 onChange={(e) => setPaymentTermsDays(Number(e.target.value) || 0)}
-                className="w-full h-10 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 focus:border-blue-500 dark:border-slate-700/80 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-855 dark:text-slate-200 transition-all"
+                className="w-full h-10 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 focus:border-blue-500 dark:border-slate-700/80 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-800 dark:text-slate-200 transition-all"
               />
             </div>
 
             <div className="space-y-1">
-              <label className="text-xs font-semibold text-slate-700 dark:text-slate-355">
+              <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                 Credit Limit
               </label>
               <input
@@ -338,7 +338,7 @@ export default function SupplierModal({ open, onClose, onSuccess, supplier }: Su
                 min={0}
                 value={creditLimit}
                 onChange={(e) => setCreditLimit(Number(e.target.value) || 0)}
-                className="w-full h-10 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 focus:border-blue-500 dark:border-slate-700/80 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-855 dark:text-slate-200 transition-all"
+                className="w-full h-10 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 focus:border-blue-500 dark:border-slate-700/80 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-800 dark:text-slate-200 transition-all"
               />
             </div>
           </div>
@@ -352,7 +352,7 @@ export default function SupplierModal({ open, onClose, onSuccess, supplier }: Su
                 onChange={(e) => setUsesOwnProductCode(e.target.checked)}
                 className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
               />
-              <label htmlFor="usesOwnProductCode" className="text-xs font-semibold text-slate-700 dark:text-slate-355 cursor-pointer select-none">
+              <label htmlFor="usesOwnProductCode" className="text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer select-none">
                 Supplier has own product code
               </label>
             </div>
@@ -365,14 +365,14 @@ export default function SupplierModal({ open, onClose, onSuccess, supplier }: Su
                 onChange={(e) => setPreferredSupplier(e.target.checked)}
                 className="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500"
               />
-              <label htmlFor="preferredSupplier" className="text-xs font-semibold text-slate-700 dark:text-slate-355 cursor-pointer select-none">
+              <label htmlFor="preferredSupplier" className="text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer select-none">
                 Preferred Supplier
               </label>
             </div>
           </div>
 
           <div className="space-y-1">
-            <label className="text-xs font-semibold text-slate-700 dark:text-slate-350">
+            <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
               Remarks
             </label>
             <textarea
@@ -380,7 +380,7 @@ export default function SupplierModal({ open, onClose, onSuccess, supplier }: Su
               onChange={(e) => setRemarks(e.target.value)}
               placeholder="e.g. Key parts supplier"
               rows={3}
-              className="w-full p-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 focus:border-blue-500 dark:border-slate-700/80 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-855 dark:text-slate-200 transition-all resize-none"
+              className="w-full p-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 focus:border-blue-500 dark:border-slate-700/80 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-800 dark:text-slate-200 transition-all resize-none"
             />
           </div>
 

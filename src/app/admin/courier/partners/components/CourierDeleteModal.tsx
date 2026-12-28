@@ -28,6 +28,16 @@ export default function CourierDeleteModal({
   const count = isBulk ? selectedIds.length : 1;
 
   const handleConfirmDelete = async () => {
+    if (
+      courierToDelete &&
+      (courierToDelete.courierName?.trim().toLowerCase() === 'external courier' ||
+        courierToDelete.courierCode?.trim().toUpperCase() === 'EXT')
+    ) {
+      toast.error('External Courier cannot be deleted.');
+      onClose();
+      return;
+    }
+
     setDeleting(true);
     const toastId = toast.loading(isBulk ? `Deleting ${count} courier partners...` : 'Deleting courier partner...');
 

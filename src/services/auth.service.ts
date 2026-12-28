@@ -1,4 +1,5 @@
 import axiosInstance from '@/lib/axios';
+import { extractRefreshedTokens } from '@/lib/serviceHealth';
 
 export interface SignInRequest {
   phone: string;
@@ -77,11 +78,26 @@ export const refresh = async (refreshToken: string): Promise<SignInResponse> => 
   return response.data;
 };
 
-export const saveAuthTokens = (tokens: SignInResponse) => {
-  localStorage.setItem('accessToken', tokens.accessToken);
-  localStorage.setItem('refreshToken', tokens.refreshToken);
-  localStorage.setItem('expiresIn', String(tokens.expiresIn));
-  localStorage.setItem('tokenType', tokens.tokenType);
+export const saveAuthTokens = (tokens: SignInResponse | unknown) => {
+  const parsed = extractRefreshedTokens(tokens);
+  const raw = (tokens && typeof tokens === 'object' ? tokens : {}) as Partial<SignInResponse>;
+  const accessToken = parsed?.accessToken || raw.accessToken;
+  const refreshToken = parsed?.refreshToken || raw.refreshToken;
+  const expiresIn = parsed?.expiresIn ?? raw.expiresIn;
+  const tokenType = parsed?.tokenType || raw.tokenType;
+
+  if (accessToken) {
+    localStorage.setItem('accessToken', accessToken);
+  }
+  if (refreshToken) {
+    localStorage.setItem('refreshToken', refreshToken);
+  }
+  if (expiresIn !== undefined) {
+    localStorage.setItem('expiresIn', String(expiresIn));
+  }
+  if (tokenType) {
+    localStorage.setItem('tokenType', tokenType);
+  }
   localStorage.removeItem('idle_is_locked');
   localStorage.removeItem('isLocked');
   localStorage.setItem('idle_last_active_time', Date.now().toString());
@@ -93,6 +109,7 @@ export const clearAuthTokens = () => {
   localStorage.removeItem('expiresIn');
   localStorage.removeItem('tokenType');
   localStorage.removeItem('userPhone');
+  localStorage.removeItem('userRoleIds');
   localStorage.removeItem('idle_is_locked');
   localStorage.removeItem('isLocked');
   localStorage.removeItem('idle_last_active_time');

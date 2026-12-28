@@ -1,5 +1,5 @@
 'use client';
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { 
   ArrowLeft, Check, FileText, ChevronRight, HelpCircle, 
@@ -9,6 +9,7 @@ import {
 import { toast } from 'sonner';
 import axiosInstance from '@/lib/axios';
 import Badge from '@/components/ui/Badge';
+import Modal from '@/components/ui/Modal';
 
 interface POWizardProps {
   poId?: number; // If provided, we are in EDIT mode
@@ -84,6 +85,24 @@ export default function POWizard({ poId }: POWizardProps) {
   const [pincode, setPincode] = useState('');
   const [gstin, setGstin] = useState('');
   const [stateCode, setStateCode] = useState('');
+
+  const extractStateCodeFromGstin = (gstinVal?: string | null): string => {
+    const clean = (gstinVal || '').trim().toUpperCase();
+    return /^\d{2}/.test(clean) ? clean.slice(0, 2) : '';
+  };
+
+  const handleGstinChange = (rawValue: string) => {
+    const upper = rawValue.toUpperCase();
+    const prevPrefix = extractStateCodeFromGstin(gstin);
+    const nextPrefix = extractStateCodeFromGstin(upper);
+
+    setGstin(upper);
+    if (nextPrefix) {
+      setStateCode(nextPrefix);
+    } else if (stateCode.trim() === prevPrefix) {
+      setStateCode('');
+    }
+  };
   const [pan, setPan] = useState('');
   const [supEmail, setSupEmail] = useState('');
   const [supPhone, setSupPhone] = useState('');
@@ -120,10 +139,55 @@ export default function POWizard({ poId }: POWizardProps) {
   const [searchCode, setSearchCode] = useState('');
   const [searchName, setSearchName] = useState('');
   const [droppedItems, setDroppedItems] = useState<any[]>([]); // Selected products with quantities
+  const droppedItemsRef = useRef<any[]>([]);
+  const [duplicateErrorModal, setDuplicateErrorModal] = useState<{ open: boolean; productName: string }>({
+    open: false,
+    productName: '',
+  });
+
+  useEffect(() => {
+    droppedItemsRef.current = droppedItems;
+  }, [droppedItems]);
+
+  const isSameProduct = (existingItem: any, candidateItem: any): boolean => {
+    if (
+      existingItem?.productId !== undefined &&
+      existingItem?.productId !== null &&
+      candidateItem?.productId !== undefined &&
+      candidateItem?.productId !== null
+    ) {
+      return String(existingItem.productId) === String(candidateItem.productId);
+    }
+    const existingSku = existingItem?.vendorSku || existingItem?.supplierSkuCode;
+    const candidateSku = candidateItem?.vendorSku || candidateItem?.supplierSkuCode;
+    return Boolean(existingSku && candidateSku && String(existingSku) === String(candidateSku));
+  };
 
   // Wizard status trackers
   const [loading, setLoading] = useState(false);
+  const [savingItems, setSavingItems] = useState(false);
+  const [deletedPoItemIds, setDeletedPoItemIds] = useState<number[]>([]);
   const [activePoId, setActivePoId] = useState<number | null>(poId || null);
+
+  const fetchAndMapPoItems = useCallback(async (targetPoId: number) => {
+    const itemsRes = await axiosInstance.get(`/stock/purchase-order-item/po/${targetPoId}`, {
+      headers: { Accept: 'application/x-ndjson' },
+      responseType: 'text',
+      transformResponse: [(d) => d],
+    });
+    const parsedItems = parseNdjson(itemsRes.data);
+    return parsedItems.map((item: any) => ({
+      id: item.id,
+      purchaseOrderId: item.purchaseOrderId ?? targetPoId,
+      productId: item.productId,
+      vendorSku: item.vendorSku || '',
+      productName: item.productName || '',
+      hsnCode: item.hsnCode || '8471',
+      quantity: item.quantity ?? 1,
+      unitPrice: item.unitPrice ?? 0,
+      taxRate: item.taxRate ?? 18,
+    }));
+  }, []);
 
   // Load basic reference data
   useEffect(() => {
@@ -191,9 +255,10 @@ export default function POWizard({ poId }: POWizardProps) {
 
           // Parse supplier address fields if possible (split or read directly)
           // Wait, the API returns supplierAddress, supplierGstin, supplierStateName, supplierStateCode, supplierPan, supplierEmail, supplierContact
-          setGstin(po.supplierGstin || '');
+          const loadedGstin = (po.supplierGstin || '').trim().toUpperCase();
+          setGstin(loadedGstin);
           setStateName(po.supplierStateName || '');
-          setStateCode(po.supplierStateCode || '');
+          setStateCode((po.supplierStateCode || '').trim() || extractStateCodeFromGstin(loadedGstin));
           setPan(po.supplierPan || '');
           setSupEmail(po.supplierEmail || '');
           setSupPhone(po.supplierContact || '');
@@ -233,19 +298,10 @@ export default function POWizard({ poId }: POWizardProps) {
           setContactEmail(po.contactEmail || '');
 
           // Fetch items for Step 2
-          const itemsRes = await axiosInstance.get(`/stock/purchase-order-item/po/${poId}`, {
-            headers: { Accept: 'application/x-ndjson' },
-          });
-          const parsedItems = parseNdjson(itemsRes.data);
-          setDroppedItems(parsedItems.map((item: any) => ({
-            productId: item.productId,
-            vendorSku: item.vendorSku,
-            productName: item.productName,
-            hsnCode: item.hsnCode || '8471',
-            quantity: item.quantity,
-            unitPrice: item.unitPrice,
-            taxRate: item.taxRate || 18,
-          })));
+          const mappedItems = await fetchAndMapPoItems(Number(poId));
+          droppedItemsRef.current = mappedItems;
+          setDroppedItems(mappedItems);
+          setDeletedPoItemIds([]);
         }
       } catch (err) {
         console.error('Failed to load purchase order details:', err);
@@ -256,7 +312,7 @@ export default function POWizard({ poId }: POWizardProps) {
     }
 
     loadPOForEdit();
-  }, [poId]);
+  }, [poId, fetchAndMapPoItems]);
 
   // Load supplier dependent options (Addresses, Contacts, Emails) when supplierId changes
   useEffect(() => {
@@ -283,9 +339,18 @@ export default function POWizard({ poId }: POWizardProps) {
         setAddresses(parsedAddrs);
 
         // Auto-fill default billing/head-office address if creating
-        if (!isEditMode && parsedAddrs.length > 0) {
-          const defaultAddr = parsedAddrs.find((a) => a.isDefault) || parsedAddrs[0];
-          applyAddress(defaultAddr);
+        if (!isEditMode) {
+          if (parsedAddrs.length > 0) {
+            const defaultAddr = parsedAddrs.find((a) => a.isDefault) || parsedAddrs[0];
+            applyAddress(defaultAddr);
+          } else if (selectedSup?.gstin) {
+            const supGstin = String(selectedSup.gstin).trim().toUpperCase();
+            setGstin(supGstin);
+            setStateCode(extractStateCodeFromGstin(supGstin));
+          } else {
+            setGstin('');
+            setStateCode('');
+          }
         }
 
         // Contacts
@@ -355,8 +420,9 @@ export default function POWizard({ poId }: POWizardProps) {
     setCity(addr.city || '');
     setStateName(addr.state || '');
     setPincode(addr.pincode || '');
-    setGstin(addr.gstin || '');
-    setStateCode(addr.stateCode || '');
+    const cleanGstin = (addr.gstin || '').trim().toUpperCase();
+    setGstin(cleanGstin);
+    setStateCode(extractStateCodeFromGstin(cleanGstin) || (addr.stateCode || '').trim());
 
     const combined = [addr.addressLine1, addr.addressLine2, addr.addressLine3, addr.city, addr.state, addr.pincode]
       .filter(Boolean)
@@ -528,10 +594,12 @@ export default function POWizard({ poId }: POWizardProps) {
 
   const handleDragOver = (e: React.DragEvent) => {
     e.preventDefault();
+    e.stopPropagation();
   };
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
+    e.stopPropagation();
     try {
       const dataStr = e.dataTransfer.getData('text/plain');
       if (!dataStr) return;
@@ -543,29 +611,49 @@ export default function POWizard({ poId }: POWizardProps) {
   };
 
   const addProductToPO = (item: any) => {
-    // Check if product already exists in dropped items
-    const exists = droppedItems.some((di) => di.productId === item.productId);
+    const prodDetails = allProductsMap[item.productId] || {};
+    const displayName =
+      prodDetails.baseProductName ||
+      item.productName ||
+      item.supplierSkuCode ||
+      (item.productId ? `Product ID: ${item.productId}` : 'Selected Product');
+
+    // Check if product already exists in dropped items (sync ref check + state guard)
+    const exists = droppedItemsRef.current.some((di) => isSameProduct(di, item));
     if (exists) {
-      toast.info('Product is already in the selection list.');
+      setDuplicateErrorModal({ open: true, productName: displayName });
       return;
     }
 
-    const prodDetails = allProductsMap[item.productId] || {};
     const newItem = {
       productId: item.productId,
       vendorSku: item.supplierSkuCode || prodDetails.defaultSku || 'SKU-TEMP',
       productName: prodDetails.baseProductName || 'BAJAJ DLX Kettle',
       hsnCode: prodDetails.hsnCode || '8471',
       quantity: item.moq || 1,
-      unitPrice: item.supplierPrice || 0,
-      taxRate: prodDetails.taxPercentage || 18,
+      unitPrice: item.supplierPrice ?? 0,
+      taxRate: prodDetails.taxPercentage ?? 18,
     };
 
-    setDroppedItems((prev) => [...prev, newItem]);
+    const nextItems = [...droppedItemsRef.current, newItem];
+    droppedItemsRef.current = nextItems;
+    setDroppedItems((prev) => (prev.some((di) => isSameProduct(di, item)) ? prev : [...prev, newItem]));
     toast.success('Product added to order!');
   };
 
   const handleRemoveItem = (index: number) => {
+    const targetItem = droppedItemsRef.current[index] ?? droppedItems[index];
+    const itemIdNum = Number(targetItem?.id);
+    if (
+      targetItem?.id !== undefined &&
+      targetItem?.id !== null &&
+      Number.isFinite(itemIdNum) &&
+      itemIdNum > 0
+    ) {
+      setDeletedPoItemIds((prev) => (prev.includes(itemIdNum) ? prev : [...prev, itemIdNum]));
+    }
+    const nextItems = droppedItemsRef.current.filter((_, idx) => idx !== index);
+    droppedItemsRef.current = nextItems;
     setDroppedItems((prev) => prev.filter((_, idx) => idx !== index));
   };
 
@@ -610,48 +698,171 @@ export default function POWizard({ poId }: POWizardProps) {
     };
   }, [droppedItems]);
 
-  // Step 2 Submit (Save Products)
+  // Step 2 Submit (Save / Update Products)
   const handleStep2Submit = async () => {
+    if (savingItems) return;
+
     if (droppedItems.length === 0) {
       toast.error('Please drag & drop at least one product into the PO.');
       return;
     }
 
-    if (!activePoId) {
+    const numericPoId = Number(activePoId);
+    if (!activePoId || !Number.isFinite(numericPoId) || numericPoId <= 0) {
       toast.error('PO details not found. Please go back to Step 1.');
       return;
     }
 
-    const payload = droppedItems.map((item) => ({
-      purchaseOrderId: activePoId,
-      productId: item.productId,
-      vendorSku: item.vendorSku,
-      productName: item.productName,
-      hsnCode: item.hsnCode,
-      quantity: Number(item.quantity),
-      unitPrice: Number(item.unitPrice),
-      taxRate: Number(item.taxRate),
-    }));
+    const seenProductIds = new Set<number>();
+    const validatedEntries: Array<{
+      id?: number;
+      payload: {
+        purchaseOrderId: number;
+        productId: number;
+        vendorSku: string;
+        productName: string;
+        hsnCode: string;
+        quantity: number;
+        unitPrice: number;
+        taxRate: number;
+      };
+    }> = [];
 
-    const toastId = toast.loading('Saving purchase order items...');
+    for (let i = 0; i < droppedItems.length; i++) {
+      const item = droppedItems[i];
+      const productId = Number(item.productId);
+      const vendorSku = String(item.vendorSku ?? '').trim();
+      const productName = String(item.productName ?? '').trim();
+      const hsnCode = String(item.hsnCode ?? '').trim();
+      const label = productName || vendorSku || `Row ${i + 1}`;
 
-    console.log("=== PO Items Save Parameters ===");
-    console.log("URL: /stock/purchase-order-item");
-    console.log("Payload:", JSON.stringify(payload, null, 2));
+      if (!Number.isFinite(productId) || productId <= 0) {
+        toast.error(`Invalid product ID for ${label}.`);
+        return;
+      }
+      if (seenProductIds.has(productId)) {
+        toast.error(`Duplicate product "${label}" found in Purchase Order.`);
+        return;
+      }
+      seenProductIds.add(productId);
+
+      if (!productName) {
+        toast.error(`Product name is required for row ${i + 1}.`);
+        return;
+      }
+      if (!vendorSku) {
+        toast.error(`Vendor SKU is required for ${label}.`);
+        return;
+      }
+      if (!hsnCode) {
+        toast.error(`HSN code is required for ${label}.`);
+        return;
+      }
+
+      const qtyRaw = item.quantity;
+      const quantity = Number(qtyRaw);
+      if (qtyRaw === '' || qtyRaw === null || qtyRaw === undefined || !Number.isFinite(quantity) || quantity <= 0) {
+        toast.error(`Quantity must be greater than 0 for ${label}.`);
+        return;
+      }
+
+      const priceRaw = item.unitPrice;
+      const unitPrice = Number(priceRaw);
+      if (priceRaw === '' || priceRaw === null || priceRaw === undefined || !Number.isFinite(unitPrice) || unitPrice < 0) {
+        toast.error(`Valid unit price (0 or more) is required for ${label}.`);
+        return;
+      }
+
+      const taxRaw = item.taxRate;
+      const taxRate = Number(taxRaw);
+      if (taxRaw === '' || taxRaw === null || taxRaw === undefined || !Number.isFinite(taxRate) || taxRate < 0 || taxRate > 100) {
+        toast.error(`Tax rate must be between 0 and 100% for ${label}.`);
+        return;
+      }
+
+      const numericItemId = Number(item.id);
+      validatedEntries.push({
+        id: item.id !== undefined && item.id !== null && Number.isFinite(numericItemId) && numericItemId > 0
+          ? numericItemId
+          : undefined,
+        payload: {
+          purchaseOrderId: numericPoId,
+          productId,
+          vendorSku,
+          productName,
+          hsnCode,
+          quantity,
+          unitPrice,
+          taxRate,
+        },
+      });
+    }
+
+    const deletedIdSet = new Set(deletedPoItemIds);
+    const itemsToUpdate = validatedEntries.filter(
+      (entry) => entry.id !== undefined && !deletedIdSet.has(entry.id)
+    );
+    const itemsToCreate = validatedEntries.filter((entry) => entry.id === undefined);
+    const idsToDelete = Array.from(deletedIdSet);
+
+    setSavingItems(true);
+    const toastId = toast.loading(
+      itemsToUpdate.length > 0 && itemsToCreate.length === 0 && idsToDelete.length === 0
+        ? 'Updating purchase order items...'
+        : 'Saving purchase order items...'
+    );
 
     try {
-      const { data } = await axiosInstance.post('/stock/purchase-order-item', payload);
-      toast.success('PO Items saved successfully!', { id: toastId });
+      if (idsToDelete.length > 0) {
+        await Promise.all(
+          idsToDelete.map(async (itemId) => {
+            const res = await axiosInstance.delete(`/stock/purchase-order-item/${itemId}`, {
+              headers: { Accept: '*/*' },
+            });
+            if (res?.data && typeof res.data === 'object' && res.data.success === false) {
+              throw new Error(res.data.message || `Failed to delete PO item ${itemId}`);
+            }
+            setDeletedPoItemIds((prev) => prev.filter((id) => id !== itemId));
+          })
+        );
+      }
+
+      if (itemsToUpdate.length > 0) {
+        await Promise.all(
+          itemsToUpdate.map((entry) =>
+            axiosInstance.put(`/stock/purchase-order-item/${entry.id}`, entry.payload, {
+              headers: { Accept: '*/*' },
+            })
+          )
+        );
+      }
+
+      if (itemsToCreate.length > 0) {
+        await axiosInstance.post(
+          '/stock/purchase-order-item',
+          itemsToCreate.map((entry) => entry.payload)
+        );
+      }
+
+      try {
+        const refreshed = await fetchAndMapPoItems(numericPoId);
+        droppedItemsRef.current = refreshed;
+        setDroppedItems(refreshed);
+        setDeletedPoItemIds([]);
+      } catch (refreshErr) {
+        console.warn('Saved PO items but failed to refresh item IDs:', refreshErr);
+      }
+
+      toast.success(
+        isEditMode ? 'PO items updated successfully!' : 'PO Items saved successfully!',
+        { id: toastId }
+      );
       setCurrentStep(3);
     } catch (err: any) {
-      console.error("=== PO Items Save Error ===");
+      console.error('=== PO Items Save Error ===');
       console.error(err);
       let errMsg = 'Failed to save products. Verify all quantities and prices.';
       if (err.response) {
-        console.error("Response Status:", err.response.status);
-        console.error("Response Headers:", err.response.headers);
-        console.error("Response Data:", JSON.stringify(err.response.data, null, 2));
-        
         let rawMsg = '';
         if (err.response.data) {
           if (typeof err.response.data === 'string') {
@@ -662,13 +873,14 @@ export default function POWizard({ poId }: POWizardProps) {
             rawMsg = err.response.data.exception_message;
           }
         }
-        
         if (rawMsg) {
           const match = rawMsg.match(/"([^"]+)"/);
           errMsg = match ? match[1] : rawMsg;
         }
       }
       toast.error(errMsg, { id: toastId });
+    } finally {
+      setSavingItems(false);
     }
   };
 
@@ -700,10 +912,6 @@ export default function POWizard({ poId }: POWizardProps) {
   // Filter left catalog
   const filteredCatalog = React.useMemo(() => {
     return catalogProducts.filter((item) => {
-      // Exclude products already selected in Zone 2
-      const isAlreadySelected = droppedItems.some((di) => di.productId === item.productId);
-      if (isAlreadySelected) return false;
-
       const prodDetails = allProductsMap[item.productId] || {};
       const matchCode =
         !searchCode ||
@@ -713,7 +921,7 @@ export default function POWizard({ poId }: POWizardProps) {
         !searchName || prodDetails.baseProductName?.toLowerCase().includes(searchName.toLowerCase());
       return matchCode && matchName;
     });
-  }, [catalogProducts, allProductsMap, searchCode, searchName, droppedItems]);
+  }, [catalogProducts, allProductsMap, searchCode, searchName]);
 
   // Filter suppliers for search & keyboard navigation
   const [highlightedSupplierIndex, setHighlightedSupplierIndex] = useState<number>(0);
@@ -890,7 +1098,7 @@ export default function POWizard({ poId }: POWizardProps) {
                         setSupplierSearch('');
                         setHighlightedSupplierIndex(0);
                       }}
-                      className="absolute right-2.5 top-3 text-slate-400 hover:text-slate-655 transition-colors"
+                      className="absolute right-2.5 top-3 text-slate-400 hover:text-slate-600 transition-colors"
                     >
                       <X size={14} />
                     </button>
@@ -916,12 +1124,12 @@ export default function POWizard({ poId }: POWizardProps) {
                           className={`w-full text-left px-3 py-2 text-xs border-b border-slate-100 dark:border-slate-700/50 last:border-b-0 transition-colors ${
                             isHighlighted
                               ? 'bg-blue-50 dark:bg-blue-900/40 text-blue-700 dark:text-blue-200 font-bold'
-                              : 'hover:bg-slate-100 dark:hover:bg-slate-750 text-slate-700 dark:text-slate-200'
+                              : 'hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200'
                           }`}
                         >
                           <div className="font-semibold truncate">{sup.name}</div>
                           {sup.email && (
-                            <div className="text-[10px] text-slate-450 mt-0.5">{sup.email}</div>
+                            <div className="text-[10px] text-slate-400 mt-0.5">{sup.email}</div>
                           )}
                         </button>
                       );
@@ -1160,9 +1368,10 @@ export default function POWizard({ poId }: POWizardProps) {
                 <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1.5">GST IN</label>
                 <input
                   type="text"
+                  maxLength={15}
                   value={gstin}
-                  onChange={(e) => setGstin(e.target.value)}
-                  className="w-full h-10 px-3 text-sm bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none font-medium"
+                  onChange={(e) => handleGstinChange(e.target.value)}
+                  className="w-full h-10 px-3 text-sm bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none font-medium uppercase"
                 />
               </div>
 
@@ -1211,7 +1420,7 @@ export default function POWizard({ poId }: POWizardProps) {
               <>
                 {/* Billing Details */}
                 <div className="pt-6 border-t border-slate-100 dark:border-slate-800 space-y-4">
-                  <h3 className="text-sm font-bold text-slate-850 dark:text-slate-100">Billing Details</h3>
+                  <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100">Billing Details</h3>
                   <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
                     <div>
                       <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1.5">Billing Name *</label>
@@ -1298,7 +1507,7 @@ export default function POWizard({ poId }: POWizardProps) {
 
                 {/* Shipping Details */}
                 <div className="pt-6 border-t border-slate-100 dark:border-slate-800 space-y-4">
-                  <h3 className="text-sm font-bold text-slate-850 dark:text-slate-100">Shipping Details</h3>
+                  <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100">Shipping Details</h3>
                   <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
                     <div>
                       <label className="block text-xs font-semibold text-slate-500 dark:text-slate-400 mb-1.5">Shipping Name *</label>
@@ -1479,25 +1688,37 @@ export default function POWizard({ poId }: POWizardProps) {
               ) : (
                 filteredCatalog.map((item) => {
                   const prodDetails = allProductsMap[item.productId] || {};
+                  const isAdded = droppedItems.some((di) => isSameProduct(di, item));
                   return (
                     <div
                       key={item.id}
                       draggable
                       onDragStart={(e) => handleDragStart(e, item)}
                       onClick={() => addProductToPO(item)}
-                      className="p-3 border border-slate-100 dark:border-slate-800 hover:border-blue-400 dark:hover:border-blue-500 bg-slate-50/50 dark:bg-slate-800/20 hover:bg-slate-50 dark:hover:bg-slate-800/60 rounded-xl cursor-grab transition-all flex flex-col gap-1 select-none active:cursor-grabbing group"
+                      className={`p-3 border rounded-xl cursor-grab transition-all flex flex-col gap-1 select-none active:cursor-grabbing group ${
+                        isAdded
+                          ? 'border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/40 dark:bg-emerald-950/20 hover:border-amber-400'
+                          : 'border-slate-100 dark:border-slate-800 hover:border-blue-400 dark:hover:border-blue-500 bg-slate-50/50 dark:bg-slate-800/20 hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                      }`}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <span className="text-xs font-semibold text-slate-800 dark:text-slate-200 line-clamp-2">
                           {prodDetails.baseProductName || `Product ID: ${item.productId}`}
                         </span>
-                        <button
-                          type="button"
-                          className="opacity-0 group-hover:opacity-100 p-0.5 rounded bg-blue-50 text-blue-600 hover:bg-blue-100 transition-all"
-                          title="Click to add"
-                        >
-                          <Plus size={12} />
-                        </button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {isAdded && (
+                            <span className="px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/40 text-emerald-700 dark:text-emerald-300 text-[10px] font-bold">
+                              Added
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            className="opacity-0 group-hover:opacity-100 p-0.5 rounded bg-blue-50 text-blue-600 hover:bg-blue-100 transition-all"
+                            title="Click to add"
+                          >
+                            <Plus size={12} />
+                          </button>
+                        </div>
                       </div>
                       <div className="grid grid-cols-2 gap-1 text-[10px] text-slate-500 dark:text-slate-400">
                         <div>
@@ -1618,6 +1839,8 @@ export default function POWizard({ poId }: POWizardProps) {
                             type="number"
                             required
                             min="0"
+                            max="100"
+                            step="0.01"
                             value={item.taxRate}
                             onChange={(e) => handleUpdateItemField(idx, 'taxRate', e.target.value)}
                             className="w-full h-8 px-2 text-xs border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 rounded-lg text-slate-800 dark:text-slate-100 focus:outline-none"
@@ -1683,10 +1906,12 @@ export default function POWizard({ poId }: POWizardProps) {
                   Back
                 </button>
                 <button
+                  type="button"
+                  disabled={savingItems}
                   onClick={handleStep2Submit}
-                  className="h-10 px-6 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl shadow-sm transition-all text-sm flex items-center gap-1.5"
+                  className="h-10 px-6 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 disabled:cursor-not-allowed text-white font-semibold rounded-xl shadow-sm transition-all text-sm flex items-center gap-1.5"
                 >
-                  Submit PO
+                  {savingItems ? 'Saving PO...' : 'Submit PO'}
                   <Check size={16} />
                 </button>
               </div>
@@ -1714,15 +1939,15 @@ export default function POWizard({ poId }: POWizardProps) {
               </h2>
               <div className="text-xs text-slate-500 dark:text-slate-400 space-y-1">
                 <p>
-                  PO Date : <span className="font-semibold text-slate-700 dark:text-slate-350">{poDate}</span>
+                  PO Date : <span className="font-semibold text-slate-700 dark:text-slate-300">{poDate}</span>
                 </p>
                 <p>
-                  PO Number : <span className="font-semibold text-slate-700 dark:text-slate-350">{poNumber}</span>
+                  PO Number : <span className="font-semibold text-slate-700 dark:text-slate-300">{poNumber}</span>
                 </p>
               </div>
             </div>
 
-            <div className="w-full pt-4 border-t border-slate-100 dark:border-slate-850 flex flex-col sm:flex-row items-stretch justify-center gap-3">
+            <div className="w-full pt-4 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row items-stretch justify-center gap-3">
               <button
                 onClick={handleDownloadPdf}
                 className="h-10 px-5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl shadow-sm transition-all text-sm flex items-center justify-center gap-2"
@@ -1741,6 +1966,39 @@ export default function POWizard({ poId }: POWizardProps) {
         </div>
       )}
       </div>
+
+      {/* Duplicate Product Error Popup */}
+      <Modal
+        open={duplicateErrorModal.open}
+        onClose={() => setDuplicateErrorModal({ open: false, productName: '' })}
+        title="Duplicate Product"
+        size="sm"
+        footer={
+          <button
+            type="button"
+            onClick={() => setDuplicateErrorModal({ open: false, productName: '' })}
+            className="px-4 py-2 bg-red-600 hover:bg-red-700 text-white text-xs font-bold rounded-xl transition-all shadow-sm"
+          >
+            OK
+          </button>
+        }
+      >
+        <div className="flex items-start gap-3 py-1">
+          <div className="w-9 h-9 rounded-xl bg-red-50 dark:bg-red-950/30 flex items-center justify-center text-red-600 dark:text-red-400 flex-shrink-0">
+            <ShieldAlert size={18} />
+          </div>
+          <div>
+            <p className="text-sm font-bold text-red-600 dark:text-red-400">
+              Product Already added in list
+            </p>
+            {duplicateErrorModal.productName && (
+              <p className="text-xs text-slate-600 dark:text-slate-400 mt-1 leading-relaxed">
+                {duplicateErrorModal.productName}
+              </p>
+            )}
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

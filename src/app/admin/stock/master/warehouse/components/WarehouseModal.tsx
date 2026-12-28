@@ -202,7 +202,7 @@ export default function WarehouseModal({
       <div className="relative bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-lg flex flex-col max-h-[90vh] border border-slate-200 dark:border-slate-800 animate-in fade-in zoom-in-95 duration-200 overflow-hidden">
         
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-150 dark:border-slate-800 flex-shrink-0">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex-shrink-0">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-blue-500/10 flex items-center justify-center text-blue-600 dark:text-blue-400">
               <Sparkles size={18} />
@@ -218,7 +218,7 @@ export default function WarehouseModal({
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-650 dark:hover:text-slate-250 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
           >
             <X size={18} />
           </button>
@@ -230,7 +230,7 @@ export default function WarehouseModal({
           {/* Grid for Name, Type and Shipment Type */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-350 uppercase tracking-wide mb-1">
+              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide mb-1">
                 Warehouse Name <span className="text-red-500">*</span>
               </label>
               <input
@@ -245,15 +245,15 @@ export default function WarehouseModal({
             
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-3/0 uppercase tracking-wide mb-1" style={{ visibility: 'hidden', height: 0 }}>Dummy</label>
-                <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-350 uppercase tracking-wide mb-1">
+                <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide mb-1" style={{ visibility: 'hidden', height: 0 }}>Dummy</label>
+                <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide mb-1">
                   Type <span className="text-red-500">*</span>
                 </label>
                 <select
                   value={type}
                   onChange={(e) => setType(e.target.value)}
                   disabled={loadingTypes || saving}
-                  className="w-full h-10 px-2 text-xs bg-slate-50/50 hover:bg-slate-50 dark:bg-slate-950/20 dark:hover:bg-slate-950/40 border border-slate-200 dark:border-slate-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-800 dark:text-slate-205 font-medium cursor-pointer disabled:opacity-60"
+                  className="w-full h-10 px-2 text-xs bg-slate-50/50 hover:bg-slate-50 dark:bg-slate-950/20 dark:hover:bg-slate-950/40 border border-slate-200 dark:border-slate-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-800 dark:text-slate-200 font-medium cursor-pointer disabled:opacity-60"
                 >
                   {loadingTypes && warehouseTypes.length === 0 ? (
                     <option value="">Loading...</option>
@@ -268,15 +268,15 @@ export default function WarehouseModal({
               </div>
 
               <div>
-                <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-3/0 uppercase tracking-wide mb-1" style={{ visibility: 'hidden', height: 0 }}>Dummy</label>
-                <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-350 uppercase tracking-wide mb-1">
+                <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide mb-1" style={{ visibility: 'hidden', height: 0 }}>Dummy</label>
+                <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide mb-1">
                   Shipment Type
                 </label>
                 <select
                   value={shipmentType}
                   onChange={(e) => setShipmentType(e.target.value)}
                   disabled={saving}
-                  className="w-full h-10 px-2 text-xs bg-slate-50/50 hover:bg-slate-50 dark:bg-slate-950/20 dark:hover:bg-slate-950/40 border border-slate-200 dark:border-slate-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-800 dark:text-slate-205 font-medium cursor-pointer"
+                  className="w-full h-10 px-2 text-xs bg-slate-50/50 hover:bg-slate-50 dark:bg-slate-950/20 dark:hover:bg-slate-950/40 border border-slate-200 dark:border-slate-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-800 dark:text-slate-200 font-medium cursor-pointer"
                 >
                   <option value="SURFACE">SURFACE</option>
                   <option value="DP">DP</option>
@@ -287,7 +287,7 @@ export default function WarehouseModal({
 
           {/* Address Line 1 */}
           <div>
-            <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-350 uppercase tracking-wide mb-1">
+            <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide mb-1">
               Address Line 1 <span className="text-red-500">*</span>
             </label>
             <input
@@ -303,7 +303,7 @@ export default function WarehouseModal({
           {/* Address Line 2 & 3 in a grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-350 uppercase tracking-wide mb-1">
+              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide mb-1">
                 Address Line 2
               </label>
               <input
@@ -315,7 +315,7 @@ export default function WarehouseModal({
               />
             </div>
             <div>
-              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-350 uppercase tracking-wide mb-1">
+              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide mb-1">
                 Address Line 3
               </label>
               <input
@@ -331,7 +331,7 @@ export default function WarehouseModal({
           {/* City, State, Pincode in a grid */}
           <div className="grid grid-cols-3 gap-3">
             <div>
-              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-355 uppercase tracking-wide mb-1">
+              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide mb-1">
                 City <span className="text-red-500">*</span>
               </label>
               <input
@@ -344,7 +344,7 @@ export default function WarehouseModal({
               />
             </div>
             <div>
-              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-350 uppercase tracking-wide mb-1">
+              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide mb-1">
                 State <span className="text-red-500">*</span>
               </label>
               <input
@@ -357,7 +357,7 @@ export default function WarehouseModal({
               />
             </div>
             <div>
-              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-355 uppercase tracking-wide mb-1">
+              <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide mb-1">
                 Pincode <span className="text-red-500">*</span>
               </label>
               <input
@@ -373,7 +373,7 @@ export default function WarehouseModal({
 
           {/* Country */}
           <div>
-            <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-350 uppercase tracking-wide mb-1">
+            <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide mb-1">
               Country <span className="text-red-500">*</span>
             </label>
             <input
@@ -388,7 +388,7 @@ export default function WarehouseModal({
 
           {/* Computed Full Address (read-only preview) */}
           <div>
-            <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-350 uppercase tracking-wide mb-1">
+            <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide mb-1">
               Full Address Preview
             </label>
             <textarea
@@ -396,18 +396,18 @@ export default function WarehouseModal({
               rows={2}
               value={address}
               placeholder="Full address preview will generate automatically..."
-              className="w-full p-3 text-xs bg-slate-100 dark:bg-slate-950/40 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-550 dark:text-slate-400 font-medium resize-none leading-relaxed select-none focus:outline-none"
+              className="w-full p-3 text-xs bg-slate-100 dark:bg-slate-950/40 border border-slate-200 dark:border-slate-800 rounded-xl text-slate-500 dark:text-slate-400 font-medium resize-none leading-relaxed select-none focus:outline-none"
             />
           </div>
         </form>
 
         {/* Footer Actions */}
-        <div className="px-6 py-4 bg-slate-50 dark:bg-slate-900/50 border-t border-slate-150 dark:border-slate-800 flex items-center justify-end gap-3 flex-shrink-0">
+        <div className="px-6 py-4 bg-slate-50 dark:bg-slate-900/50 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-3 flex-shrink-0">
           <button
             type="button"
             disabled={saving}
             onClick={onClose}
-            className="px-4 py-2 text-xs font-semibold border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-all text-slate-600 dark:text-slate-350 disabled:opacity-50"
+            className="px-4 py-2 text-xs font-semibold border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-all text-slate-600 dark:text-slate-300 disabled:opacity-50"
           >
             Cancel
           </button>

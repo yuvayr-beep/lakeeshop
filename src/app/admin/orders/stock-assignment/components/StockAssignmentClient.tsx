@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   Boxes,
   Search,
@@ -23,6 +23,9 @@ import {
   Target,
   XCircle,
   RefreshCw,
+  ChevronDown,
+  Check,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { singleOrderService, ClientItem } from '@/services/singleOrder.service';
 import { batchOrderService } from '@/services/batchOrder.service';
@@ -38,11 +41,17 @@ export default function StockAssignmentClient() {
   const todayStr = new Date().toISOString().split('T')[0];
 
   // Filter States
-  const [fromDate, setFromDate] = useState<string>('2026-07-01');
-  const [toDate, setToDate] = useState<string>(todayStr);
-  const [selectedClientId, setSelectedClientId] = useState<string>('33');
-  const [selectedBuId, setSelectedBuId] = useState<string>('6');
+  const [fromDate, setFromDate] = useState<string>('');
+  const [toDate, setToDate] = useState<string>('');
+  const [selectedClientIds, setSelectedClientIds] = useState<string[]>([]);
+  const [selectedBuId, setSelectedBuId] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
+
+  // Multi-Select Searchable Client Dropdown States
+  const [clientSearchQuery, setClientSearchQuery] = useState<string>('');
+  const [isClientDropdownOpen, setIsClientDropdownOpen] = useState<boolean>(false);
+  const clientDropdownRef = useRef<HTMLDivElement>(null);
+  const clientSearchInputRef = useRef<HTMLInputElement>(null);
 
   // Data States
   const [clients, setClients] = useState<ClientItem[]>([]);
@@ -77,14 +86,6 @@ export default function StockAssignmentClient() {
       try {
         const clientList = await singleOrderService.getClients();
         setClients(clientList || []);
-
-        if (clientList && clientList.length > 0 && !selectedClientId) {
-          const firstClt = clientList[0];
-          setSelectedClientId(String(firstClt.id));
-          if (firstClt.businessUnits && firstClt.businessUnits.length > 0) {
-            setSelectedBuId(String(firstClt.businessUnits[0].id));
-          }
-        }
       } catch (err) {
         console.warn('Failed to load clients list:', err);
       } finally {
@@ -95,29 +96,94 @@ export default function StockAssignmentClient() {
     fetchClients();
   }, []);
 
-  // Update available Business Units dropdown based on selected Client
+  // Close dropdown on outside click
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (clientDropdownRef.current && !clientDropdownRef.current.contains(e.target as Node)) {
+        setIsClientDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  const clientOptions = useMemo(() => {
+    return clients.map((c) => ({
+      id: c.id.toString(),
+      code: c.clientCode,
+      name: c.clientName || c.clientCode || `Client #${c.id}`,
+      displayName: `${c.clientName || c.clientCode}${c.clientCode ? ` (${c.clientCode})` : ''}`,
+    }));
+  }, [clients]);
+
+  const filteredClientOptions = useMemo(() => {
+    if (!clientSearchQuery.trim()) return clientOptions;
+    const q = clientSearchQuery.toLowerCase();
+    return clientOptions.filter(
+      (c) => c.name.toLowerCase().includes(q) || (c.code && c.code.toLowerCase().includes(q))
+    );
+  }, [clientOptions, clientSearchQuery]);
+
+  // Toggle single client selection
+  const handleToggleClient = (clientId: string) => {
+    setSelectedClientIds((prev) =>
+      prev.includes(clientId) ? prev.filter((id) => id !== clientId) : [...prev, clientId]
+    );
+  };
+
+  // Select all filtered clients
+  const handleSelectAllClients = () => {
+    const allFilteredIds = filteredClientOptions.map((c) => c.id);
+    const newSelection = Array.from(new Set([...selectedClientIds, ...allFilteredIds]));
+    setSelectedClientIds(newSelection);
+  };
+
+  // Clear all selected clients
+  const handleClearAllClients = () => {
+    setSelectedClientIds([]);
+  };
+
+  // Update available Business Units dropdown based on selected Client(s)
   const availableBusinessUnits = useMemo(() => {
-    if (!selectedClientId || selectedClientId === 'ALL') return [];
-    const client = clients.find((c) => String(c.id) === String(selectedClientId));
-    return client?.businessUnits || [];
-  }, [clients, selectedClientId]);
+    if (selectedClientIds.length === 0) {
+      // Collect all BUs across all clients
+      const allBUs: Array<{ id: number; unitName?: string; unitCode?: string }> = [];
+      const seen = new Set<number>();
+      clients.forEach((c) => {
+        (c.businessUnits || []).forEach((bu) => {
+          if (!seen.has(bu.id)) {
+            seen.add(bu.id);
+            allBUs.push(bu);
+          }
+        });
+      });
+      return allBUs;
+    }
 
-  // Sync selected BU ID when Client changes
-  const handleClientChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
-    const newClientId = e.target.value;
-    setSelectedClientId(newClientId);
+    const filteredBUs: Array<{ id: number; unitName?: string; unitCode?: string }> = [];
+    const seen = new Set<number>();
+    clients
+      .filter((c) => selectedClientIds.includes(String(c.id)))
+      .forEach((c) => {
+        (c.businessUnits || []).forEach((bu) => {
+          if (!seen.has(bu.id)) {
+            seen.add(bu.id);
+            filteredBUs.push(bu);
+          }
+        });
+      });
+    return filteredBUs;
+  }, [clients, selectedClientIds]);
 
-    if (newClientId === 'ALL') {
-      setSelectedBuId('ALL');
-    } else {
-      const client = clients.find((c) => String(c.id) === String(newClientId));
-      if (client?.businessUnits && client.businessUnits.length > 0) {
-        setSelectedBuId(String(client.businessUnits[0].id));
-      } else {
-        setSelectedBuId('6');
+  // Reset BU filter if current BU is no longer in available list
+  useEffect(() => {
+    if (selectedBuId !== 'ALL') {
+      const exists = availableBusinessUnits.some((bu) => String(bu.id) === String(selectedBuId));
+      if (!exists) {
+        setSelectedBuId('ALL');
       }
     }
-  };
+  }, [availableBusinessUnits, selectedBuId]);
 
   // 2. Fetch Eligible Business Units for Stock Assignment
   const fetchStockAssignmentData = useCallback(async () => {
@@ -125,13 +191,31 @@ export default function StockAssignmentClient() {
     setAlertMessage(null);
     try {
       const records = await stockAssignmentService.getEligibleBusinessUnits({
-        fromDate,
-        toDate,
-        clientId: selectedClientId !== 'ALL' ? selectedClientId : undefined,
+        clientIds: selectedClientIds.length > 0 ? selectedClientIds : undefined,
         businessUnitId: selectedBuId !== 'ALL' ? selectedBuId : undefined,
       });
 
-      setTableData(records || []);
+      const list = Array.isArray(records) ? [...records] : [];
+      // Sort list in ASC order by batchId / orderBatchNumber
+      list.sort((a, b) => {
+        const aId = (a as any).batchId ?? (a as any).id ?? (a as any).orderBatchId;
+        const bId = (b as any).batchId ?? (b as any).id ?? (b as any).orderBatchId;
+        if (aId !== undefined && bId !== undefined && !isNaN(Number(aId)) && !isNaN(Number(bId))) {
+          if (Number(aId) !== Number(bId)) {
+            return Number(aId) - Number(bId);
+          }
+        }
+        const batchNoA = String(a.orderBatchNumber || '');
+        const batchNoB = String(b.orderBatchNumber || '');
+        const cmp = batchNoA.localeCompare(batchNoB, undefined, { numeric: true, sensitivity: 'base' });
+        if (cmp !== 0) return cmp;
+
+        const dateA = a.orderDate || a.date || a.batchDate || '';
+        const dateB = b.orderDate || b.date || b.batchDate || '';
+        return dateA.localeCompare(dateB);
+      });
+
+      setTableData(list);
       setSelectedBatchNumbers([]); // Reset selection on new search
     } catch (err: any) {
       console.error('Error fetching stock assignment data:', err);
@@ -143,23 +227,57 @@ export default function StockAssignmentClient() {
     } finally {
       setLoadingTable(false);
     }
-  }, [fromDate, toDate, selectedClientId, selectedBuId]);
+  }, [selectedClientIds, selectedBuId]);
 
   useEffect(() => {
     fetchStockAssignmentData();
   }, [fetchStockAssignmentData]);
 
-  // Filter table data by search query
+  // Filter table data by client, date, BU and search query (sorted ASC by batch)
   const filteredData = useMemo(() => {
-    if (!searchQuery.trim()) return tableData;
-    const query = searchQuery.toLowerCase();
-    return tableData.filter(
-      (item) =>
-        (item.clientName || '').toLowerCase().includes(query) ||
-        (item.businessUnitName || '').toLowerCase().includes(query) ||
-        (item.orderBatchNumber || '').toLowerCase().includes(query)
-    );
-  }, [tableData, searchQuery]);
+    const list = tableData.filter((item) => {
+      // Date filtering (if set)
+      const itemDate = item.orderDate || item.date || item.batchDate;
+      if (fromDate && itemDate && itemDate < fromDate) return false;
+      if (toDate && itemDate && itemDate > toDate) return false;
+
+      // BU filtering (if set and not ALL)
+      if (selectedBuId !== 'ALL' && String(item.businessUnitId) !== String(selectedBuId)) {
+        return false;
+      }
+
+      // Search query
+      if (searchQuery.trim()) {
+        const query = searchQuery.toLowerCase();
+        const match =
+          (item.clientName || '').toLowerCase().includes(query) ||
+          (item.businessUnitName || '').toLowerCase().includes(query) ||
+          (item.orderDate || item.date || '').toLowerCase().includes(query) ||
+          (item.orderBatchNumber || '').toLowerCase().includes(query);
+        if (!match) return false;
+      }
+
+      return true;
+    });
+
+    return [...list].sort((a, b) => {
+      const aId = (a as any).batchId ?? (a as any).id ?? (a as any).orderBatchId;
+      const bId = (b as any).batchId ?? (b as any).id ?? (b as any).orderBatchId;
+      if (aId !== undefined && bId !== undefined && !isNaN(Number(aId)) && !isNaN(Number(bId))) {
+        if (Number(aId) !== Number(bId)) {
+          return Number(aId) - Number(bId);
+        }
+      }
+      const batchNoA = String(a.orderBatchNumber || '');
+      const batchNoB = String(b.orderBatchNumber || '');
+      const cmp = batchNoA.localeCompare(batchNoB, undefined, { numeric: true, sensitivity: 'base' });
+      if (cmp !== 0) return cmp;
+
+      const dateA = a.orderDate || a.date || a.batchDate || '';
+      const dateB = b.orderDate || b.date || b.batchDate || '';
+      return dateA.localeCompare(dateB);
+    });
+  }, [tableData, fromDate, toDate, selectedBuId, searchQuery]);
 
   // Checkbox Selection Logic
   const isAllSelected = useMemo(() => {
@@ -196,9 +314,20 @@ export default function StockAssignmentClient() {
     return filteredData.reduce((acc, curr) => acc + (curr.totalOrdersInBatch || 0), 0);
   }, [filteredData]);
 
+  const totalProductsSum = useMemo(() => {
+    return filteredData.reduce((acc, curr) => acc + (curr.totalProductCount || 0), 0);
+  }, [filteredData]);
+
   const pendingAssignmentSum = useMemo(() => {
     return filteredData.reduce(
       (acc, curr) => acc + (curr.eligibleForStockAssignmentCount || 0),
+      0
+    );
+  }, [filteredData]);
+
+  const eligibleProductsSum = useMemo(() => {
+    return filteredData.reduce(
+      (acc, curr) => acc + (curr.eligibleForStockAssignmentProductCount || 0),
       0
     );
   }, [filteredData]);
@@ -212,16 +341,18 @@ export default function StockAssignmentClient() {
 
   // Reset Filters
   const handleResetFilters = () => {
-    setFromDate('2026-07-01');
-    setToDate(todayStr);
-    setSelectedClientId('33');
-    setSelectedBuId('6');
+    setFromDate('');
+    setToDate('');
+    setSelectedClientIds([]);
+    setSelectedBuId('ALL');
     setSearchQuery('');
+    setClientSearchQuery('');
+    setIsClientDropdownOpen(false);
   };
 
   // Format Date Helper
   const formatDateDisplay = (dateVal?: string | null) => {
-    if (!dateVal) return fromDate || '-';
+    if (!dateVal) return '-';
     try {
       if (dateVal.includes('T')) return dateVal.split('T')[0];
       return dateVal;
@@ -290,7 +421,6 @@ export default function StockAssignmentClient() {
     setProgressPercent(15);
     setBirdShotCount(0);
     setStatusMessageText('Posting Stock Assignment Request...');
-
     launchBirdStep();
 
     try {
@@ -391,11 +521,11 @@ export default function StockAssignmentClient() {
   };
 
   return (
-    <div className="w-full space-y-6">
+    <div className="flex-1 flex flex-col h-full min-h-0 space-y-4">
       {/* Alert Banner */}
       {alertMessage && (
         <div
-          className={`flex items-center justify-between rounded-xl p-4 text-xs font-semibold shadow-xs ${
+          className={`flex items-center justify-between rounded-2xl p-4 text-xs font-semibold shadow-xs shrink-0 ${
             alertMessage.type === 'success'
               ? 'bg-emerald-50 text-emerald-800 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800'
               : 'bg-red-50 text-red-800 border border-red-200 dark:bg-red-950/60 dark:text-red-300 dark:border-red-800'
@@ -411,251 +541,439 @@ export default function StockAssignmentClient() {
           </div>
           <button
             onClick={() => setAlertMessage(null)}
-            className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 ml-4"
+            className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 ml-4 cursor-pointer"
           >
             ✕
           </button>
         </div>
       )}
 
-      {/* Filter Card */}
-      <div className="rounded-2xl border border-slate-200/80 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4 border-b border-slate-100 pb-3 dark:border-slate-800">
-          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-            <Filter className="h-4 w-4 text-amber-500" />
-            <span>Filters & Search Criteria</span>
-          </div>
+      {/* =================================================================== */}
+      {/* FILTER CONTROL BAR (WITH INLINE SUMMARY STATISTICS - TEMPLATE FORMAT) */}
+      {/* =================================================================== */}
+      <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200/80 dark:border-slate-800 p-4 shadow-2xs space-y-3 shrink-0">
+        
+        {/* Top Header: Inline Summary Statistics Bar matching current-status template */}
+        <div className="border-b border-slate-100 dark:border-slate-800/80 pb-3">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+            <div className="flex items-center gap-2 shrink-0 pr-3 border-r border-slate-200 dark:border-slate-800">
+              <Filter size={16} className="text-blue-600 dark:text-blue-400" />
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-800 dark:text-slate-100">
+                Stock Assignment
+              </h3>
+            </div>
 
-          {/* Combined Single Action Button Group */}
-          <div className="inline-flex items-center rounded-2xl border border-slate-300 bg-white p-1 shadow-md dark:border-slate-700 dark:bg-slate-800">
-            {/* Download Excel Segment */}
-            <button
-              type="button"
-              onClick={handleDownloadExcel}
-              disabled={downloadingExcel || loadingTable || filteredData.length === 0}
-              title="Download Excel Report"
-              className="h-9 px-4 flex items-center justify-center gap-2 text-xs font-bold rounded-xl text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-700 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              {downloadingExcel ? (
-                <Loader2 className="h-4 w-4 animate-spin text-blue-600 shrink-0" />
-              ) : (
-                <Download className="h-4 w-4 text-emerald-600 shrink-0" />
-              )}
-              <span>Download Excel</span>
-            </button>
+            {/* Stat 1: Batches */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              <Boxes size={14} className="text-blue-600 dark:text-blue-400" />
+              <span className="text-slate-500 dark:text-slate-400 font-medium">Batches:</span>
+              <span className="font-bold text-slate-800 dark:text-slate-100">
+                {filteredData.length}
+              </span>
+            </div>
 
-            {/* Divider Line */}
-            <div className="h-6 w-px bg-slate-300 dark:bg-slate-700 mx-1"></div>
+            <div className="h-3.5 w-px bg-slate-200 dark:bg-slate-800 hidden xl:block shrink-0" />
 
-            {/* Assign Stock Segment */}
-            <button
-              type="button"
-              onClick={handleOpenConfirmModal}
-              disabled={selectedBatchNumbers.length === 0 || assigningStock || loadingTable}
-              title={
-                selectedBatchNumbers.length === 0
-                  ? 'Select at least 1 batch checkbox in table to assign stock'
-                  : `Assign stock for ${selectedBatchNumbers.length} selected batch(es)`
-              }
-              className={`h-9 px-5 flex items-center justify-center gap-2 text-xs font-bold rounded-xl transition-all ${
-                selectedBatchNumbers.length > 0 && !assigningStock
-                  ? 'bg-amber-500 hover:bg-amber-600 text-white shadow-sm active:scale-95 cursor-pointer'
-                  : 'bg-amber-400/40 text-slate-400 dark:bg-slate-700/60 dark:text-slate-500 opacity-70 cursor-not-allowed'
-              }`}
-            >
-              {assigningStock ? (
-                <div className="flex items-center gap-2">
-                  <Boxes className="h-4 w-4 text-white animate-bounce" />
-                  <span className="animate-pulse">Assigning Stock...</span>
-                </div>
-              ) : (
-                <>
-                  <Boxes className={`h-4 w-4 shrink-0 ${selectedBatchNumbers.length > 0 ? 'animate-pulse' : ''}`} />
-                  <span>
-                    {selectedBatchNumbers.length > 0
-                      ? `Assign Stock (${selectedBatchNumbers.length})`
-                      : 'Assign Stock'}
-                  </span>
-                </>
-              )}
-            </button>
+            {/* Stat 2: Total Orders */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              <PackageCheck size={14} className="text-indigo-600 dark:text-indigo-400" />
+              <span className="text-slate-500 dark:text-slate-400 font-medium">Total Orders:</span>
+              <span className="font-bold text-slate-800 dark:text-slate-100">
+                {totalOrdersSum.toLocaleString('en-IN')}
+              </span>
+            </div>
+
+            <div className="h-3.5 w-px bg-slate-200 dark:bg-slate-800 hidden xl:block shrink-0" />
+
+            {/* Stat 3: Total Products */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              <Boxes size={14} className="text-violet-600 dark:text-violet-400" />
+              <span className="text-slate-500 dark:text-slate-400 font-medium">Total Products:</span>
+              <span className="font-bold text-slate-800 dark:text-slate-100">
+                {totalProductsSum.toLocaleString('en-IN')}
+              </span>
+            </div>
+
+            <div className="h-3.5 w-px bg-slate-200 dark:bg-slate-800 hidden xl:block shrink-0" />
+
+            {/* Stat 4: Pending Orders */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              <Zap size={14} className="text-amber-600 dark:text-amber-400" />
+              <span className="text-slate-500 dark:text-slate-400 font-medium">Pending Orders:</span>
+              <span className="font-bold text-amber-600 dark:text-amber-400">
+                {pendingAssignmentSum.toLocaleString('en-IN')}
+              </span>
+            </div>
+
+            <div className="h-3.5 w-px bg-slate-200 dark:bg-slate-800 hidden xl:block shrink-0" />
+
+            {/* Stat 5: Eligible Products */}
+            <div className="flex items-center gap-1.5 shrink-0">
+              <CheckCircle2 size={14} className="text-emerald-600 dark:text-emerald-400" />
+              <span className="text-slate-500 dark:text-slate-400 font-medium">Eligible Products:</span>
+              <span className="font-bold text-emerald-600 dark:text-emerald-400">
+                {eligibleProductsSum.toLocaleString('en-IN')}
+              </span>
+            </div>
+
+            {/* Clear Filters Button (Inlined as last item) */}
+            {(selectedClientIds.length > 0 || selectedBuId !== 'ALL' || fromDate || toDate || searchQuery) && (
+              <>
+                <div className="h-3.5 w-px bg-slate-200 dark:bg-slate-800 shrink-0" />
+                <button
+                  type="button"
+                  onClick={handleResetFilters}
+                  className="text-xs font-bold text-red-600 hover:text-red-700 hover:underline flex items-center gap-1 shrink-0 ml-1 cursor-pointer"
+                >
+                  <X size={14} /> Clear Filters
+                </button>
+              </>
+            )}
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {/* Order Date From */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+        {/* Filter Controls Row */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 items-end">
+          
+          {/* 1. Client Name Multi-Select Dropdown */}
+          <div className="relative space-y-1.5 sm:col-span-2 lg:col-span-2" ref={clientDropdownRef}>
+            <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center justify-between">
+              <span>Client Name (Multi-Select)</span>
+              {selectedClientIds.length > 0 && (
+                <span className="text-[10px] font-bold text-amber-600 dark:text-amber-400 font-mono">
+                  {selectedClientIds.length} selected
+                </span>
+              )}
+            </label>
+
+            <button
+              type="button"
+              disabled={loadingClients}
+              onClick={() => {
+                setIsClientDropdownOpen((prev) => !prev);
+                setTimeout(() => clientSearchInputRef.current?.focus(), 50);
+              }}
+              className="w-full h-10 px-3 bg-slate-50/60 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 rounded-xl flex items-center justify-between text-xs transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed focus:outline-none focus:ring-2 focus:ring-amber-500/20 focus:border-amber-500"
+            >
+              <div className="truncate mr-2">
+                {selectedClientIds.length === 0 ? (
+                  <span className="text-slate-600 dark:text-slate-300 font-medium">All Clients</span>
+                ) : selectedClientIds.length === 1 ? (
+                  <span className="text-slate-900 dark:text-white font-semibold">
+                    {clientOptions.find((c) => c.id === selectedClientIds[0])?.name || '1 Client Selected'}
+                  </span>
+                ) : (
+                  <div className="flex items-center gap-1.5">
+                    <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200">
+                      {selectedClientIds.length}
+                    </span>
+                    <span className="font-semibold text-slate-900 dark:text-white">Clients Selected</span>
+                  </div>
+                )}
+              </div>
+              <ChevronDown
+                size={14}
+                className={`text-slate-400 shrink-0 transition-transform duration-150 ${
+                  isClientDropdownOpen ? 'rotate-180 text-amber-600' : ''
+                }`}
+              />
+            </button>
+
+            {/* Dropdown Popup */}
+            {isClientDropdownOpen && (
+              <div className="absolute left-0 top-full mt-1 w-full min-w-[300px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-100">
+                {/* Search Input */}
+                <div className="p-2 border-b border-slate-100 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/40">
+                  <div className="relative flex items-center">
+                    <Search size={13} className="absolute left-2.5 text-slate-400 pointer-events-none" />
+                    <input
+                      ref={clientSearchInputRef}
+                      type="text"
+                      value={clientSearchQuery}
+                      onChange={(e) => setClientSearchQuery(e.target.value)}
+                      placeholder="Search client name or code..."
+                      className="w-full h-8 pl-8 pr-7 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                    />
+                    {clientSearchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setClientSearchQuery('')}
+                        className="absolute right-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                      >
+                        <X size={12} />
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Quick Select Actions */}
+                  <div className="flex items-center justify-between mt-2 pt-1.5 border-t border-slate-100 dark:border-slate-800/80 text-[11px]">
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleSelectAllClients}
+                        className="font-bold text-amber-600 hover:text-amber-700 dark:text-amber-400 dark:hover:underline cursor-pointer"
+                      >
+                        Select All
+                      </button>
+                      <span className="text-slate-300 dark:text-slate-700">|</span>
+                      <button
+                        type="button"
+                        onClick={handleClearAllClients}
+                        className="font-bold text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:underline cursor-pointer"
+                      >
+                        Clear All
+                      </button>
+                    </div>
+                    <span className="text-slate-400 text-[10px]">
+                      {selectedClientIds.length} of {clients.length} selected
+                    </span>
+                  </div>
+                </div>
+
+                {/* Options List with Checkboxes */}
+                <div className="max-h-60 overflow-y-auto p-1 space-y-0.5 scrollbar-thin">
+                  {filteredClientOptions.length === 0 ? (
+                    <div className="p-4 text-center text-xs text-slate-400">
+                      No matching clients found
+                    </div>
+                  ) : (
+                    filteredClientOptions.map((opt) => {
+                      const isChecked = selectedClientIds.includes(opt.id);
+                      return (
+                        <div
+                          key={opt.id}
+                          onClick={() => handleToggleClient(opt.id)}
+                          className={`w-full px-2.5 py-1.5 text-xs rounded-xl flex items-center justify-between cursor-pointer transition-colors ${
+                            isChecked
+                              ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-900 dark:text-amber-100 font-semibold'
+                              : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100/70 dark:hover:bg-slate-800/50'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 min-w-0 pr-2">
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={() => {}} // handled by row click
+                              className="rounded border-slate-300 text-amber-600 focus:ring-amber-500 cursor-pointer h-3.5 w-3.5"
+                            />
+                            <span className="truncate">{opt.name}</span>
+                          </div>
+                          {opt.code && (
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 shrink-0">
+                              {opt.code}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                {/* Dropdown Footer */}
+                <div className="p-2 border-t border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/40 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setIsClientDropdownOpen(false)}
+                    className="px-3 py-1 bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold rounded-lg shadow-2xs transition-all cursor-pointer"
+                  >
+                    Done
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 2. Business Unit Dropdown */}
+          <div className="space-y-1.5">
+            <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block whitespace-nowrap">
+              Business Unit
+            </label>
+            <select
+              value={selectedBuId}
+              onChange={(e) => setSelectedBuId(e.target.value)}
+              className="w-full h-10 px-3 text-xs bg-slate-50/60 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 text-slate-800 dark:text-slate-100 font-semibold transition-all cursor-pointer"
+            >
+              <option value="ALL">All Business Units</option>
+              {availableBusinessUnits.map((bu) => (
+                <option key={bu.id} value={bu.id}>
+                  {bu.unitName || bu.unitCode || `BU #${bu.id}`}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* 3. Order Date From */}
+          <div className="space-y-1.5">
+            <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block whitespace-nowrap">
               Order Date From
             </label>
             <input
               type="date"
               value={fromDate}
               onChange={(e) => setFromDate(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium focus:border-amber-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+              className="w-full h-10 px-3 text-xs bg-slate-50/60 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 text-slate-800 dark:text-slate-100 font-semibold transition-all"
             />
           </div>
 
-          {/* Order Date To */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+          {/* 4. Order Date To */}
+          <div className="space-y-1.5">
+            <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 block whitespace-nowrap">
               Order Date To
             </label>
             <input
               type="date"
               value={toDate}
               onChange={(e) => setToDate(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium focus:border-amber-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+              className="w-full h-10 px-3 text-xs bg-slate-50/60 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 text-slate-800 dark:text-slate-100 font-semibold transition-all"
             />
           </div>
 
-          {/* Client Name Dropdown */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Client Name <span className="text-red-500">*</span>
+          {/* 5. Quick Actions: Refresh + Download Excel */}
+          <div className="space-y-1.5">
+            <label className="text-[11px] font-bold uppercase tracking-wider text-transparent select-none hidden lg:block">
+              Actions
             </label>
-            <select
-              value={selectedClientId}
-              onChange={handleClientChange}
-              disabled={loadingClients}
-              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium focus:border-amber-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-            >
-              <option value="ALL">All Clients</option>
-              {clients.map((clt) => (
-                <option key={clt.id} value={clt.id}>
-                  {clt.clientName || clt.clientCode}
-                </option>
-              ))}
-            </select>
+            <div className="flex items-center gap-1.5 h-10">
+              <button
+                type="button"
+                onClick={fetchStockAssignmentData}
+                disabled={loadingTable}
+                className="flex items-center justify-center h-10 w-10 border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-400 transition-all shadow-2xs shrink-0 cursor-pointer disabled:opacity-50"
+                title="Reload Pending Stock Assignment List"
+              >
+                <RefreshCw size={16} className={loadingTable ? 'animate-spin text-blue-600' : ''} />
+              </button>
+
+              <button
+                type="button"
+                onClick={handleDownloadExcel}
+                disabled={downloadingExcel || loadingTable}
+                className="flex-1 flex items-center justify-center gap-1.5 h-10 px-3 bg-emerald-600 hover:bg-emerald-700 disabled:bg-emerald-600/50 disabled:cursor-not-allowed text-white text-xs font-bold rounded-xl shadow-2xs transition-all hover:shadow-sm whitespace-nowrap cursor-pointer"
+                title="Download Excel Report"
+              >
+                {downloadingExcel ? <Loader2 size={15} className="animate-spin" /> : <FileSpreadsheet size={15} />}
+                <span>Export Excel</span>
+              </button>
+            </div>
           </div>
 
-          {/* Business Unit Dropdown */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Business Unit
-            </label>
-            <select
-              value={selectedBuId}
-              onChange={(e) => setSelectedBuId(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-medium focus:border-amber-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-            >
-              <option value="ALL">All Business Units</option>
-              {availableBusinessUnits.length > 0 ? (
-                availableBusinessUnits.map((bu) => (
-                  <option key={bu.id} value={bu.id}>
-                    {bu.unitName || bu.unitCode || `BU #${bu.id}`}
-                  </option>
-                ))
-              ) : (
-                <option value="6">AXIS B2C UNIT (#6)</option>
-              )}
-            </select>
-          </div>
         </div>
 
-        {/* Filter Action Buttons & Search */}
-        <div className="mt-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
-          <div className="relative w-full sm:w-80">
-            <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+        {/* Search Bar & Bottom Row Actions */}
+        <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80 flex flex-wrap items-center justify-between gap-3">
+          <div className="relative flex-1 min-w-[240px] max-w-md">
+            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
-              placeholder="Search Client, BU or Batch No..."
+              placeholder="Search Client, Business Unit or Batch Number..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 bg-slate-50/50 pl-9 pr-3 py-1.5 text-xs focus:border-amber-500 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+              className="w-full h-9 pl-9 pr-3 text-xs bg-slate-50/60 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 text-slate-800 dark:text-slate-100 font-medium transition-all"
             />
           </div>
 
-          <div className="flex items-center gap-2 self-end sm:self-auto">
-            <button
-              type="button"
-              onClick={handleResetFilters}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 transition-all"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              <span>Reset</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={fetchStockAssignmentData}
-              disabled={loadingTable}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-blue-700 transition-all disabled:opacity-50"
-            >
-              {loadingTable ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Search className="h-3.5 w-3.5" />
-              )}
-              <span>Search</span>
-            </button>
-          </div>
+          {/* Primary Assign Stock Action Button */}
+          <button
+            type="button"
+            onClick={handleOpenConfirmModal}
+            disabled={selectedBatchNumbers.length === 0 || assigningStock || loadingTable}
+            title={
+              selectedBatchNumbers.length === 0
+                ? 'Select at least 1 batch checkbox in table to assign stock'
+                : `Assign stock for ${selectedBatchNumbers.length} selected batch(es)`
+            }
+            className={`h-9 px-5 flex items-center justify-center gap-2 text-xs font-bold rounded-xl transition-all shadow-xs ${
+              selectedBatchNumbers.length > 0 && !assigningStock
+                ? 'bg-amber-500 hover:bg-amber-600 text-white shadow-sm active:scale-95 cursor-pointer'
+                : 'bg-amber-400/40 text-slate-400 dark:bg-slate-800/60 dark:text-slate-500 opacity-70 cursor-not-allowed'
+            }`}
+          >
+            {assigningStock ? (
+              <div className="flex items-center gap-2">
+                <Boxes className="h-4 w-4 text-white animate-bounce" />
+                <span className="animate-pulse">Assigning Stock...</span>
+              </div>
+            ) : (
+              <>
+                <Boxes className={`h-4 w-4 shrink-0 ${selectedBatchNumbers.length > 0 ? 'animate-pulse' : ''}`} />
+                <span>
+                  {selectedBatchNumbers.length > 0
+                    ? `Assign Stock (${selectedBatchNumbers.length})`
+                    : 'Assign Stock'}
+                </span>
+              </>
+            )}
+          </button>
         </div>
+
       </div>
 
-      {/* Main Stock Assignment Data Table */}
-      <div className="rounded-2xl border border-slate-200/80 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900 overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-3 p-4 border-b border-slate-100 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/40">
+      {/* Selected Items Floating Context Bar */}
+      {selectedBatchNumbers.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/80 px-4 py-2.5 text-xs text-amber-950 dark:border-amber-900/50 dark:bg-amber-950/40 dark:text-amber-100 animate-in fade-in duration-150">
           <div className="flex items-center gap-2">
-            <PackageCheck className="h-5 w-5 text-amber-500 shrink-0" />
-            <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-              Batches Pending Stock Assignment ({filteredData.length})
-            </h2>
+            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-amber-600 text-[10px] font-bold text-white">
+              {selectedBatchNumbers.length}
+            </span>
+            <span className="font-semibold">
+              {selectedBatchNumbers.length} batch(es) selected ({selectedPendingAssignmentSum.toLocaleString('en-IN')} pending orders to assign)
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={fetchStockAssignmentData}
-              disabled={loadingTable}
-              title="Reload Pending Stock Assignment List"
-              className="ml-2 inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold text-slate-700 shadow-2xs hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 transition-all disabled:opacity-50"
+              onClick={() => setSelectedBatchNumbers([])}
+              className="px-3 py-1 font-semibold text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white cursor-pointer"
             >
-              <RefreshCw
-                className={`h-3.5 w-3.5 text-blue-600 dark:text-blue-400 ${
-                  loadingTable ? 'animate-spin' : ''
-                }`}
-              />
-              <span>Reload</span>
+              Deselect All
+            </button>
+            <button
+              type="button"
+              onClick={handleOpenConfirmModal}
+              disabled={assigningStock}
+              className="h-8 px-4 flex items-center gap-1.5 font-bold rounded-xl bg-amber-500 hover:bg-amber-600 text-white shadow-xs cursor-pointer active:scale-95 transition-all"
+            >
+              <Boxes size={14} />
+              <span>Assign Stock ({selectedBatchNumbers.length})</span>
             </button>
           </div>
-
-          <div className="flex items-center gap-4 text-xs font-semibold text-slate-600 dark:text-slate-400">
-            <span>
-              Total Orders: <strong className="text-slate-900 dark:text-white">{totalOrdersSum}</strong>
-            </span>
-            <span>
-              Pending Assignment:{' '}
-              <strong className="text-amber-600 dark:text-amber-400">
-                {pendingAssignmentSum}
-              </strong>
-            </span>
-          </div>
         </div>
+      )}
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs border-collapse">
-            <thead>
-              <tr className="border-b border-slate-200 bg-slate-100/70 text-slate-700 font-bold dark:border-slate-800 dark:bg-slate-800 dark:text-slate-300">
+      {/* =================================================================== */}
+      {/* MAIN STOCK ASSIGNMENT DATA TABLE SECTION */}
+      {/* =================================================================== */}
+      <div className="flex-1 min-h-0 bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-3xl shadow-2xs overflow-hidden flex flex-col">
+        
+        <div className="overflow-x-auto flex-1">
+          <table className="w-full text-left text-xs border-collapse min-w-[1100px]">
+            <thead className="sticky top-0 z-10">
+              <tr className="border-b border-slate-200 bg-slate-100/80 text-slate-700 font-bold dark:border-slate-800 dark:bg-slate-800 dark:text-slate-300">
                 <th className="px-4 py-3 text-center w-12">
                   <input
                     type="checkbox"
                     checked={isAllSelected}
                     onChange={toggleSelectAll}
                     disabled={filteredData.length === 0}
-                    className="rounded border-slate-300 text-amber-600 focus:ring-amber-500 cursor-pointer"
+                    className="rounded border-slate-300 text-amber-600 focus:ring-amber-500 cursor-pointer h-4 w-4"
                   />
                 </th>
                 <th className="px-4 py-3 uppercase">CLIENT NAME</th>
-                <th className="px-4 py-3 uppercase">ORDER DATE</th>
                 <th className="px-4 py-3 uppercase">BUSINESS UNIT</th>
-                <th className="px-4 py-3 uppercase">BATCH NO</th>
+                <th className="px-4 py-3 uppercase">ORDER DATE</th>
+                <th className="px-4 py-3 uppercase min-w-[220px] whitespace-nowrap">BATCH NO / ID</th>
                 <th className="px-4 py-3 text-center uppercase">TOTAL ORDER COUNT</th>
+                <th className="px-4 py-3 text-center uppercase">TOTAL PRODUCT COUNT</th>
                 <th className="px-4 py-3 text-center uppercase">PENDING STOCK ASSIGNMENT</th>
+                <th className="px-4 py-3 text-center uppercase">ELIGIBLE PRODUCT COUNT</th>
               </tr>
             </thead>
 
             <tbody className="divide-y divide-slate-200/60 bg-white dark:divide-slate-800 dark:bg-slate-900">
               {loadingTable ? (
                 <tr>
-                  <td colSpan={7} className="py-12 text-center text-slate-500">
+                  <td colSpan={9} className="py-20 text-center text-slate-500">
                     <Loader2 className="mx-auto h-7 w-7 animate-spin text-amber-500" />
                     <span className="mt-2 block text-xs font-semibold">
                       Fetching stock assignment data...
@@ -664,7 +982,7 @@ export default function StockAssignmentClient() {
                 </tr>
               ) : filteredData.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-12 text-center text-slate-500">
+                  <td colSpan={9} className="py-20 text-center text-slate-500">
                     <Boxes className="mx-auto h-10 w-10 text-slate-300 dark:text-slate-700 mb-2" />
                     <p className="text-xs font-semibold text-slate-600 dark:text-slate-400">
                       No batch records found pending stock assignment.
@@ -692,27 +1010,44 @@ export default function StockAssignmentClient() {
                           type="checkbox"
                           checked={isSelected}
                           onChange={() => toggleSelectRow(item.orderBatchNumber)}
-                          className="rounded border-slate-300 text-amber-600 focus:ring-amber-500 cursor-pointer"
+                          className="rounded border-slate-300 text-amber-600 focus:ring-amber-500 cursor-pointer h-4 w-4"
                         />
                       </td>
                       <td className="px-4 py-3 font-semibold text-slate-900 dark:text-white">
-                        {item.clientName || 'Axis Pvt Ltd'}
-                      </td>
-                      <td className="px-4 py-3 font-medium text-slate-600 dark:text-slate-300 font-mono">
-                        {formatDateDisplay(item.orderDate || item.batchDate || item.createdAt)}
+                        {item.clientName || '—'}
                       </td>
                       <td className="px-4 py-3 font-medium text-slate-700 dark:text-slate-300">
-                        {item.businessUnitName || 'AXIS B2C UNIT'}
+                        {item.businessUnitName || '—'}
                       </td>
-                      <td className="px-4 py-3 font-mono font-bold text-blue-600 dark:text-blue-400">
-                        {item.orderBatchNumber}
+                      <td className="px-4 py-3 font-mono text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                        {formatDateDisplay(item.orderDate || item.date)}
+                      </td>
+                      <td className="px-4 py-3 font-mono text-xs whitespace-nowrap min-w-[220px]">
+                        <div>
+                          <span className="font-bold text-blue-600 dark:text-blue-400 block">
+                            {item.orderBatchNumber}
+                          </span>
+                          {Boolean((item as any).batchId || (item as any).id || (item as any).orderBatchId) && (
+                            <span className="block text-[10px] text-slate-400 dark:text-slate-500 font-normal">
+                              ID: {(item as any).batchId || (item as any).id || (item as any).orderBatchId}
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="px-4 py-3 text-center font-mono font-bold text-slate-800 dark:text-slate-200">
-                        {item.totalOrdersInBatch || 0}
+                        {(item.totalOrdersInBatch || 0).toLocaleString('en-IN')}
+                      </td>
+                      <td className="px-4 py-3 text-center font-mono font-bold text-slate-800 dark:text-slate-200">
+                        {(item.totalProductCount ?? item.totalOrdersInBatch ?? 0).toLocaleString('en-IN')}
                       </td>
                       <td className="px-4 py-3 text-center">
                         <span className="inline-flex items-center rounded-full bg-amber-100 px-3 py-0.5 font-mono text-xs font-extrabold text-amber-800 dark:bg-amber-950 dark:text-amber-300 border border-amber-300/60 dark:border-amber-800">
-                          {item.eligibleForStockAssignmentCount || 0}
+                          {(item.eligibleForStockAssignmentCount || 0).toLocaleString('en-IN')}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-center">
+                        <span className="inline-flex items-center rounded-full bg-emerald-100 px-3 py-0.5 font-mono text-xs font-extrabold text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 border border-emerald-300/60 dark:border-emerald-800">
+                          {(item.eligibleForStockAssignmentProductCount ?? item.eligibleForStockAssignmentCount ?? 0).toLocaleString('en-IN')}
                         </span>
                       </td>
                     </tr>
@@ -724,7 +1059,7 @@ export default function StockAssignmentClient() {
         </div>
 
         {/* Footer Info & Actions */}
-        <div className="flex flex-wrap items-center justify-between gap-3 p-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-800/20 text-xs text-slate-500">
+        <div className="flex flex-wrap items-center justify-between gap-3 p-4 border-t border-slate-100 dark:border-slate-800 bg-slate-50/40 dark:bg-slate-800/20 text-xs text-slate-500 shrink-0">
           <div>
             Showing <strong className="text-slate-800 dark:text-slate-200">{filteredData.length}</strong> batch entry(ies)
             {selectedBatchNumbers.length > 0 && (
@@ -781,7 +1116,7 @@ export default function StockAssignmentClient() {
               <button
                 onClick={handleCloseConfirmModal}
                 disabled={assigningStock}
-                className="rounded-xl p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800"
+                className="rounded-xl p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 cursor-pointer"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -904,7 +1239,7 @@ export default function StockAssignmentClient() {
                 type="button"
                 onClick={handleCloseConfirmModal}
                 disabled={assigningStock}
-                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 transition-all disabled:opacity-50"
+                className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 transition-all disabled:opacity-50 cursor-pointer"
               >
                 Cancel
               </button>
@@ -913,7 +1248,7 @@ export default function StockAssignmentClient() {
                 type="button"
                 onClick={executeStockAssignment}
                 disabled={assigningStock}
-                className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-red-600 to-amber-500 px-6 py-2.5 text-xs font-black text-white shadow-md hover:from-red-700 hover:to-amber-600 active:scale-95 transition-all disabled:opacity-50"
+                className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-red-600 to-amber-500 px-6 py-2.5 text-xs font-black text-white shadow-md hover:from-red-700 hover:to-amber-600 active:scale-95 transition-all disabled:opacity-50 cursor-pointer"
               >
                 {assigningStock ? (
                   <div className="flex items-center gap-2">
@@ -992,7 +1327,7 @@ export default function StockAssignmentClient() {
             <button
               type="button"
               onClick={handleCloseSuccessModal}
-              className="w-full rounded-xl bg-blue-600 py-3 text-xs font-bold text-white shadow-md hover:bg-blue-700 active:scale-95 transition-all uppercase tracking-wider"
+              className="w-full rounded-xl bg-blue-600 py-3 text-xs font-bold text-white shadow-md hover:bg-blue-700 active:scale-95 transition-all uppercase tracking-wider cursor-pointer"
             >
               CLOSE
             </button>

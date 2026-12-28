@@ -324,7 +324,7 @@ export default function AlternateImportModal({ open, onClose, onSuccess }: Alter
             <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden bg-white dark:bg-slate-900 flex flex-col max-h-[220px]">
               <div className="px-4 py-2.5 bg-slate-50 dark:bg-slate-950/20 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs">
                 <div className="flex items-center gap-2">
-                  <span className="font-bold text-slate-700 dark:text-slate-350">Import Processing Summary</span>
+                  <span className="font-bold text-slate-700 dark:text-slate-300">Import Processing Summary</span>
                   {results.filter((x) => !x.success).length > 0 && (
                     <span className="text-[10px] bg-red-100 text-red-600 px-2 py-0.5 rounded font-bold flex items-center gap-1">
                       <AlertCircle size={10} /> {results.filter((x) => !x.success).length} Errors
@@ -346,7 +346,7 @@ export default function AlternateImportModal({ open, onClose, onSuccess }: Alter
                   </button>
                 </div>
               </div>
-              <div className="flex-1 overflow-y-auto scrollbar-thin divide-y divide-slate-100 dark:divide-slate-850 p-2 space-y-1">
+              <div className="flex-1 overflow-y-auto scrollbar-thin divide-y divide-slate-100 dark:divide-slate-800 p-2 space-y-1">
                 {results.map((row, idx) => (
                   <div key={`imp-${idx}`} className="flex items-center justify-between py-1.5 px-2 text-[11px]">
                     <div className="flex items-center gap-2 min-w-0">

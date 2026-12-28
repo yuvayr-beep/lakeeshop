@@ -567,7 +567,7 @@ export default function AlternateProductsClient() {
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search primary or alternate products by name/SKU..."
-              className="w-full h-9 pl-9 pr-4 text-xs bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-800 dark:text-slate-200 font-medium"
+              className="w-full h-9 pl-9 pr-4 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-800 dark:text-slate-200 font-medium"
             />
           </div>
 
@@ -664,7 +664,7 @@ export default function AlternateProductsClient() {
                   setSelectedUploadFile(null);
                   setUploadResults(null);
                 }}
-                className="px-2.5 py-1 text-slate-500 hover:text-slate-700 dark:hover:text-slate-350 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-850 rounded-lg transition-all"
+                className="px-2.5 py-1 text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-all"
               >
                 Cancel
               </button>
@@ -680,7 +680,7 @@ export default function AlternateProductsClient() {
                 className={`flex flex-col items-center justify-center w-full max-w-lg h-36 border-2 border-dashed rounded-xl cursor-pointer transition-all p-4 text-center ${
                   dragActiveUpload
                     ? 'border-blue-500 bg-blue-50/50 dark:bg-blue-950/40'
-                    : 'border-slate-350 hover:border-blue-500 dark:border-slate-750 dark:hover:border-blue-500 bg-slate-50/50 hover:bg-slate-100/50 dark:bg-slate-950/20 dark:hover:bg-slate-950/40'
+                    : 'border-slate-300 hover:border-blue-500 dark:border-slate-700 dark:hover:border-blue-500 bg-slate-50/50 hover:bg-slate-100/50 dark:bg-slate-950/20 dark:hover:bg-slate-950/40'
                 }`}
               >
                 <div className="flex flex-col items-center justify-center space-y-2 pointer-events-none">
@@ -696,7 +696,7 @@ export default function AlternateProductsClient() {
                       </span>
                     )}
                   </p>
-                  <p className="text-[10px] text-slate-450">File format: .xls & .xlsx</p>
+                  <p className="text-[10px] text-slate-400">File format: .xls & .xlsx</p>
                 </div>
                 <input
                   ref={uploadInputRef}
@@ -716,7 +716,7 @@ export default function AlternateProductsClient() {
                   type="button"
                   onClick={handleDownloadTemplate}
                   disabled={downloadingTemplate}
-                  className="flex items-center gap-1.5 px-4 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-750 text-slate-650 dark:text-slate-300 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-750 transition-colors shadow-sm"
+                  className="flex items-center gap-1.5 px-4 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 transition-colors shadow-sm"
                 >
                   <Download size={12} />
                   Download Template Excel
@@ -740,7 +740,7 @@ export default function AlternateProductsClient() {
                 <div className="w-full max-w-xl border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden bg-white dark:bg-slate-900 flex flex-col max-h-[220px] mt-2">
                   <div className="px-4 py-2 bg-slate-50 dark:bg-slate-950/20 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs">
                     <div className="flex items-center gap-2">
-                      <span className="font-bold text-slate-700 dark:text-slate-350">
+                      <span className="font-bold text-slate-700 dark:text-slate-300">
                         Import Processing Summary
                       </span>
                       {uploadResults.filter((x) => !x.success).length > 0 && (
@@ -765,7 +765,7 @@ export default function AlternateProductsClient() {
                       </button>
                     </div>
                   </div>
-                  <div className="flex-1 overflow-y-auto scrollbar-thin divide-y divide-slate-100 dark:divide-slate-850 p-2 space-y-1">
+                  <div className="flex-1 overflow-y-auto scrollbar-thin divide-y divide-slate-100 dark:divide-slate-800 p-2 space-y-1">
                     {uploadResults.map((row, idx) => (
                       <div key={`imp-${idx}`} className="flex items-center justify-between py-1.5 px-2 text-[11px]">
                         <div className="flex items-center gap-2 min-w-0">
@@ -848,13 +848,13 @@ export default function AlternateProductsClient() {
                   <th className="py-3 px-4 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-850 text-xs">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
                 {paginatedRelations.map((parent) => {
                   const isExpanded = expandedRowIds.has(parent.productId);
 
                   return (
                     <React.Fragment key={`parent-${parent.productId}`}>
-                      <tr className="hover:bg-slate-50/50 dark:hover:bg-slate-850/50 transition-colors font-medium">
+                      <tr className="hover:bg-slate-50/50 dark:hover:bg-slate-800/50 transition-colors font-medium">
                         <td className="py-3 px-4 text-center">
                           <button
                             type="button"
@@ -909,7 +909,7 @@ export default function AlternateProductsClient() {
                         <tr className="bg-slate-50/30 dark:bg-slate-950/20">
                           <td colSpan={4} className="py-3 px-6">
                             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-inner">
-                              <div className="px-4 py-2 bg-slate-100/60 dark:bg-slate-850/60 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                              <div className="px-4 py-2 bg-slate-100/60 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-500">
                                 <span>Assigned Alternate Products</span>
                                 <span>Priority & Controls</span>
                               </div>
@@ -917,7 +917,7 @@ export default function AlternateProductsClient() {
                                 {parent.alternates.map((child, idx) => (
                                   <div
                                     key={`child-${child.alternateId}`}
-                                    className="flex items-center justify-between px-4 py-2 text-xs hover:bg-slate-50/50 dark:hover:bg-slate-850/50 transition-colors"
+                                    className="flex items-center justify-between px-4 py-2 text-xs hover:bg-slate-50/50 dark:hover:bg-slate-800/50 transition-colors"
                                   >
                                     <div className="flex items-center gap-3 min-w-0">
                                       <span className="w-5 h-5 rounded-full bg-blue-100 dark:bg-blue-950 text-blue-600 dark:text-blue-400 font-bold text-[10px] flex items-center justify-center flex-shrink-0">
@@ -1003,7 +1003,7 @@ export default function AlternateProductsClient() {
               <select
                 value={itemsPerPage}
                 onChange={(e) => setItemsPerPage(Number(e.target.value))}
-                className="h-8 px-2 bg-slate-50 dark:bg-slate-850 border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none text-xs font-bold text-slate-700 dark:text-slate-300"
+                className="h-8 px-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none text-xs font-bold text-slate-700 dark:text-slate-300"
               >
                 <option value={15}>15 per page</option>
                 <option value={25}>25 per page</option>

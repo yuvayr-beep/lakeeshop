@@ -2,7 +2,7 @@
 // 1. INWARD INSPECTION & SCAN ENUMS & TYPES
 // ==========================================
 
-export type BarcodeIdentifierType = 'AWB' | 'COURIER_AWB' | 'PACK_REF_NO' | 'EXECUTION_ID';
+export type BarcodeIdentifierType = 'AWB' | 'COURIER_AWB' | 'PACK_REF_NO' | 'EXECUTION_REF_NO' | 'EXECUTION_ID';
 
 export type ReturnedStockCondition = 'AVAILABLE' | 'DAMAGED' | 'DEFECTIVE';
 
@@ -39,16 +39,27 @@ export type ClaimSource = 'COURIER_RETURN_RTO' | 'CUSTOMER_REVERSE_PICKUP';
 // ==========================================
 
 export interface CourierReturnScanItem {
-  identifier: string;            // AWB or Pack Ref No
+  identifier: string;            // Execution ID or entered identifier
+  executionId?: number;
+  packRefNo?: string;
+  childOrderRefNo?: string;
   statusDate: string;            // ISO Date: "2026-10-08T17:30:00"
   stockStatus: ReturnedStockCondition;
   remarks?: string;
   evidenceFileUrl?: string;      // URL of unboxing video or damage photo proof
+  wrongProductId?: number;
+  wrongSku?: string;
+  productName?: string;
+  sku?: string;
+  clientName?: string;
+  orderRefNo?: string;
+  statusId?: number;             // 13 = RTO, 20 = REVERSE_PICKUP
+  returnCategory?: 'RTO' | 'REVERSE_PICKUP';
 }
 
 export interface ExecutionTransitionRequest {
   type: BarcodeIdentifierType;   // Defaults to "AWB"
-  statusId: number;              // Always 13 for RTO
+  statusId: number;              // 13 for RTO, 20 for Reverse Pickup
   items: CourierReturnScanItem[];
 }
 

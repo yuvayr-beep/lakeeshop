@@ -30,7 +30,7 @@ export default function CcEmailModal({ ccList, onClose }: CcEmailModalProps) {
       {/* Modal Box */}
       <div className="relative bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-md flex flex-col border border-slate-200 dark:border-slate-800 animate-in fade-in zoom-in-95 duration-200 overflow-hidden">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-150 dark:border-slate-800">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800">
           <div className="flex items-center gap-2">
             <Mail className="text-blue-500" size={18} />
             <h3 className="text-sm font-bold text-slate-800 dark:text-white uppercase tracking-wider">
@@ -48,7 +48,7 @@ export default function CcEmailModal({ ccList, onClose }: CcEmailModalProps) {
         {/* Content */}
         <div className="p-6 space-y-4">
           <div className="flex items-center justify-between">
-            <span className="text-xs text-slate-450 uppercase font-bold tracking-wide">
+            <span className="text-xs text-slate-400 uppercase font-bold tracking-wide">
               {emails.length} CC recipient{emails.length > 1 ? 's' : ''}
             </span>
             <button
@@ -60,9 +60,9 @@ export default function CcEmailModal({ ccList, onClose }: CcEmailModalProps) {
             </button>
           </div>
 
-          <div className="max-h-60 overflow-y-auto space-y-2 border border-slate-150 dark:border-slate-800 rounded-xl p-3 bg-slate-50/50 dark:bg-slate-950/20">
+          <div className="max-h-60 overflow-y-auto space-y-2 border border-slate-200 dark:border-slate-800 rounded-xl p-3 bg-slate-50/50 dark:bg-slate-950/20">
             {emails.map((email, index) => (
-              <div key={index} className="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-350">
+              <div key={index} className="flex items-center gap-2 text-sm text-slate-700 dark:text-slate-300">
                 <span className="w-1.5 h-1.5 rounded-full bg-blue-500" />
                 <span className="truncate">{email}</span>
               </div>
@@ -71,10 +71,10 @@ export default function CcEmailModal({ ccList, onClose }: CcEmailModalProps) {
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-3.5 bg-slate-50 dark:bg-slate-900/50 border-t border-slate-150 dark:border-slate-800 flex justify-end">
+        <div className="px-6 py-3.5 bg-slate-50 dark:bg-slate-900/50 border-t border-slate-200 dark:border-slate-800 flex justify-end">
           <button
             onClick={onClose}
-            className="px-4 py-2 text-xs font-semibold bg-slate-200 hover:bg-slate-300 dark:bg-slate-850 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-xl transition-all"
+            className="px-4 py-2 text-xs font-semibold bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-xl transition-all"
           >
             Close
           </button>

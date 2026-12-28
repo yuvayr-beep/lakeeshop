@@ -1,6 +1,16 @@
 'use client';
 import React, { useState, useEffect } from 'react';
-import { X, Download, FileText, Check, RefreshCw, CheckSquare, Square, Info, Search } from 'lucide-react';
+import {
+  X,
+  Download,
+  FileText,
+  Check,
+  RefreshCw,
+  CheckSquare,
+  Square,
+  Info,
+  Search,
+} from 'lucide-react';
 import axiosInstance from '@/lib/axios';
 import { toast } from 'sonner';
 
@@ -23,7 +33,7 @@ export default function ProductExportModal({
   onResetExportAll,
   exportingAll,
   exportProgress,
-  exportDownloadUrl
+  exportDownloadUrl,
 }: ProductExportModalProps) {
   const [exportType, setExportType] = useState<ExportType>('all');
   const [fields, setFields] = useState<string[]>([]);
@@ -96,7 +106,7 @@ export default function ProductExportModal({
     setDownloading(true);
     const toastId = toast.loading('Generating custom export template...');
     try {
-      let skusArr: string[] = [""];
+      let skusArr: string[] = [''];
       let finalPrepopulate = true;
 
       if (skuInputText.trim()) {
@@ -108,7 +118,7 @@ export default function ProductExportModal({
         if (skusArr.length > 0) {
           finalPrepopulate = false;
         } else {
-          skusArr = [""];
+          skusArr = [''];
         }
       }
 
@@ -116,16 +126,18 @@ export default function ProductExportModal({
         fields: selectedFields,
         prepopulateAll: finalPrepopulate,
         skus: skusArr,
-        clientId: 0
+        clientId: 0,
       };
       const response = await axiosInstance.post('/prod/products/edit-template', payload, {
         responseType: 'blob',
         headers: {
           Accept: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-          'Content-Type': 'application/json'
-        }
+          'Content-Type': 'application/json',
+        },
       });
-      const blob = new Blob([response.data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      const blob = new Blob([response.data], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
@@ -151,30 +163,22 @@ export default function ProductExportModal({
       let blob: Blob | null = null;
       let filename = `all_products_export_${Date.now()}.xlsx`;
 
-      // 1. If exportDownloadUrl exists, try streaming from exportDownloadUrl first
+      // 1. If exportDownloadUrl exists, prioritize downloading the completed file
       if (exportDownloadUrl) {
+        // Extract clean filename from the export URL if present
+        const urlParts = exportDownloadUrl.split('/');
+        const extracted = urlParts[urlParts.length - 1]?.split('?')[0];
+        if (extracted && (extracted.endsWith('.xlsx') || extracted.endsWith('.xls'))) {
+          filename = extracted;
+        }
+
+        // Try downloading via internal proxy route to bypass CORS preflight
         try {
-          let fetchUrl = exportDownloadUrl;
-          if (fetchUrl.startsWith('https://v2.lakeetech.com')) {
-            fetchUrl = fetchUrl.replace('https://v2.lakeetech.com', '');
-          }
-          if (fetchUrl.startsWith('/api/proxy')) {
-            fetchUrl = fetchUrl.replace('/api/proxy', '');
-          }
-
-          const response = await axiosInstance.get(fetchUrl, {
-            responseType: 'blob',
-            timeout: 600000,
-            headers: {
-              Accept: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/octet-stream, */*'
-            }
-          });
-
-          if (response.data && response.data.size > 500) {
-            blob = new Blob([response.data], {
-              type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-            });
-            const contentDisposition = response.headers?.['content-disposition'] ? String(response.headers['content-disposition']) : '';
+          const proxyUrl = `/api/download-export?url=${encodeURIComponent(exportDownloadUrl)}`;
+          const response = await fetch(proxyUrl);
+          if (response.ok) {
+            blob = await response.blob();
+            const contentDisposition = response.headers.get('content-disposition');
             if (contentDisposition) {
               const match = contentDisposition.match(/filename="?([^";]+)"?/);
               if (match && match[1]) {
@@ -182,12 +186,52 @@ export default function ProductExportModal({
               }
             }
           }
-        } catch (err) {
-          console.warn('exportDownloadUrl stream failed, falling back to prepopulated template:', err);
+        } catch (proxyErr) {
+          console.warn('Proxy download attempt failed, falling back to direct anchor:', proxyErr);
+        }
+
+        // If proxy succeeded and returned valid blob, trigger standard download
+        if (blob && blob.size > 500) {
+          const blobUrl = URL.createObjectURL(blob);
+          const link = document.createElement('a');
+          link.href = blobUrl;
+          link.setAttribute('download', filename);
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+          URL.revokeObjectURL(blobUrl);
+
+          toast.success('Excel catalog downloaded successfully with full product data!', {
+            id: toastId,
+          });
+          if (onResetExportAll) {
+            onResetExportAll();
+          }
+          return;
+        }
+
+        // Direct browser anchor fallback: standard GET navigation bypasses CORS preflight completely
+        try {
+          const link = document.createElement('a');
+          link.href = exportDownloadUrl;
+          link.setAttribute('download', filename);
+          link.setAttribute('target', '_blank');
+          link.setAttribute('rel', 'noopener noreferrer');
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+
+          toast.success('Excel catalog download started!', { id: toastId });
+          if (onResetExportAll) {
+            onResetExportAll();
+          }
+          return;
+        } catch (anchorErr) {
+          console.warn('Direct anchor download failed:', anchorErr);
         }
       }
 
-      // 2. Fallback: If blob is null or <= 500 bytes (empty template), request prepopulated catalog Excel via edit-template
+      // 2. Only if exportDownloadUrl was completely absent or empty, fall back to synchronous prepopulated template
       if (!blob || blob.size <= 500) {
         let exportFields = fields;
         if (!exportFields || exportFields.length === 0) {
@@ -200,8 +244,8 @@ export default function ProductExportModal({
         const payload = {
           fields: exportFields.length > 0 ? exportFields : [],
           prepopulateAll: true,
-          skus: [""],
-          clientId: 0
+          skus: [''],
+          clientId: 0,
         };
 
         const response = await axiosInstance.post('/prod/products/edit-template', payload, {
@@ -209,12 +253,12 @@ export default function ProductExportModal({
           timeout: 600000,
           headers: {
             Accept: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-            'Content-Type': 'application/json'
-          }
+            'Content-Type': 'application/json',
+          },
         });
 
         blob = new Blob([response.data], {
-          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         });
       }
 
@@ -231,7 +275,9 @@ export default function ProductExportModal({
       document.body.removeChild(link);
       URL.revokeObjectURL(blobUrl);
 
-      toast.success('Excel catalog downloaded successfully with full product data!', { id: toastId });
+      toast.success('Excel catalog downloaded successfully with full product data!', {
+        id: toastId,
+      });
 
       if (onResetExportAll) {
         onResetExportAll();
@@ -258,7 +304,8 @@ export default function ProductExportModal({
               Download Products
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Choose between exporting all products or generating a custom template with selected fields.
+              Choose between exporting all products or generating a custom template with selected
+              fields.
             </p>
           </div>
           <button
@@ -284,7 +331,7 @@ export default function ProductExportModal({
                   className={`w-full text-left px-3.5 py-2.5 text-xs font-bold rounded-xl transition-all border flex items-center justify-between ${
                     exportType === 'all'
                       ? 'bg-blue-50 dark:bg-blue-950/20 border-blue-200 dark:border-blue-800/80 text-blue-700 dark:text-blue-400'
-                      : 'bg-slate-50 dark:bg-slate-900 border-slate-200/60 dark:border-slate-800 text-slate-650 dark:text-slate-350 hover:bg-slate-100'
+                      : 'bg-slate-50 dark:bg-slate-900 border-slate-200/60 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100'
                   }`}
                 >
                   <span>Download All Products</span>
@@ -295,7 +342,7 @@ export default function ProductExportModal({
                   className={`w-full text-left px-3.5 py-2.5 text-xs font-bold rounded-xl transition-all border flex items-center justify-between ${
                     exportType === 'custom'
                       ? 'bg-blue-50 dark:bg-blue-950/20 border-blue-200 dark:border-blue-800/80 text-blue-700 dark:text-blue-400'
-                      : 'bg-slate-50 dark:bg-slate-900 border-slate-200/60 dark:border-slate-800 text-slate-650 dark:text-slate-350 hover:bg-slate-100'
+                      : 'bg-slate-50 dark:bg-slate-900 border-slate-200/60 dark:border-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100'
                   }`}
                 >
                   <span>Custom Download</span>
@@ -324,7 +371,9 @@ export default function ProductExportModal({
                 <div className="p-4 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 rounded-full mb-3">
                   <Download size={28} />
                 </div>
-                <h3 className="text-sm font-bold text-slate-800 dark:text-white">Download All Products</h3>
+                <h3 className="text-sm font-bold text-slate-800 dark:text-white">
+                  Download All Products
+                </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-sm">
                   Exporting will prepare all catalog items for offline spreadsheet edits.
                 </p>
@@ -336,7 +385,7 @@ export default function ProductExportModal({
                         <span>Preparing file...</span>
                         <span>{exportProgress}%</span>
                       </div>
-                      <div className="w-full bg-slate-200 dark:bg-slate-850 h-2 rounded-full overflow-hidden">
+                      <div className="w-full bg-slate-200 dark:bg-slate-800 h-2 rounded-full overflow-hidden">
                         <div
                           className="bg-emerald-500 h-full transition-all duration-300"
                           style={{ width: `${exportProgress}%` }}
@@ -383,7 +432,7 @@ export default function ProductExportModal({
                 {/* Specific SKUs Filter Card */}
                 <div className="border border-slate-200 dark:border-slate-800 rounded-xl p-4 bg-white dark:bg-slate-900 space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-slate-750 dark:text-slate-250 block">
+                    <span className="text-xs font-bold text-slate-700 dark:text-slate-200 block">
                       Specific SKUs (Optional)
                     </span>
                     {skuInputText.trim() && (
@@ -392,8 +441,9 @@ export default function ProductExportModal({
                       </span>
                     )}
                   </div>
-                  <p className="text-[10px] text-slate-550 dark:text-slate-400">
-                    If empty, template will prepopulate with all products' existing data. If SKUs are supplied, only those SKUs will be exported (Without Data Mode).
+                  <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                    If empty, template will prepopulate with all products' existing data. If SKUs
+                    are supplied, only those SKUs will be exported (Without Data Mode).
                   </p>
                   <textarea
                     rows={2}
@@ -430,7 +480,10 @@ export default function ProductExportModal({
 
                   {/* Search Input Box */}
                   <div className="relative flex-shrink-0">
-                    <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                    <Search
+                      size={14}
+                      className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
+                    />
                     <input
                       type="text"
                       value={fieldSearchQuery}
@@ -460,7 +513,7 @@ export default function ProductExportModal({
                       <span>No fields matching &quot;{fieldSearchQuery}&quot;</span>
                     </div>
                   ) : (
-                    <div className="flex-1 overflow-y-auto scrollbar-thin max-h-[200px] grid grid-cols-2 md:grid-cols-3 gap-2 pr-1 text-slate-750 dark:text-slate-300">
+                    <div className="flex-1 overflow-y-auto scrollbar-thin max-h-[200px] grid grid-cols-2 md:grid-cols-3 gap-2 pr-1 text-slate-700 dark:text-slate-300">
                       {filteredFields.map((field) => {
                         const isSelected = selectedFields.includes(field);
                         return (
@@ -468,7 +521,7 @@ export default function ProductExportModal({
                             key={field}
                             type="button"
                             onClick={() => toggleField(field)}
-                            className="flex items-center gap-1.5 text-left p-1 hover:bg-slate-50 dark:hover:bg-slate-850 rounded text-[11px] font-medium transition-colors"
+                            className="flex items-center gap-1.5 text-left p-1 hover:bg-slate-50 dark:hover:bg-slate-800 rounded text-[11px] font-medium transition-colors"
                           >
                             {isSelected ? (
                               <CheckSquare size={13} className="text-blue-600 flex-shrink-0" />

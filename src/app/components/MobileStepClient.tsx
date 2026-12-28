@@ -92,7 +92,7 @@ export default function MobileStepClient() {
             onChange={handleChange}
             autoFocus
             maxLength={10}
-            className="flex-1 text-sm text-gray-700 bg-transparent outline-none placeholder:text-gray-400"
+            className="flex-1 text-sm text-black bg-transparent outline-none placeholder:text-gray-400"
             style={{ fontFamily: "'Caveat', cursive", fontSize: '1rem' }}
           />
         </div>

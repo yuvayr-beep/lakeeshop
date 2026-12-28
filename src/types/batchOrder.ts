@@ -7,6 +7,8 @@ export interface BatchOrderItem {
   clientName?: string;
   businessUnitId?: number;
   businessUnitName?: string;
+  programId?: number | null;
+  programName?: string | null;
   orderFileName?: string;
   uploadedAt?: string;
   totalOrderCount?: number;
@@ -37,11 +39,16 @@ export interface BatchOrderItem {
 
 export interface BatchUploadResponse {
   batchId: number;
+  batchIds?: number[];
+  duplicateBatchId?: number | null;
   batchNo?: string;
   totalRows: number;
   savedRows: number;
   failedRows: number;
   failures: any[];
+  templateId?: number;
+  clientId?: number;
+  businessUnitId?: number;
 }
 
 export interface BatchErrorSummaryItem {

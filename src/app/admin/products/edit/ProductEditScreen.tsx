@@ -3,12 +3,18 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   ArrowLeft, Eye, Send, CheckCircle2, AlertCircle,
-  LayoutGrid, Bold, Italic, Link, List, ListOrdered, ImageIcon, Loader2, Code,
+  LayoutGrid, Bold, Italic, Link, List, ListOrdered, ImageIcon, Loader2, Code, Sparkles,
 } from 'lucide-react';
 import ProductDataTabs, { defaultProductDataState, ProductDataState } from '../create/components/ProductDataTabs';
 import { ProductImageBox, ProductGalleryBox, CategoriesBox, BrandBox, ProductTypeBox } from '../create/components/ProductSidebar';
 import axiosInstance from '@/lib/axios';
 import { getMediaViewUrl } from '@/services/mediaApi';
+import { canAccessDescriptionFormatter } from '@/lib/descriptionFormatter';
+import {
+  plainTextToStructuredHtml,
+  htmlToFormattedPlainText,
+  formatProductDescriptionPair,
+} from '@/lib/descriptionFormatter';
 
 type Notif = { type: 'success' | 'error'; msg: string } | null;
 
@@ -19,12 +25,19 @@ const SECTION_NAV = [
   { id: 'summary', label: '04 — Summary', desc: 'Short description' },
 ];
 
-const stripHtml = (html: string) => {
-  return html
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/p>/gi, '\n')
+const stripHtml = (html: string) => htmlToFormattedPlainText(html);
+
+const sanitizeDescriptionValue = (value?: string | null): string => {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+  const stripped = trimmed
+    .replace(/&nbsp;/gi, ' ')
     .replace(/<[^>]*>/g, '')
-    .trim();
+    .trim()
+    .toUpperCase();
+  if (stripped === 'NULL' || stripped === 'UNDEFINED') return '';
+  return trimmed;
 };
 
 function SectionHeader({ index, title }: { index: string; title: string }) {
@@ -84,6 +97,69 @@ const parseSingleProduct = (resData: any): any => {
   return parsed.length > 0 ? parsed[0] : null;
 };
 
+// cURL Logging Helpers for /admin/products/edit
+export const logProductEditApiCurl = (
+  method: string,
+  endpoint: string,
+  body?: any,
+  acceptHeader = 'application/json'
+) => {
+  if (typeof window === 'undefined') return;
+
+  const token = localStorage.getItem('accessToken') || 'YOUR_ACCESS_TOKEN';
+  const swaggerUrl = 'https://v2.lakeetech.com' + endpoint;
+  const origin = window.location.origin;
+  const proxyUrl = origin + '/api/proxy' + endpoint;
+
+  const bodyStr = body ? (typeof body === 'string' ? body : JSON.stringify(body, null, 2)) : '';
+
+  const swaggerLines = [
+    "curl -X '" + method + "' \\",
+    "  '" + swaggerUrl + "' \\",
+    "  -H 'accept: " + acceptHeader + "' \\",
+    "  -H 'Authorization: Bearer " + token + "'" + (body ? " \\" : ""),
+    ...(body ? ["  -H 'Content-Type: application/json' \\"] : []),
+    ...(body ? ["  -d '" + bodyStr + "'"] : []),
+  ];
+
+  const proxyLines = [
+    "curl -X '" + method + "' \\",
+    "  '" + proxyUrl + "' \\",
+    "  -H 'accept: " + acceptHeader + "' \\",
+    "  -H 'Authorization: Bearer " + token + "'" + (body ? " \\" : ""),
+    ...(body ? ["  -H 'Content-Type: application/json' \\"] : []),
+    ...(body ? ["  -d '" + bodyStr + "'"] : []),
+  ];
+
+  console.group('%c🌐 [PRODUCT EDIT] cURL Request [' + method + '] ' + endpoint, 'color: #3b82f6; font-weight: bold; font-size: 12px;');
+  console.log('%c📋 cURL Command (Swagger / Production):', 'color: #10b981; font-weight: bold;');
+  console.log(swaggerLines.join('\n'));
+  console.log('%c🔗 Local Proxy URL:', 'color: #6366f1; font-weight: bold;');
+  console.log(proxyLines.join('\n'));
+  if (body) {
+    console.log('%c📦 Request Payload Body:', 'color: #f59e0b; font-weight: bold;', body);
+  }
+  console.groupEnd();
+};
+
+export const logProductEditApiResponse = (method: string, endpoint: string, status: number, data: any) => {
+  if (typeof window === 'undefined') return;
+  console.group('%c✅ [PRODUCT EDIT] Response [' + status + '] ' + method + ' ' + endpoint, 'color: #10b981; font-weight: bold; font-size: 12px;');
+  console.log('%cStatus Code:', 'color: #10b981; font-weight: bold;', status);
+  console.log('%cResponse Body / Data:', 'color: #0284c7; font-weight: bold;', data);
+  console.groupEnd();
+};
+
+export const logProductEditApiError = (method: string, endpoint: string, error: any) => {
+  if (typeof window === 'undefined') return;
+  const status = error?.response?.status || 'ERR';
+  const errData = error?.response?.data || error?.message;
+  console.group('%c❌ [PRODUCT EDIT] Error [' + status + '] ' + method + ' ' + endpoint, 'color: #ef4444; font-weight: bold; font-size: 12px;');
+  console.log('%cStatus Code:', 'color: #ef4444; font-weight: bold;', status);
+  console.log('%cError Details:', 'color: #ef4444; font-weight: bold;', errData);
+  console.groupEnd();
+};
+
 export default function ProductEditScreen({ productId }: ProductEditScreenProps) {
   const router = useRouter();
   const [loadingProduct, setLoadingProduct] = useState(true);
@@ -103,6 +179,11 @@ export default function ProductEditScreen({ productId }: ProductEditScreenProps)
   const [originalProduct, setOriginalProduct] = useState<any>(null);
   const [mainImage, setMainImage] = useState<string | null>(null);
   const [galleryImages, setGalleryImages] = useState<string[]>([]);
+  const [canFormatDescriptions, setCanFormatDescriptions] = useState(false);
+
+  useEffect(() => {
+    setCanFormatDescriptions(canAccessDescriptionFormatter());
+  }, []);
 
   const sectionRefs = useRef<Record<string, HTMLElement | null>>({});
 
@@ -127,12 +208,12 @@ export default function ProductEditScreen({ productId }: ProductEditScreenProps)
         editorRef.current.innerHTML = description;
       }
     }
-  }, [editorMode, description]);
+  }, [editorMode, description, loadingProduct]);
 
   const handleVisualInput = (e: React.FormEvent<HTMLDivElement>) => {
     const html = e.currentTarget.innerHTML;
     setDescription(html);
-    setPlainText(e.currentTarget.innerText || '');
+    setPlainText(htmlToFormattedPlainText(html));
   };
 
   const executeCommand = (command: string, value: string = '') => {
@@ -141,8 +222,27 @@ export default function ProductEditScreen({ productId }: ProductEditScreenProps)
     if (editorRef.current) {
       const html = editorRef.current.innerHTML;
       setDescription(html);
-      setPlainText(editorRef.current.innerText || '');
+      setPlainText(htmlToFormattedPlainText(html));
     }
+  };
+
+  const handleAutoFormatDescription = () => {
+    const source =
+      editorMode === 'visual'
+        ? editorRef.current?.innerHTML || description || plainText
+        : description || plainText;
+    if (!source || !source.trim()) {
+      showNotif('error', 'Enter a product description first before formatting.');
+      return;
+    }
+    const formattedHtml = plainTextToStructuredHtml(source);
+    const formattedPlain = htmlToFormattedPlainText(formattedHtml);
+    setDescription(formattedHtml);
+    setPlainText(formattedPlain);
+    if (editorRef.current) {
+      editorRef.current.innerHTML = formattedHtml;
+    }
+    showNotif('success', 'Converted description to structured HTML and formatted plain text!');
   };
 
   useEffect(() => {
@@ -156,10 +256,12 @@ export default function ProductEditScreen({ productId }: ProductEditScreenProps)
         setOriginalProduct(data);
         
         setTitle(data.baseProductName || '');
-        const htmlVal = data.longDescriptionHtml || data.longDescription || '';
+        const sanitizedHtml = sanitizeDescriptionValue(data.longDescriptionHtml);
+        const sanitizedPlain = sanitizeDescriptionValue(data.longDescription);
+        const htmlVal = sanitizedHtml || sanitizedPlain;
         setDescription(htmlVal);
-        setPlainText(data.longDescription || stripHtml(htmlVal));
-        setShortDesc(data.shortDescription || '');
+        setPlainText(sanitizedPlain || sanitizeDescriptionValue(stripHtml(htmlVal)));
+        setShortDesc(sanitizeDescriptionValue(data.shortDescription));
         setCategoryId(String(data.categoryId || '1'));
         setBrandId(String(data.brandId || '1'));
         setProductTypeId(String(data.productTypeId || '1'));
@@ -211,6 +313,7 @@ export default function ProductEditScreen({ productId }: ProductEditScreenProps)
           modelNumber: data.modelNumber || '',
           selectedHsn: String(data.hsnId || '1'),
           eanCode: data.eanCode || '',
+          countryOfOrigin: data.countryOfOrigin || '',
           sku: data.defaultSku || '',
           manageStock: false,
           stockQty: '',
@@ -278,54 +381,88 @@ export default function ProductEditScreen({ productId }: ProductEditScreenProps)
         });
       });
 
+      const parseNullableNumber = (val: any): number | null => {
+        if (val === null || val === undefined) return null;
+        if (typeof val === 'string' && val.trim() === '') return null;
+        const num = Number(val);
+        if (isNaN(num) || num === 0) return null;
+        return num;
+      };
+
+      const parseNullableString = (val: any): string | null => {
+        if (val === null || val === undefined) return null;
+        if (typeof val === 'string') {
+          const trimmed = val.trim();
+          if (trimmed === '' || trimmed === '0') return null;
+          return trimmed;
+        }
+        return null;
+      };
+
+      const lengthVal = parseNullableNumber(productData.length);
+      const widthVal = parseNullableNumber(productData.width);
+      const heightVal = parseNullableNumber(productData.height);
+      const weightVal = parseNullableNumber(productData.weight);
+      const genderVal = parseNullableString(productData.gender);
+
+      const dimensionsPayload = (lengthVal !== null || widthVal !== null || heightVal !== null || weightVal !== null)
+        ? {
+            length: lengthVal,
+            width: widthVal,
+            height: heightVal,
+            weight: weightVal,
+          }
+        : null;
+
+      const formattedDesc = formatProductDescriptionPair(
+        sanitizeDescriptionValue(plainText),
+        sanitizeDescriptionValue(description)
+      );
+
       payload = {
-        baseProductName: title,
-        defaultSku: productData.sku,
-        eanCode: productData.eanCode || null,
+        baseProductName: title.trim(),
+        defaultSku: productData.sku?.trim() || '',
+        eanCode: productData.eanCode?.trim() || null,
         categoryId: Number(categoryId),
         brandId: Number(brandId),
         productTypeId: Number(productTypeId),
-        modelName: productData.modelName,
-        modelNumber: productData.modelNumber,
-        variant: productData.variant,
-        size: productData.size,
-        capacity: productData.capacity,
+        modelName: productData.modelName?.trim() || '',
+        modelNumber: productData.modelNumber?.trim() || null,
+        variant: productData.variant?.trim() || null,
+        size: productData.size?.trim() || null,
+        capacity: productData.capacity?.trim() || null,
         packQuantity: productData.packQuantity ? Number(productData.packQuantity) : 1,
-        colorCode: productData.colorCode,
-        materialCode: productData.materialCode,
-        gender: productData.gender,
-        patternFinishCode: productData.patternFinishCode,
-        editionCode: productData.editionCode,
-        warrantyCode: productData.selectedWarranty,
+        colorCode: productData.colorCode?.trim() || null,
+        materialCode: productData.materialCode?.trim() || null,
+        gender: genderVal,
+        patternFinishCode: productData.patternFinishCode?.trim() || null,
+        editionCode: productData.editionCode?.trim() || null,
+        warrantyCode: productData.selectedWarranty?.trim() || null,
         mrp: productData.mrp ? Number(productData.mrp) : 0,
-        hsnId: Number(productData.selectedHsn),
+        hsnId: Number(productData.selectedHsn) || null,
         costPrice: productData.costPrice ? Number(productData.costPrice) : 0,
         defaultCourierPrice: productData.defaultCourierPrice ? Number(productData.defaultCourierPrice) : null,
         isCombo: productData.productType === 'grouped',
-        shortDescription: shortDesc,
-        longDescription: plainText,
-        longDescriptionHtml: description,
-        images: imagesPayload,
-        dimensions: {
-          length: productData.length ? Number(productData.length) : 0,
-          width: productData.width ? Number(productData.width) : 0,
-          height: productData.height ? Number(productData.height) : 0,
-          weight: productData.weight ? Number(productData.weight) : 0,
-        },
-        length: productData.length ? Number(productData.length) : 0,
-        width: productData.width ? Number(productData.width) : 0,
-        height: productData.height ? Number(productData.height) : 0,
-        weight: productData.weight ? Number(productData.weight) : 0,
-        preferredShipmentMode: productData.preferredShipmentMode,
-        handlingCode: productData.selectedHandling,
-        isSplit: productData.isSplit,
+        shortDescription: sanitizeDescriptionValue(shortDesc) || null,
+        longDescription: formattedDesc.longDescription || null,
+        longDescriptionHtml: formattedDesc.longDescriptionHtml || null,
+        images: imagesPayload.length > 0 ? imagesPayload : null,
+        dimensions: dimensionsPayload,
+        length: lengthVal,
+        width: widthVal,
+        height: heightVal,
+        weight: weightVal,
+        preferredShipmentMode: productData.preferredShipmentMode?.trim() || 'DP',
+        handlingCode: productData.selectedHandling?.trim() || null,
+        isSplit: Boolean(productData.isSplit),
         splitQuantity: productData.splitQuantity ? Number(productData.splitQuantity) : null,
-        surfaceQuantity: productData.surfaceQuantity ? Number(productData.surfaceQuantity) : 1,
-        isExternal: !!productData.externalProduct,
-        comboItems: productData.productType === 'grouped' ? productData.comboProducts.map((c) => ({
+        surfaceQuantity: productData.surfaceQuantity ? Number(productData.surfaceQuantity) : null,
+        isExternal: Boolean(productData.externalProduct),
+        countryOfOrigin: productData.countryOfOrigin?.trim() || null,
+        comboItems: productData.productType === 'grouped' && productData.comboProducts.length > 0 ? productData.comboProducts.map((c) => ({
           componentProductId: c.componentProductId,
           quantity: c.quantity,
-        })) : [],
+        })) : null,
       };
 
       await axiosInstance.put(`/prod/products/${productId}`, payload);
@@ -522,7 +659,18 @@ export default function ProductEditScreen({ productId }: ProductEditScreenProps)
                       {icon}
                     </button>
                   ))}
-                  <div className="ml-auto">
+                  <div className="ml-auto flex items-center gap-2">
+                    {canFormatDescriptions && (
+                    <button
+                      type="button"
+                      onClick={handleAutoFormatDescription}
+                      title="Convert plain text or unformatted bullets into structured HTML & formatted plain text"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/60 transition-colors cursor-pointer"
+                    >
+                      <Sparkles size={12} />
+                      <span>Format Description</span>
+                    </button>
+                    )}
                     <span className="text-xs text-slate-400 font-mono">{wordCount} words</span>
                   </div>
                 </div>

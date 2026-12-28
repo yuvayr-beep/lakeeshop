@@ -452,15 +452,15 @@ export default function LocationManagementClient() {
           </div>
         ) : paginated.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-24 text-slate-400 px-4">
-            <Layers size={44} className="text-slate-300 dark:text-slate-750 mb-3" />
+            <Layers size={44} className="text-slate-300 dark:text-slate-700 mb-3" />
             <p className="text-sm font-medium">No storage locations found</p>
-            <p className="text-xs text-slate-550 mt-1">Add a new warehouse storage location to start configuration.</p>
+            <p className="text-xs text-slate-500 mt-1">Add a new warehouse storage location to start configuration.</p>
           </div>
         ) : (
           <div className="overflow-x-auto scrollbar-thin">
             <table className="w-full text-left border-collapse table-fixed min-w-[1100px]">
               <thead>
-                <tr className="border-b border-slate-150 dark:border-slate-800/80 bg-slate-50/50 dark:bg-slate-950/25">
+                <tr className="border-b border-slate-200 dark:border-slate-800/80 bg-slate-50/50 dark:bg-slate-950/25">
                   <th className="w-12 py-3 px-4 text-center">
                     <input
                       type="checkbox"
@@ -480,7 +480,7 @@ export default function LocationManagementClient() {
                   <th className="w-24 py-3 px-4 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 text-center select-none">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-150 dark:divide-slate-800/80">
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800/80">
                 {paginated.map((loc, index) => {
                   const isSelected = selectedIds.includes(loc.id);
                   const serialNumber = (currentPage - 1) * itemsPerPage + index + 1;
@@ -505,10 +505,10 @@ export default function LocationManagementClient() {
                       <td className="py-2.5 px-4 text-xs font-bold text-slate-900 dark:text-white truncate">
                         {loc.locationCode || '-'}
                       </td>
-                      <td className="py-2.5 px-4 text-xs font-medium text-slate-700 dark:text-slate-350 truncate">
+                      <td className="py-2.5 px-4 text-xs font-medium text-slate-700 dark:text-slate-300 truncate">
                         {loc.warehouseName || '-'}
                       </td>
-                      <td className="py-2.5 px-4 text-xs font-semibold text-slate-650 dark:text-slate-300">
+                      <td className="py-2.5 px-4 text-xs font-semibold text-slate-600 dark:text-slate-300">
                         {loc.zoneName ? (
                           <span className="font-mono bg-blue-50 dark:bg-blue-950/15 text-blue-650 dark:text-blue-400 px-1.5 py-0.5 rounded">
                             {loc.zoneName}
@@ -517,17 +517,17 @@ export default function LocationManagementClient() {
                           '-'
                         )}
                       </td>
-                      <td className="py-2.5 px-4 text-xs font-medium text-slate-600 dark:text-slate-450">
+                      <td className="py-2.5 px-4 text-xs font-medium text-slate-600 dark:text-slate-400">
                         <span className="tabular-nums">
                           Rack: {loc.rackNo || '-'} / Shelf: {loc.shelfNo || '-'} / Bin: {loc.binNo || '-'}
                         </span>
                       </td>
                       <td className="py-2.5 px-4 text-xs font-semibold">
-                        <span className="bg-slate-100 dark:bg-slate-800 text-slate-750 dark:text-slate-300 px-2 py-0.5 rounded text-[10px]">
+                        <span className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-2 py-0.5 rounded text-[10px]">
                           {getLocationTypeName(loc.locationType)}
                         </span>
                       </td>
-                      <td className="py-2.5 px-4 text-xs font-medium text-slate-650 dark:text-slate-400">
+                      <td className="py-2.5 px-4 text-xs font-medium text-slate-600 dark:text-slate-400">
                         <div className="flex flex-col gap-0.5 text-[10px] tabular-nums">
                           <span>W: {loc.capacityWeight !== null ? `${loc.capacityWeight} kg` : 'N/A'}</span>
                           <span>V: {loc.capacityVolume !== null ? `${loc.capacityVolume} L` : 'N/A'}</span>
@@ -570,7 +570,7 @@ export default function LocationManagementClient() {
 
         {/* Footer pagination info */}
         {!loading && filteredLocations.length > 0 && (
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-4 py-3 border-t border-slate-250 dark:border-slate-700/60 bg-slate-50/60 dark:bg-slate-800/30">
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-4 py-3 border-t border-slate-200 dark:border-slate-700/60 bg-slate-50/60 dark:bg-slate-800/30">
             <div className="flex items-center gap-3">
               <span className="text-xs text-black dark:text-slate-400 tabular-nums">
                 Showing {startIdx}–{endIdx} of {totalCount} locations
@@ -656,7 +656,7 @@ export default function LocationManagementClient() {
                 setDeleteConfirmOpen(false);
                 setLocationToDelete(null);
               }}
-              className="px-4 py-2 border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-850 text-xs font-bold rounded-xl text-slate-650 dark:text-slate-350 transition-all"
+              className="px-4 py-2 border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold rounded-xl text-slate-600 dark:text-slate-300 transition-all"
             >
               Cancel
             </button>
@@ -677,7 +677,7 @@ export default function LocationManagementClient() {
             <p className="text-xs text-slate-800 dark:text-slate-200 font-semibold">
               Delete storage location?
             </p>
-            <p className="text-[10px] text-slate-450 dark:text-slate-555 mt-1 font-medium leading-relaxed font-mono">
+            <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-1 font-medium leading-relaxed font-mono">
               Are you sure you want to delete storage location "{locationToDelete?.locationCode}"? This action cannot be undone.
             </p>
           </div>
@@ -694,7 +694,7 @@ export default function LocationManagementClient() {
           <div className="flex gap-2">
             <button
               onClick={() => setBatchDeleteOpen(false)}
-              className="px-4 py-2 border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-850 text-xs font-bold rounded-xl text-slate-650 dark:text-slate-300 transition-all"
+              className="px-4 py-2 border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold rounded-xl text-slate-600 dark:text-slate-300 transition-all"
             >
               Cancel
             </button>
@@ -715,8 +715,8 @@ export default function LocationManagementClient() {
             <p className="text-xs text-slate-800 dark:text-slate-200 font-semibold">
               Delete multiple locations?
             </p>
-            <p className="text-[10px] text-slate-450 dark:text-slate-500 mt-1 font-medium leading-relaxed">
-              You are about to delete <span className="font-bold text-slate-850 dark:text-white">{selectedIds.length} selected locations</span>. This action cannot be undone.
+            <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-1 font-medium leading-relaxed">
+              You are about to delete <span className="font-bold text-slate-800 dark:text-white">{selectedIds.length} selected locations</span>. This action cannot be undone.
             </p>
           </div>
         </div>

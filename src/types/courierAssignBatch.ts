@@ -6,6 +6,9 @@ export interface EligibleCourier {
   hasPreAllottedAwb: boolean;
   availablePreAllottedCount: number;
   logoUrl?: string;
+  courierPartnerName?: string;
+  courierPartnerCode?: string;
+  serviceType?: string;
 }
 
 export interface AwbBatchJobSubmitPayload {

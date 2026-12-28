@@ -4,14 +4,17 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { motion } from 'framer-motion';
 import { useRouter } from 'next/navigation';
-import { Plus, Eye, EyeOff } from 'lucide-react';
+import { Plus, Eye, EyeOff, Phone, ArrowLeft } from 'lucide-react';
 import { toast } from 'sonner';
 import AuthCard from '@/components/auth/AuthCard';
 import CircularNextButton from '@/components/auth/CircularNextButton';
 import { passwordSchema, type PasswordFormData } from '@/lib/validators';
 import { signIn, saveAuthTokens } from '@/services/auth.service';
+import { extractRefreshedTokens } from '@/lib/serviceHealth';
 import { useAppDispatch } from '@/redux/hooks';
 import { setCredentials } from '@/redux/slices/authSlice';
+import { clearProfile, fetchUserProfile } from '@/redux/slices/userSlice';
+import { clearNavigationMenuCache } from '@/hooks/useNavigationMenu';
 
 export default function PasswordStepClient() {
   const router = useRouter();
@@ -65,6 +68,10 @@ export default function PasswordStepClient() {
     setLoading(true);
     try {
       const response = await signIn({ phone, password: data.password });
+      const parsedTokens = extractRefreshedTokens(response);
+      if (!parsedTokens?.accessToken) {
+        throw new Error('Authentication service did not return a valid access token.');
+      }
       saveAuthTokens(response);
       // Save phone for profile fetch and sync Redux auth state
       localStorage.setItem('userPhone', phone);
@@ -75,7 +82,10 @@ export default function PasswordStepClient() {
         localStorage.removeItem('remembered_phone');
         localStorage.setItem('remember_me', 'false');
       }
-      dispatch(setCredentials({ token: response.accessToken, phoneNumber: phone }));
+      clearNavigationMenuCache();
+      dispatch(clearProfile());
+      dispatch(setCredentials({ token: parsedTokens.accessToken, phoneNumber: phone }));
+      dispatch(fetchUserProfile(phone));
       toast.success('Successfully Logged In', {
         description: 'Welcome back to Lakeeshop Erp',
       });
@@ -91,6 +101,12 @@ export default function PasswordStepClient() {
     }
   };
 
+  const handleDifferentNumber = () => {
+    sessionStorage.removeItem('auth_phone');
+    localStorage.removeItem('remembered_phone');
+    router.push('/');
+  };
+
   if (checkingAuth) {
     return null;
   }
@@ -99,6 +115,26 @@ export default function PasswordStepClient() {
     <AuthCard
       heading="Sign in"
       subheading="Enter your credentials to access the dashboard"
+      footer={
+        phone ? (
+          <div className="flex items-center justify-between gap-2 flex-wrap px-3.5 py-2.5 rounded-xl bg-white/85 backdrop-blur-md border border-white/70 shadow-sm">
+            <div className="flex items-center gap-2 min-w-0">
+              <Phone size={13} className="text-gray-500 flex-shrink-0" />
+              <span className="text-xs font-semibold text-gray-800 tracking-wide truncate">
+                {phone}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={handleDifferentNumber}
+              className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:text-blue-700 hover:underline transition-colors cursor-pointer flex-shrink-0"
+            >
+              <ArrowLeft size={12} />
+              <span>Sign in with different number</span>
+            </button>
+          </div>
+        ) : null
+      }
     >
       <form onSubmit={handleSubmit(onSubmit)} noValidate>
         {/* Input row */}
@@ -110,7 +146,7 @@ export default function PasswordStepClient() {
             value={password}
             onChange={(e) => setValue('password', e.target.value, { shouldValidate: true })}
             autoFocus
-            className="flex-1 text-sm text-gray-700 bg-transparent outline-none placeholder:text-gray-400"
+            className="flex-1 text-sm text-black bg-transparent outline-none placeholder:text-gray-400"
             style={{ fontFamily: "'Caveat', cursive", fontSize: '1rem' }}
           />
           <button

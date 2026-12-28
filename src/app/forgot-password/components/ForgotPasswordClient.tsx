@@ -138,7 +138,7 @@ export default function ForgotPasswordClient() {
                 onChange={handlePhoneChange}
                 autoFocus
                 maxLength={10}
-                className="flex-1 text-sm text-gray-700 bg-transparent outline-none placeholder:text-gray-400"
+                className="flex-1 text-sm text-black bg-transparent outline-none placeholder:text-gray-400"
                 style={{ fontFamily: "'Caveat', cursive", fontSize: '1rem' }}
               />
             </div>
@@ -202,7 +202,7 @@ export default function ForgotPasswordClient() {
                 onChange={handleOtpChange}
                 autoFocus
                 maxLength={6}
-                className="flex-1 text-sm text-gray-700 bg-transparent outline-none placeholder:text-gray-400"
+                className="flex-1 text-sm text-black bg-transparent outline-none placeholder:text-gray-400"
                 style={{ fontFamily: "'Caveat', cursive", fontSize: '1rem' }}
               />
             </div>
@@ -263,7 +263,7 @@ export default function ForgotPasswordClient() {
                 value={newPasswordValue}
                 onChange={(e) => resetForm.setValue('newPassword', e.target.value, { shouldValidate: true })}
                 autoFocus
-                className="flex-1 text-sm text-gray-700 bg-transparent outline-none placeholder:text-gray-400"
+                className="flex-1 text-sm text-black bg-transparent outline-none placeholder:text-gray-400"
                 style={{ fontFamily: "'Caveat', cursive", fontSize: '1rem' }}
               />
               <button
@@ -292,7 +292,7 @@ export default function ForgotPasswordClient() {
                 placeholder="confirm password"
                 value={rePasswordValue}
                 onChange={(e) => resetForm.setValue('rePassword', e.target.value, { shouldValidate: true })}
-                className="flex-1 text-sm text-gray-700 bg-transparent outline-none placeholder:text-gray-400"
+                className="flex-1 text-sm text-black bg-transparent outline-none placeholder:text-gray-400"
                 style={{ fontFamily: "'Caveat', cursive", fontSize: '1rem' }}
               />
               <button

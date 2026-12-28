@@ -457,7 +457,7 @@ export default function AutoConfigClient() {
             className={`flex items-center gap-2 px-4 py-2 text-xs font-bold rounded-lg transition-all ${
               activeTab === 'brand'
                 ? 'bg-white dark:bg-slate-800 text-blue-650 dark:text-blue-400 shadow-sm'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-850 dark:hover:text-white'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white'
             }`}
           >
             <Sliders size={14} />
@@ -468,7 +468,7 @@ export default function AutoConfigClient() {
             className={`flex items-center gap-2 px-4 py-2 text-xs font-bold rounded-lg transition-all ${
               activeTab === 'product'
                 ? 'bg-white dark:bg-slate-800 text-blue-650 dark:text-blue-400 shadow-sm'
-                : 'text-slate-600 dark:text-slate-400 hover:text-slate-850 dark:hover:text-white'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-800 dark:hover:text-white'
             }`}
           >
             <Package size={14} />
@@ -586,14 +586,14 @@ export default function AutoConfigClient() {
                     setBrandShowUpload(false);
                     setBrandSelectedFile(null);
                   }}
-                  className="px-2.5 py-1 text-slate-500 hover:text-slate-750 text-xs font-semibold hover:bg-slate-100 rounded-lg transition-all"
+                  className="px-2.5 py-1 text-slate-500 hover:text-slate-700 text-xs font-semibold hover:bg-slate-100 rounded-lg transition-all"
                 >
                   Cancel
                 </button>
               </div>
 
               <div className="flex flex-col items-center justify-center p-6 border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-2xl shadow-sm">
-                <label className="flex flex-col items-center justify-center w-full max-w-lg h-36 border-2 border-dashed border-slate-350 hover:border-blue-500 dark:border-slate-700 dark:hover:border-blue-400 bg-slate-50/50 hover:bg-slate-100/50 dark:bg-slate-950/20 dark:hover:bg-slate-950/40 rounded-xl cursor-pointer transition-all p-4 text-center">
+                <label className="flex flex-col items-center justify-center w-full max-w-lg h-36 border-2 border-dashed border-slate-300 hover:border-blue-500 dark:border-slate-700 dark:hover:border-blue-400 bg-slate-50/50 hover:bg-slate-100/50 dark:bg-slate-950/20 dark:hover:bg-slate-950/40 rounded-xl cursor-pointer transition-all p-4 text-center">
                   <div className="flex flex-col items-center justify-center space-y-2 pointer-events-none">
                     <div className="p-2.5 bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 rounded-xl shadow-sm">
                       <FileText size={20} />
@@ -622,7 +622,7 @@ export default function AutoConfigClient() {
                 <div className="flex items-center gap-3 mt-5">
                   <button
                     onClick={handleDownloadTemplate}
-                    className="flex items-center gap-1.5 px-4 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-750 text-slate-650 dark:text-slate-300 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700/60 shadow-sm"
+                    className="flex items-center gap-1.5 px-4 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700/60 shadow-sm"
                   >
                     <Download size={12} />
                     Download Template
@@ -664,7 +664,7 @@ export default function AutoConfigClient() {
             </div>
             <button
               onClick={fetchBrandConfigs}
-              className="flex items-center justify-center p-2.5 border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-550 dark:text-slate-400 transition-colors shadow-sm"
+              className="flex items-center justify-center p-2.5 border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-400 transition-colors shadow-sm"
               title="Refresh"
             >
               <RefreshCw size={15} className={loadingBrands ? 'animate-spin' : ''} />
@@ -684,16 +684,16 @@ export default function AutoConfigClient() {
                 <p className="text-sm font-semibold">{brandError}</p>
                 <button
                   onClick={fetchBrandConfigs}
-                  className="mt-4 px-4 py-2 border border-slate-250 dark:border-slate-800 hover:bg-slate-50 rounded-xl text-xs font-bold"
+                  className="mt-4 px-4 py-2 border border-slate-200 dark:border-slate-800 hover:bg-slate-50 rounded-xl text-xs font-bold"
                 >
                   Retry Load
                 </button>
               </div>
             ) : paginatedBrandConfigs.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-24 text-slate-400 px-4">
-                <FolderOpen size={44} className="text-slate-350 dark:text-slate-700 mb-3" />
+                <FolderOpen size={44} className="text-slate-300 dark:text-slate-700 mb-3" />
                 <p className="text-sm font-medium">No brand configurations configured</p>
-                <p className="text-xs text-slate-550 mt-1">Configure overrides to run custom Auto-PO replenishment cycles.</p>
+                <p className="text-xs text-slate-500 mt-1">Configure overrides to run custom Auto-PO replenishment cycles.</p>
               </div>
             ) : (
               <div className="flex-1 overflow-x-auto overflow-y-auto scrollbar-thin">
@@ -720,7 +720,7 @@ export default function AutoConfigClient() {
                       <th className="w-28 py-3 px-4 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 text-center">Actions</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-150 dark:divide-slate-800/80">
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800/80">
                     {paginatedBrandConfigs.map((config, index) => {
                       const isSelected = selectedBrandConfigIds.includes(config.id);
                       const serialNumber = (brandCurrentPage - 1) * brandItemsPerPage + index + 1;
@@ -742,7 +742,7 @@ export default function AutoConfigClient() {
                           </td>
                           <td className="py-2.5 px-4 text-xs font-semibold text-slate-500">{serialNumber}</td>
                           <td className="py-2.5 px-4 text-xs font-bold text-slate-900 dark:text-white truncate">
-                            <span className={config.brandId === null ? 'italic text-slate-550 dark:text-slate-400' : ''}>
+                            <span className={config.brandId === null ? 'italic text-slate-500 dark:text-slate-400' : ''}>
                               {brandName}
                             </span>
                           </td>
@@ -802,7 +802,7 @@ export default function AutoConfigClient() {
                         setBrandItemsPerPage(Number(e.target.value));
                         setBrandCurrentPage(1);
                       }}
-                      className="h-7 px-2 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md text-black dark:text-slate-350"
+                      className="h-7 px-2 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md text-black dark:text-slate-300"
                     >
                       {PER_PAGE_OPTIONS.map((opt) => (
                         <option key={`brand-page-${opt}`} value={opt}>{opt}</option>
@@ -866,14 +866,14 @@ export default function AutoConfigClient() {
                     setProductShowUpload(false);
                     setProductSelectedFile(null);
                   }}
-                  className="px-2.5 py-1 text-slate-500 hover:text-slate-750 text-xs font-semibold hover:bg-slate-100 rounded-lg transition-all"
+                  className="px-2.5 py-1 text-slate-500 hover:text-slate-700 text-xs font-semibold hover:bg-slate-100 rounded-lg transition-all"
                 >
                   Cancel
                 </button>
               </div>
 
               <div className="flex flex-col items-center justify-center p-6 border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-2xl shadow-sm">
-                <label className="flex flex-col items-center justify-center w-full max-w-lg h-36 border-2 border-dashed border-slate-350 hover:border-blue-500 dark:border-slate-700 dark:hover:border-blue-400 bg-slate-50/50 hover:bg-slate-100/50 dark:bg-slate-950/20 dark:hover:bg-slate-950/40 rounded-xl cursor-pointer transition-all p-4 text-center">
+                <label className="flex flex-col items-center justify-center w-full max-w-lg h-36 border-2 border-dashed border-slate-300 hover:border-blue-500 dark:border-slate-700 dark:hover:border-blue-400 bg-slate-50/50 hover:bg-slate-100/50 dark:bg-slate-950/20 dark:hover:bg-slate-950/40 rounded-xl cursor-pointer transition-all p-4 text-center">
                   <div className="flex flex-col items-center justify-center space-y-2 pointer-events-none">
                     <div className="p-2.5 bg-blue-50 dark:bg-blue-950/50 text-blue-600 dark:text-blue-400 rounded-xl shadow-sm">
                       <FileText size={20} />
@@ -902,7 +902,7 @@ export default function AutoConfigClient() {
                 <div className="flex items-center gap-3 mt-5">
                   <button
                     onClick={handleDownloadTemplate}
-                    className="flex items-center gap-1.5 px-4 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-750 text-slate-650 dark:text-slate-300 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700/60 shadow-sm"
+                    className="flex items-center gap-1.5 px-4 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700/60 shadow-sm"
                   >
                     <Download size={12} />
                     Download Template
@@ -966,13 +966,13 @@ export default function AutoConfigClient() {
                   setFilterProductId('');
                   setProductCurrentPage(1);
                 }}
-                className="px-4 py-2 border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-bold rounded-xl text-slate-650 dark:text-slate-350 transition-colors shadow-sm"
+                className="px-4 py-2 border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-bold rounded-xl text-slate-600 dark:text-slate-300 transition-colors shadow-sm"
               >
                 Clear Filters
               </button>
               <button
                 onClick={fetchProductOverrides}
-                className="flex items-center justify-center p-2.5 border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-550 dark:text-slate-400 transition-colors shadow-sm"
+                className="flex items-center justify-center p-2.5 border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-400 transition-colors shadow-sm"
                 title="Search / Refresh"
               >
                 <RefreshCw size={15} className={loadingProducts ? 'animate-spin' : ''} />
@@ -993,16 +993,16 @@ export default function AutoConfigClient() {
                 <p className="text-sm font-semibold">{productError}</p>
                 <button
                   onClick={fetchProductOverrides}
-                  className="mt-4 px-4 py-2 border border-slate-250 dark:border-slate-800 hover:bg-slate-50 rounded-xl text-xs font-bold"
+                  className="mt-4 px-4 py-2 border border-slate-200 dark:border-slate-800 hover:bg-slate-50 rounded-xl text-xs font-bold"
                 >
                   Retry Load
                 </button>
               </div>
             ) : productOverrides.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-24 text-slate-400 px-4">
-                <FolderOpen size={44} className="text-slate-350 dark:text-slate-700 mb-3" />
+                <FolderOpen size={44} className="text-slate-300 dark:text-slate-700 mb-3" />
                 <p className="text-sm font-medium">No product overrides configured</p>
-                <p className="text-xs text-slate-550 mt-1">Configure product overrides to adjust historical ordering velocity days.</p>
+                <p className="text-xs text-slate-500 mt-1">Configure product overrides to adjust historical ordering velocity days.</p>
               </div>
             ) : (
               <div className="flex-1 overflow-x-auto overflow-y-auto scrollbar-thin">
@@ -1027,7 +1027,7 @@ export default function AutoConfigClient() {
                       <th className="w-28 py-3 px-4 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 text-center">Actions</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-150 dark:divide-slate-800/80">
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800/80">
                     {productOverrides.map((override, index) => {
                       const isSelected = selectedProductIds.includes(override.productId);
                       const serialNumber = (productCurrentPage - 1) * productItemsPerPage + index + 1;
@@ -1052,7 +1052,7 @@ export default function AutoConfigClient() {
                           <td className="py-2.5 px-4 text-xs font-semibold text-slate-800 dark:text-slate-200 truncate" title={override.productName}>
                             {override.productName}
                           </td>
-                          <td className="py-2.5 px-4 text-xs font-medium text-slate-650 dark:text-slate-400">{override.brand}</td>
+                          <td className="py-2.5 px-4 text-xs font-medium text-slate-600 dark:text-slate-400">{override.brand}</td>
                           <td className="py-2.5 px-4 text-xs font-semibold text-slate-700 dark:text-slate-300">
                             {override.historicalDays !== null ? `${override.historicalDays} days` : '-'}
                           </td>
@@ -1100,7 +1100,7 @@ export default function AutoConfigClient() {
                         setProductItemsPerPage(Number(e.target.value));
                         setProductCurrentPage(1);
                       }}
-                      className="h-7 px-2 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md text-black dark:text-slate-350"
+                      className="h-7 px-2 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md text-black dark:text-slate-300"
                     >
                       {PER_PAGE_OPTIONS.map((opt) => (
                         <option key={`prod-page-opt-${opt}`} value={opt}>{opt}</option>
@@ -1150,7 +1150,7 @@ export default function AutoConfigClient() {
                 setDeleteConfirmOpen(false);
                 setDeleteTarget(null);
               }}
-              className="px-4 py-2 border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-850 text-xs font-bold rounded-xl text-slate-650 dark:text-slate-350 transition-all"
+              className="px-4 py-2 border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold rounded-xl text-slate-600 dark:text-slate-300 transition-all"
             >
               Cancel
             </button>
@@ -1171,8 +1171,8 @@ export default function AutoConfigClient() {
             <p className="text-xs text-slate-800 dark:text-slate-200 font-semibold">
               Are you sure you want to delete this configuration?
             </p>
-            <p className="text-[10px] text-slate-450 dark:text-slate-500 mt-1 font-medium leading-relaxed">
-              This will remove the custom Auto-PO override for <span className="font-bold text-slate-800 dark:text-slate-250">{deleteTarget?.name}</span> and revert it to default settings.
+            <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-1 font-medium leading-relaxed">
+              This will remove the custom Auto-PO override for <span className="font-bold text-slate-800 dark:text-slate-200">{deleteTarget?.name}</span> and revert it to default settings.
             </p>
           </div>
         </div>
@@ -1187,7 +1187,7 @@ export default function AutoConfigClient() {
           <div className="flex gap-2">
             <button
               onClick={() => setBatchDeleteOpen(false)}
-              className="px-4 py-2 border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-850 text-xs font-bold rounded-xl text-slate-650 dark:text-slate-350 transition-all"
+              className="px-4 py-2 border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold rounded-xl text-slate-600 dark:text-slate-300 transition-all"
             >
               Cancel
             </button>
@@ -1208,8 +1208,8 @@ export default function AutoConfigClient() {
             <p className="text-xs text-slate-800 dark:text-slate-200 font-semibold">
               Delete multiple overrides?
             </p>
-            <p className="text-[10px] text-slate-450 dark:text-slate-500 mt-1 font-medium leading-relaxed">
-              You are about to delete <span className="font-bold text-slate-850 dark:text-white">
+            <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-1 font-medium leading-relaxed">
+              You are about to delete <span className="font-bold text-slate-800 dark:text-white">
                 {activeTab === 'brand' ? selectedBrandConfigIds.length : selectedProductIds.length} selected configuration overrides
               </span>. This action cannot be undone.
             </p>

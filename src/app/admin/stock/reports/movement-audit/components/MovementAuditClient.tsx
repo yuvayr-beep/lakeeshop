@@ -8,6 +8,10 @@ import {
 } from 'lucide-react';
 import axiosInstance from '@/lib/axios';
 import { toast } from 'sonner';
+import {
+  ensureProductCatalogLoaded,
+  searchCatalogProductsFlexible,
+} from '@/lib/productCatalogSearch';
 
 // Stock Movement Audit Item Interface
 interface StockMovementItem {
@@ -243,37 +247,44 @@ export default function MovementAuditClient() {
   }, [fetchMovementData]);
 
   // ---------------------------------------------------------------------------
-  // 2. PRODUCT SEARCH API
+  // 2. PRODUCT SEARCH API (min 3 chars, case-insensitive, multi-keyword)
   // ---------------------------------------------------------------------------
   useEffect(() => {
-    if (!productSearchQuery.trim() || productSearchQuery.trim().length < 2) {
+    ensureProductCatalogLoaded().catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    const queryStr = productSearchQuery.trim();
+    if (!queryStr || queryStr.length < 3) {
       setProductOptions([]);
+      setLoadingProducts(false);
       return;
     }
 
-    const delayDebounce = setTimeout(() => {
+    let cancelled = false;
+    const delayDebounce = setTimeout(async () => {
       setLoadingProducts(true);
-      const queryStr = productSearchQuery.trim();
-      const isSku = /^[A-Z0-9]+-[A-Z0-9]+-[A-Z0-9]+-[A-Z0-9]+$/i.test(queryStr);
-      const url = isSku 
-        ? `/prod/products?sku=${encodeURIComponent(queryStr)}` 
-        : `/prod/products?name=${encodeURIComponent(queryStr)}`;
-
-      axiosInstance
-        .get(url, { headers: { Accept: 'application/x-ndjson, application/json, */*' } })
-        .then(({ data }) => {
-          const parsed = parseNdjson(data) as ProductOption[];
+      try {
+        const parsed = (await searchCatalogProductsFlexible(queryStr, {
+          minLength: 3,
+          limit: 150,
+        })) as ProductOption[];
+        if (!cancelled) {
           setProductOptions(parsed);
           setShowProductDropdown(true);
-        })
-        .catch((err) => {
-          console.error('Failed to load products for filter:', err);
-          setProductOptions([]);
-        })
-        .finally(() => setLoadingProducts(false));
-    }, 350);
+        }
+      } catch (err) {
+        console.error('Failed to load products for filter:', err);
+        if (!cancelled) setProductOptions([]);
+      } finally {
+        if (!cancelled) setLoadingProducts(false);
+      }
+    }, 250);
 
-    return () => clearTimeout(delayDebounce);
+    return () => {
+      cancelled = true;
+      clearTimeout(delayDebounce);
+    };
   }, [productSearchQuery]);
 
   // ---------------------------------------------------------------------------
@@ -842,8 +853,8 @@ export default function MovementAuditClient() {
           ) : (
             <div className="flex-1 overflow-x-auto overflow-y-auto scrollbar-thin">
               <table className="w-full text-left border-collapse text-xs min-w-full whitespace-nowrap">
-                <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-955 border-b border-slate-100 dark:border-slate-800 shadow-2xs">
-                  <tr className="bg-slate-50 dark:bg-slate-955 text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-950 border-b border-slate-100 dark:border-slate-800 shadow-2xs">
+                  <tr className="bg-slate-50 dark:bg-slate-950 text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 whitespace-nowrap">
                     <th className="py-2.5 px-3 whitespace-nowrap cursor-pointer hover:text-slate-800 dark:hover:text-white" onClick={() => handleSort('productCode')}>
                       <div className="flex items-center gap-1">
                         <span>Product Code</span>
@@ -1024,7 +1035,7 @@ export default function MovementAuditClient() {
           {/* =================================================================== */}
           {/* FOOTER BAR */}
           {/* =================================================================== */}
-          <div className="p-3.5 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs bg-slate-50/50 dark:bg-slate-955/20 shrink-0">
+          <div className="p-3.5 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs bg-slate-50/50 dark:bg-slate-950/20 shrink-0">
             <div className="text-slate-500 dark:text-slate-400 font-medium">
               {viewAll ? (
                 <span>Showing <span className="font-bold text-blue-600 dark:text-blue-400">All {movementData.length} Stock Movement Audit Records</span></span>

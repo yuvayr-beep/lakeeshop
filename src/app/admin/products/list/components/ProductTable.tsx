@@ -41,6 +41,7 @@ interface ProductTableProps {
   onPerPageChange: (n: number) => void;
   stockMap?: Record<string | number, number>;
   stockBreakdownMap?: Record<string | number, HierarchicalStockBreakdownDto>;
+  showAllActive?: boolean;
 }
 
 const statusConfig: Record<string, { label: string; variant: 'success' | 'warning' | 'muted' | 'danger' }> = {
@@ -140,7 +141,7 @@ function ImageCarouselModal({ images, productName, open, onClose }: ImageCarouse
 export default function ProductTable({
   products, allProducts, selectedIds, onSelectionChange,
   sortCol, sortDir, onSort, onEdit, onView,
-  page, perPage, total, totalPages, onPageChange, onPerPageChange, stockMap, stockBreakdownMap,
+  page, perPage, total, totalPages, onPageChange, onPerPageChange, stockMap, stockBreakdownMap, showAllActive = false,
 }: ProductTableProps) {
   const [imageModalOpen, setImageModalOpen] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
@@ -177,12 +178,13 @@ export default function ProductTable({
     { key: 'productTypeName', label: 'Product Type', sortable: true },
     { key: 'modelName', label: 'Model', sortable: true },
     // { key: 'taxSlab', label: 'Tax', sortable: true },
+    { key: 'createdAt', label: 'Created At', sortable: true },
     { key: 'productStatusCode', label: 'Status', sortable: true },
     { key: 'offlineStatusCode', label: 'Offline', sortable: true },
   ];
 
-  const start = (page - 1) * perPage + 1;
-  const end = Math.min(page * perPage, total);
+  const start = total === 0 ? 0 : showAllActive ? 1 : (page - 1) * perPage + 1;
+  const end = showAllActive ? total : Math.min(page * perPage, total);
 
   const pageNumbers: (number | string)[] = [];
   if (totalPages <= 7) {
@@ -199,9 +201,9 @@ export default function ProductTable({
     <div className="flex-1 flex flex-col min-h-0 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/60 rounded-xl overflow-hidden shadow-xs">
       <div className="flex-1 overflow-auto scrollbar-thin relative min-h-0">
         <table className="w-full text-sm min-w-[1200px] border-separate border-spacing-0">
-          <thead className="sticky top-0 z-20 bg-slate-50 dark:bg-slate-800 shadow-2xs">
+          <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-800 shadow-2xs">
             <tr>
-              <th className="sticky top-0 z-20 px-3 py-3 w-10 bg-slate-50 dark:bg-slate-800 border-b-2 border-slate-200 dark:border-slate-700/80">
+              <th className="sticky top-0 z-10 px-3 py-3 w-10 bg-slate-50 dark:bg-slate-800 border-b-2 border-slate-200 dark:border-slate-700/80">
                 <input
                   type="checkbox"
                   checked={allSelected}
@@ -213,7 +215,7 @@ export default function ProductTable({
               {cols.map((col) => (
                 <th
                   key={`th-${col.key}-${col.label}`}
-                  className={`sticky top-0 z-20 px-3 py-3 text-xs font-600 text-black dark:text-slate-400 whitespace-nowrap bg-slate-50 dark:bg-slate-800 border-b-2 border-slate-200 dark:border-slate-700/80 ${col.key === 'stockQty' ? 'text-center' : 'text-left'
+                  className={`sticky top-0 z-10 px-3 py-3 text-xs font-600 text-black dark:text-slate-400 whitespace-nowrap bg-slate-50 dark:bg-slate-800 border-b-2 border-slate-200 dark:border-slate-700/80 ${col.key === 'stockQty' ? 'text-center' : 'text-left'
                     } ${col.key === 'isCombo' ? 'w-10' : ''
                     } ${col.sortable ? 'cursor-pointer hover:text-black/80 dark:hover:text-slate-200 select-none' : ''
                     }`}
@@ -225,7 +227,7 @@ export default function ProductTable({
                   </span>
                 </th>
               ))}
-              <th className="sticky top-0 z-20 px-3 py-3 text-xs font-600 text-black dark:text-slate-400 text-center w-20 bg-slate-50 dark:bg-slate-800 border-b-2 border-slate-200 dark:border-slate-700/80">Actions</th>
+              <th className="sticky top-0 z-10 px-3 py-3 text-xs font-600 text-black dark:text-slate-400 text-center w-20 bg-slate-50 dark:bg-slate-800 border-b-2 border-slate-200 dark:border-slate-700/80">Actions</th>
             </tr>
           </thead>
           <tbody>
@@ -286,10 +288,7 @@ export default function ProductTable({
                   </td>
                   <td className="px-3 py-3 text-xs whitespace-nowrap text-center border-b border-slate-100 dark:border-slate-800">
                     {(stockMap && stockMap[p.id] === undefined && (!stockBreakdownMap || !stockBreakdownMap[p.id])) ? (
-                      <span className="text-xs text-slate-400 animate-pulse flex items-center justify-center gap-1">
-                        <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-ping" />
-                        Loading...
-                      </span>
+                      <span className="text-xs text-slate-400 animate-pulse font-mono">...</span>
                     ) : (
                       (() => {
                         const breakdown = stockBreakdownMap?.[p.id];
@@ -320,7 +319,7 @@ export default function ProductTable({
                             title={tooltipLines.join('\n') + '\nClick to view full stock breakdown'}
                           >
                             <div className="inline-flex items-center gap-1.5">
-                              <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse shrink-0" title="Live SSE Stream Active" />
+                              <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" title="Available Stock" />
                               <span className={`font-bold tabular-nums text-sm ${count === 0 ? 'text-red-600 dark:text-red-400' : 'text-slate-800 dark:text-slate-200'}`}>
                                 {count}
                               </span>
@@ -354,6 +353,38 @@ export default function ProductTable({
                     </div>
                   </td>
                   {/* <td className="px-3 py-3 text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">{p.taxSlab}</td> */}
+                  <td className="px-3 py-3 whitespace-nowrap border-b border-slate-100 dark:border-slate-800">
+                    {(() => {
+                      if (!p.createdAt) {
+                        return <span className="text-xs text-slate-400 dark:text-slate-500">-</span>;
+                      }
+                      const d = new Date(p.createdAt);
+                      if (isNaN(d.getTime())) {
+                        return (
+                          <span className="text-xs font-mono text-black dark:text-slate-300">
+                            {p.createdAt.replace('T', ' ').split('.')[0]}
+                          </span>
+                        );
+                      }
+                      const datePart = d.toLocaleDateString('en-IN', {
+                        day: '2-digit',
+                        month: 'short',
+                        year: 'numeric',
+                      });
+                      const timePart = d.toLocaleTimeString('en-IN', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        second: '2-digit',
+                        hour12: true,
+                      });
+                      return (
+                        <div className="leading-tight tabular-nums">
+                          <p className="text-xs font-medium text-black dark:text-slate-200">{datePart}</p>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400 uppercase">{timePart}</p>
+                        </div>
+                      );
+                    })()}
+                  </td>
                   <td className="px-3 py-3 border-b border-slate-100 dark:border-slate-800">
                     {(() => {
                       const statusCode = p.productStatusCode || (p.status === 'active' ? 'ACTIVE' : 'BLOCKED');
@@ -386,16 +417,16 @@ export default function ProductTable({
                     <div className="flex items-center justify-center gap-1.5">
                       <button
                         onClick={() => onView && onView(p)}
-                        className="group/btn p-1 rounded-lg text-slate-500 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400 transition-colors"
-                        title="View product details"
+                        className="group/btn p-1 rounded-lg text-slate-500 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400 transition-colors cursor-pointer"
+                        title="View product details (opens in next tab)"
                       >
                         <Eye size={15} className="transition-transform duration-200 ease-out group-hover/btn:scale-125" />
                       </button>
                       {onEdit && (
                         <button
                           onClick={() => onEdit(p)}
-                          className="group/btn p-1 rounded-lg text-slate-500 hover:text-amber-600 dark:text-slate-400 dark:hover:text-amber-400 transition-colors"
-                          title="Edit product"
+                          className="group/btn p-1 rounded-lg text-slate-500 hover:text-amber-600 dark:text-slate-400 dark:hover:text-amber-400 transition-colors cursor-pointer"
+                          title="Edit product (opens in next tab)"
                         >
                           <Edit2 size={15} className="transition-transform duration-200 ease-out group-hover/btn:scale-125" />
                         </button>
@@ -426,50 +457,58 @@ export default function ProductTable({
           </span>
           <div className="flex items-center gap-1.5">
             <span className="text-xs text-black dark:text-slate-400">Per page:</span>
-            <select
-              value={perPage}
-              onChange={(e) => onPerPageChange(Number(e.target.value))}
-              className="h-7 px-2 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 text-black dark:text-slate-300"
-            >
-              {PER_PAGE_OPTIONS.map((opt) => (
-                <option key={`per-page-${opt}`} value={opt}>{opt}</option>
-              ))}
-            </select>
+            {showAllActive ? (
+              <span className="inline-flex items-center h-7 px-2.5 text-xs font-semibold bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 rounded-md">
+                ALL
+              </span>
+            ) : (
+              <select
+                value={perPage}
+                onChange={(e) => onPerPageChange(Number(e.target.value))}
+                className="h-7 px-2 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 text-black dark:text-slate-300"
+              >
+                {PER_PAGE_OPTIONS.map((opt) => (
+                  <option key={`per-page-${opt}`} value={opt}>{opt}</option>
+                ))}
+              </select>
+            )}
           </div>
         </div>
 
-        <div className="flex items-center gap-1">
-          <button
-            onClick={() => onPageChange(page - 1)}
-            disabled={page === 1}
-            className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed text-black dark:text-slate-400 transition-colors"
-          >
-            <ChevronLeft size={14} />
-          </button>
-          {pageNumbers.map((pn, idx) =>
-            typeof pn === 'string' ? (
-              <span key={`ellipsis-${idx}`} className="px-1 text-xs text-black dark:text-slate-400">…</span>
-            ) : (
-              <button
-                key={`page-${pn}`}
-                onClick={() => onPageChange(pn)}
-                className={`w-7 h-7 rounded-lg text-xs font-medium transition-colors ${pn === page
-                  ? 'bg-blue-600 text-white shadow-sm'
-                  : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-black dark:text-slate-400'
-                  }`}
-              >
-                {pn}
-              </button>
-            )
-          )}
-          <button
-            onClick={() => onPageChange(page + 1)}
-            disabled={page === totalPages}
-            className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed text-black dark:text-slate-400 transition-colors"
-          >
-            <ChevronRight size={14} />
-          </button>
-        </div>
+        {!showAllActive && (
+          <div className="flex items-center gap-1">
+            <button
+              onClick={() => onPageChange(page - 1)}
+              disabled={page === 1}
+              className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed text-black dark:text-slate-400 transition-colors"
+            >
+              <ChevronLeft size={14} />
+            </button>
+            {pageNumbers.map((pn, idx) =>
+              typeof pn === 'string' ? (
+                <span key={`ellipsis-${idx}`} className="px-1 text-xs text-black dark:text-slate-400">…</span>
+              ) : (
+                <button
+                  key={`page-${pn}`}
+                  onClick={() => onPageChange(pn)}
+                  className={`w-7 h-7 rounded-lg text-xs font-medium transition-colors ${pn === page
+                    ? 'bg-blue-600 text-white shadow-sm'
+                    : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-black dark:text-slate-400'
+                    }`}
+                >
+                  {pn}
+                </button>
+              )
+            )}
+            <button
+              onClick={() => onPageChange(page + 1)}
+              disabled={page === totalPages}
+              className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed text-black dark:text-slate-400 transition-colors"
+            >
+              <ChevronRight size={14} />
+            </button>
+          </div>
+        )}
       </div>
 
       <StockBreakdownModal

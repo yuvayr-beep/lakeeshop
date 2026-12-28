@@ -622,7 +622,7 @@ export default function CategoryManagementClient() {
           </div>
         ) : displayRows.length === 0 ? (
           <div className="flex-1 flex flex-col items-center justify-center py-24 text-slate-400 px-4">
-            <FolderOpen size={44} className="text-slate-300 dark:text-slate-750 mb-3" />
+            <FolderOpen size={44} className="text-slate-300 dark:text-slate-700 mb-3" />
             <p className="text-sm font-medium">No category records found</p>
             <p className="text-xs text-slate-500 mt-1">Try relaxing your search terms or filters above.</p>
           </div>
@@ -630,7 +630,7 @@ export default function CategoryManagementClient() {
           <div className="flex-1 min-h-0 overflow-auto scrollbar-thin">
             <table className="w-full text-left border-collapse table-fixed min-w-[900px]">
               <thead className="sticky top-0 z-20 bg-slate-50/95 dark:bg-slate-900/95 backdrop-blur-xs border-b border-slate-200 dark:border-slate-800">
-                <tr className="border-b border-slate-150 dark:border-slate-800/80 bg-slate-50/50 dark:bg-slate-950/25">
+                <tr className="border-b border-slate-200 dark:border-slate-800/80 bg-slate-50/50 dark:bg-slate-950/25">
                   {/* Checkbox Column */}
                   <th className="w-12 py-3.5 px-4 text-center">
                     <input
@@ -696,7 +696,7 @@ export default function CategoryManagementClient() {
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-150 dark:divide-slate-800/80">
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800/80">
                 {displayRows.map((row) => {
                   const item = row.node;
                   const isSelected = selectedIds.includes(item.categoryId);
@@ -722,7 +722,7 @@ export default function CategoryManagementClient() {
 
                       {/* Code */}
                       <td className="py-3.5 px-4 text-xs font-bold text-slate-900 dark:text-white truncate">
-                        <span className="bg-slate-100 dark:bg-slate-800 text-slate-750 dark:text-slate-350 px-2 py-1 rounded-md font-mono tracking-wider">
+                        <span className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-2 py-1 rounded-md font-mono tracking-wider">
                           {item.categoryCode}
                         </span>
                       </td>

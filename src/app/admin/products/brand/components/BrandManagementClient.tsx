@@ -9,6 +9,8 @@ import axiosInstance from '@/lib/axios';
 import { toast } from 'sonner';
 import BrandModal from './BrandModal';
 import CcEmailModal from '@/app/admin/components/CcEmailModal';
+import ImageModal from '@/app/admin/components/ImageModal';
+import { getMediaViewUrl } from '@/services/mediaApi';
 
 type Brand = {
   brandId: number;
@@ -61,6 +63,8 @@ export default function BrandManagementClient() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingBrand, setEditingBrand] = useState<Brand | null>(null);
   const [showCc, setShowCc] = useState<string | null>(null);
+  const [previewImage, setPreviewImage] = useState<string | null>(null);
+  const [failedLogos, setFailedLogos] = useState<Record<number, boolean>>({});
   const [exporting, setExporting] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [showUploadArea, setShowUploadArea] = useState(false);
@@ -383,7 +387,7 @@ export default function BrandManagementClient() {
                 setShowUploadArea(false);
                 setSelectedFile(null);
               }}
-              className="px-2.5 py-1 text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-850 rounded-lg transition-all"
+              className="px-2.5 py-1 text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-all"
             >
               Cancel
             </button>
@@ -431,7 +435,7 @@ export default function BrandManagementClient() {
             <div className="flex items-center gap-3 mt-5">
               <button
                 onClick={handleDownloadTemplate}
-                className="flex items-center gap-1.5 px-4 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-750 text-slate-650 dark:text-slate-300 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-750 transition-colors shadow-sm"
+                className="flex items-center gap-1.5 px-4 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 transition-colors shadow-sm"
               >
                 <Upload size={12} className="rotate-180" />
                 Download Sample Excel
@@ -476,7 +480,7 @@ export default function BrandManagementClient() {
           </div>
         ) : paginated.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-24 text-slate-400 px-4">
-            <FolderOpen size={44} className="text-slate-300 dark:text-slate-750 mb-3" />
+            <FolderOpen size={44} className="text-slate-300 dark:text-slate-700 mb-3" />
             <p className="text-sm font-medium">No brand records found</p>
             <p className="text-xs text-slate-500 mt-1">Try relaxing your search terms above.</p>
           </div>
@@ -484,7 +488,7 @@ export default function BrandManagementClient() {
           <div className="flex-1 overflow-auto scrollbar-thin">
             <table className="w-full text-left border-collapse table-fixed min-w-[900px]">
               <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-950">
-                <tr className="border-b border-slate-150 dark:border-slate-800/80">
+                <tr className="border-b border-slate-200 dark:border-slate-800/80">
                   <th className="w-12 py-2 px-4 text-center">
                     <input
                       type="checkbox"
@@ -500,7 +504,7 @@ export default function BrandManagementClient() {
                   <th className="w-28 py-2 px-4 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 text-center select-none">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-150 dark:divide-slate-800/80">
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800/80">
                 {paginated.map((brand) => {
                   const isSelected = selectedIds.includes(brand.brandId);
                   return (
@@ -518,16 +522,24 @@ export default function BrandManagementClient() {
                           className="w-4 h-4 text-blue-600 border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 rounded focus:ring-blue-500 focus:ring-2 cursor-pointer transition-all"
                         />
                       </td>
-                      <td className="py-1.5 px-4">
-                        {brand.logoUrl ? (
-                          <img
-                            src={brand.logoUrl}
-                            alt={brand.brandName}
-                            className="h-8 w-auto max-w-[80px] object-contain"
-                          />
+                      <td className="py-2 px-4">
+                        {brand.logoUrl && !failedLogos[brand.brandId] ? (
+                          <button
+                            type="button"
+                            onClick={() => setPreviewImage(getMediaViewUrl(brand.logoUrl))}
+                            className="group/img relative w-9 h-9 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700/80 p-1 flex items-center justify-center overflow-hidden hover:ring-2 hover:ring-blue-500/40 transition-all cursor-zoom-in shadow-2xs"
+                            title="Click to view full logo"
+                          >
+                            <img
+                              src={getMediaViewUrl(brand.logoUrl)}
+                              alt={brand.brandName}
+                              className="w-full h-full object-contain transition-transform group-hover/img:scale-110"
+                              onError={() => setFailedLogos((prev) => ({ ...prev, [brand.brandId]: true }))}
+                            />
+                          </button>
                         ) : (
-                          <div className="flex items-center justify-center w-8 h-8 bg-slate-100 dark:bg-slate-800 text-slate-400 rounded-lg">
-                            <ImageIcon size={14} />
+                          <div className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800/70 text-slate-400 dark:text-slate-500 flex items-center justify-center border border-slate-200/60 dark:border-slate-700">
+                            <ImageIcon size={15} />
                           </div>
                         )}
                       </td>
@@ -577,7 +589,7 @@ export default function BrandManagementClient() {
 
         {/* Footer pagination info */}
         {!loading && filteredBrands.length > 0 && (
-          <div className="shrink-0 flex flex-col sm:flex-row items-center justify-between gap-3 px-4 py-3 border-t border-slate-250 dark:border-slate-700/60 bg-slate-50/60 dark:bg-slate-800/30">
+          <div className="shrink-0 flex flex-col sm:flex-row items-center justify-between gap-3 px-4 py-3 border-t border-slate-200 dark:border-slate-700/60 bg-slate-50/60 dark:bg-slate-800/30">
             <div className="flex items-center gap-3">
               <span className="text-xs text-black dark:text-slate-400 tabular-nums">
                 Showing {start}–{end} of {total} brands
@@ -649,6 +661,9 @@ export default function BrandManagementClient() {
       )}
       {showCc && (
         <CcEmailModal ccList={showCc} onClose={() => setShowCc(null)} />
+      )}
+      {previewImage && (
+        <ImageModal src={previewImage} onClose={() => setPreviewImage(null)} />
       )}
     </div>
   );

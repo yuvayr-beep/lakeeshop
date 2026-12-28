@@ -42,8 +42,8 @@ export const CombineOrdersModal: React.FC<CombineOrdersModalProps> = ({
     setErrorMessage(null);
 
     try {
-      // 1. Fetch API order batches (sourceId: 2)
-      const batchesRes = await batchOrderService.getBatchList({ sourceId: 2 });
+      // 1. Fetch API order batches (sourceId: 2) from past year to present to catch all uncombined API orders
+      const batchesRes = await batchOrderService.getBatchList({ sourceId: 2, startDate: '2024-01-01' });
       const apiList = Array.isArray(batchesRes) ? batchesRes : ((batchesRes as any)?.data || []);
       
       const filteredApi = Array.isArray(apiList)
@@ -68,32 +68,61 @@ export const CombineOrdersModal: React.FC<CombineOrdersModalProps> = ({
       setAvailableApiBatches(filteredApi);
 
       // 2. Fetch clients list
-      const clientData = await singleOrderService.getClients();
-      setClients(clientData);
+      let clientData: ClientItem[] = [];
+      try {
+        clientData = await singleOrderService.getClients();
+      } catch (clientErr) {
+        console.warn('Failed to fetch clients from /client, using batch metadata:', clientErr);
+      }
 
-      if (clientData && clientData.length > 0) {
-        // Find first client that has API orders if possible
-        const matchingClient = clientData.find((c) =>
-          filteredApi.some((b) => String(b.clientId) === String(c.id) || b.clientCode === c.clientCode)
-        );
-        if (matchingClient) {
-          setSelectedClientId(String(matchingClient.id));
-        } else {
-          setSelectedClientId(String(clientData[0].id));
+      // Filter clients list ONLY to clients that have available API orders
+      const seenClientIds = new Set<number>();
+      const clientsWithApiOrders: ClientItem[] = [];
+
+      if (Array.isArray(clientData)) {
+        clientData.forEach((c) => {
+          const hasOrders = filteredApi.some(
+            (b) =>
+              (b.clientId && Number(b.clientId) === Number(c.id)) ||
+              (b.clientCode && c.clientCode && b.clientCode.trim().toUpperCase() === c.clientCode.trim().toUpperCase())
+          );
+          if (hasOrders && !seenClientIds.has(Number(c.id))) {
+            seenClientIds.add(Number(c.id));
+            clientsWithApiOrders.push(c);
+          }
+        });
+      }
+
+      // Also ensure any client present in filteredApi batches is included even if not returned by /client
+      filteredApi.forEach((b) => {
+        const bClientId = Number(b.clientId);
+        if (bClientId && !seenClientIds.has(bClientId)) {
+          seenClientIds.add(bClientId);
+          clientsWithApiOrders.push({
+            id: bClientId,
+            clientCode: b.clientCode || String(bClientId),
+            clientName: b.clientName || b.clientCode || `Client #${bClientId}`,
+          });
         }
+      });
+
+      // Sort alphabetically by clientName
+      clientsWithApiOrders.sort((a, b) =>
+        (a.clientName || '').localeCompare(b.clientName || '', undefined, { numeric: true, sensitivity: 'base' })
+      );
+
+      setClients(clientsWithApiOrders);
+
+      if (clientsWithApiOrders.length > 0) {
+        setSelectedClientId(String(clientsWithApiOrders[0].id));
+      } else {
+        setSelectedClientId('');
       }
     } catch (err: any) {
       console.error('Failed to check available orders:', err);
-      // Fallback mock clients
-      const fallbackClients: ClientItem[] = [
-        { id: 33, clientCode: 'AXIS', clientName: 'Axis Pvt Ltd' },
-        { id: 34, clientCode: 'EARNEST', clientName: 'Earnest' },
-        { id: 35, clientCode: 'XOXODAY', clientName: 'Xoxoday' },
-        { id: 36, clientCode: 'HDFC', clientName: 'HDFC Bank' },
-        { id: 37, clientCode: 'ICICI', clientName: 'ICICI Bank' },
-      ];
-      setClients(fallbackClients);
-      setSelectedClientId('33');
+      setAvailableApiBatches([]);
+      setClients([]);
+      setSelectedClientId('');
     } finally {
       setCheckingOrders(false);
       setLoadingClients(false);
@@ -103,7 +132,13 @@ export const CombineOrdersModal: React.FC<CombineOrdersModalProps> = ({
   // Calculate API orders count for currently selected client
   const selectedClient = clients.find((c) => String(c.id) === String(selectedClientId));
   const selectedClientApiBatches = availableApiBatches.filter(
-    (b) => String(b.clientId) === String(selectedClientId) || (selectedClient && b.clientCode === selectedClient.clientCode)
+    (b) =>
+      Number(b.clientId) === Number(selectedClientId) ||
+      (selectedClient && b.clientCode && selectedClient.clientCode && b.clientCode.trim().toUpperCase() === selectedClient.clientCode.trim().toUpperCase())
+  );
+  const selectedClientTotalOrders = selectedClientApiBatches.reduce(
+    (sum, b) => sum + (b.passCount ?? b.savedRows ?? b.passRows ?? b.totalOrderCount ?? b.totalRows ?? 0),
+    0
   );
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -201,7 +236,7 @@ export const CombineOrdersModal: React.FC<CombineOrdersModalProps> = ({
                 Checking available API orders in the list...
               </p>
             </div>
-          ) : availableApiBatches.length === 0 ? (
+          ) : availableApiBatches.length === 0 || clients.length === 0 ? (
             /* NO ORDERS AVAILABLE DISPLAY */
             <div className="py-6 text-center space-y-4 animate-fadeIn">
               <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-3xl bg-amber-50 text-amber-600 dark:bg-amber-950/60 dark:text-amber-400 border border-amber-200 dark:border-amber-900/50 shadow-inner">
@@ -212,7 +247,7 @@ export const CombineOrdersModal: React.FC<CombineOrdersModalProps> = ({
                   No Orders to Combine
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto leading-relaxed">
-                  There are currently no single API orders available for consolidation in the system.
+                  There are currently no clients with uncombined single API orders in the system.
                 </p>
               </div>
               <div className="pt-3">
@@ -288,7 +323,7 @@ export const CombineOrdersModal: React.FC<CombineOrdersModalProps> = ({
                     API Orders Available to Combine
                   </h4>
                   <p className="text-xs text-purple-700 dark:text-purple-400 mt-0.5 leading-relaxed">
-                    Found <span className="font-extrabold">{availableApiBatches.length}</span> passed API order batch(es) ready for consolidation. Select client below to combine.
+                    Found <span className="font-extrabold">{availableApiBatches.length}</span> passed API order batch(es) across <span className="font-extrabold">{clients.length}</span> client(s) ready for consolidation. Select a client below to combine their orders.
                   </p>
                 </div>
               </div>
@@ -313,37 +348,37 @@ export const CombineOrdersModal: React.FC<CombineOrdersModalProps> = ({
                     className="w-full h-11 rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-900 focus:border-purple-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                   >
                     {loadingClients ? (
-                      <option>Loading clients...</option>
+                      <option>Loading clients with API orders...</option>
                     ) : clients.length > 0 ? (
-                      clients.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.clientName} ({c.clientCode})
-                        </option>
-                      ))
+                      clients.map((c) => {
+                        const clientBatches = availableApiBatches.filter(
+                          (b) =>
+                            Number(b.clientId) === Number(c.id) ||
+                            (b.clientCode && c.clientCode && b.clientCode.trim().toUpperCase() === c.clientCode.trim().toUpperCase())
+                        );
+                        const orderCount = clientBatches.reduce(
+                          (sum, b) => sum + (b.passCount ?? b.savedRows ?? b.passRows ?? b.totalOrderCount ?? b.totalRows ?? 0),
+                          0
+                        );
+                        return (
+                          <option key={c.id} value={c.id}>
+                            {c.clientName} ({c.clientCode}) — {clientBatches.length} batch{clientBatches.length === 1 ? '' : 'es'} ({orderCount} orders)
+                          </option>
+                        );
+                      })
                     ) : (
-                      <option value="33">AXIS BANK (AXIS)</option>
+                      <option value="">No clients with API orders found</option>
                     )}
                   </select>
                 </div>
 
                 {/* Selected Client Order Status Indicator */}
                 {selectedClient && (
-                  <div className={`mt-2 rounded-xl p-3 text-xs font-semibold flex items-center gap-2 ${
-                    selectedClientApiBatches.length > 0
-                      ? 'border border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300'
-                      : 'border border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-300'
-                  }`}>
-                    {selectedClientApiBatches.length > 0 ? (
-                      <>
-                        <Check className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                        <span>{selectedClientApiBatches.length} API order batch(es) available for {selectedClient.clientName}.</span>
-                      </>
-                    ) : (
-                      <>
-                        <AlertCircle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-                        <span>No API order batches listed for {selectedClient.clientName}.</span>
-                      </>
-                    )}
+                  <div className="mt-2 rounded-xl p-3 text-xs font-semibold flex items-center gap-2 border border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300">
+                    <Check className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                    <span>
+                      {selectedClientApiBatches.length} API order batch{selectedClientApiBatches.length === 1 ? '' : 'es'} ({selectedClientTotalOrders} orders) available for {selectedClient.clientName}.
+                    </span>
                   </div>
                 )}
               </div>

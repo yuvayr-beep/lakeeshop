@@ -15,13 +15,13 @@ const IS_LOCKED_KEY = 'idle_is_locked';
 
 export default function IdleLockProvider({
   children,
-  timeoutMinutes = 10,
+  timeoutMinutes = 30,
 }: IdleLockProviderProps) {
   const [mounted, setMounted] = useState(false);
   const dispatch = useAppDispatch();
   const { isAuthenticated, isLocked } = useAppSelector((state) => state.auth);
 
-  const timeoutMs = timeoutMinutes * 60 * 1000; // 10 minutes default
+  const timeoutMs = timeoutMinutes * 60 * 1000; // 30 minutes default
   const timerRef = useRef<NodeJS.Timeout | null>(null);
 
   const lockPortal = useCallback(() => {

@@ -3,6 +3,10 @@ import React, { useState, useEffect, useRef } from 'react';
 import { X, Loader2, Save, Sparkles, Search, Check, Link2, Box, Trash2 } from 'lucide-react';
 import axiosInstance from '@/lib/axios';
 import { toast } from 'sonner';
+import {
+  ensureProductCatalogLoaded,
+  searchCatalogProductsFlexible,
+} from '@/lib/productCatalogSearch';
 
 interface Product {
   id: number;
@@ -97,58 +101,76 @@ export default function RelationModal({
     }
   }, [open, preselectedParent]);
 
-  // Debounced search for Parent Products
+  useEffect(() => {
+    if (open) {
+      ensureProductCatalogLoaded().catch(() => {});
+    }
+  }, [open]);
+
+  // Debounced search for Parent Products (min 3 chars, case-insensitive, multi-keyword)
   useEffect(() => {
     if (!open || preselectedParent) return;
-    if (parentSearch.trim().length < 2 || parentId) {
+    const queryStr = parentSearch.trim();
+    if (queryStr.length < 3 || parentId) {
       setParentList([]);
+      setLoadingParents(false);
       return;
     }
 
-    const delayDebounce = setTimeout(() => {
+    let cancelled = false;
+    const delayDebounce = setTimeout(async () => {
       setLoadingParents(true);
-      const isSku = /^[A-Z0-9]+-[A-Z0-9]+-[A-Z0-9]+-[A-Z0-9]+$/i.test(parentSearch);
-      const url = isSku 
-        ? `/prod/products?sku=${encodeURIComponent(parentSearch.trim())}` 
-        : `/prod/products?name=${encodeURIComponent(parentSearch.trim())}`;
-      
-      axiosInstance
-        .get(url, { headers: { Accept: 'application/x-ndjson' } })
-        .then(({ data }) => {
-          setParentList(parseNdjson(data));
-        })
-        .catch((err) => console.error('Failed to load parents:', err))
-        .finally(() => setLoadingParents(false));
-    }, 450);
+      try {
+        const items = (await searchCatalogProductsFlexible(queryStr, {
+          minLength: 3,
+          limit: 150,
+        })) as Product[];
+        if (!cancelled) setParentList(items);
+      } catch (err) {
+        console.error('Failed to load parents:', err);
+        if (!cancelled) setParentList([]);
+      } finally {
+        if (!cancelled) setLoadingParents(false);
+      }
+    }, 250);
 
-    return () => clearTimeout(delayDebounce);
+    return () => {
+      cancelled = true;
+      clearTimeout(delayDebounce);
+    };
   }, [parentSearch, parentId, open, preselectedParent]);
 
-  // Debounced search for Child Products
+  // Debounced search for Child Products (min 3 chars, case-insensitive, multi-keyword)
   useEffect(() => {
     if (!open) return;
-    if (childSearch.trim().length < 2) {
+    const queryStr = childSearch.trim();
+    if (queryStr.length < 3) {
       setChildList([]);
+      setLoadingChildren(false);
       return;
     }
 
-    const delayDebounce = setTimeout(() => {
+    let cancelled = false;
+    const delayDebounce = setTimeout(async () => {
       setLoadingChildren(true);
-      const isSku = /^[A-Z0-9]+-[A-Z0-9]+-[A-Z0-9]+-[A-Z0-9]+$/i.test(childSearch);
-      const url = isSku 
-        ? `/prod/products?sku=${encodeURIComponent(childSearch.trim())}` 
-        : `/prod/products?name=${encodeURIComponent(childSearch.trim())}`;
-      
-      axiosInstance
-        .get(url, { headers: { Accept: 'application/x-ndjson' } })
-        .then(({ data }) => {
-          setChildList(parseNdjson(data));
-        })
-        .catch((err) => console.error('Failed to load children:', err))
-        .finally(() => setLoadingChildren(false));
-    }, 450);
+      try {
+        const items = (await searchCatalogProductsFlexible(queryStr, {
+          minLength: 3,
+          limit: 150,
+        })) as Product[];
+        if (!cancelled) setChildList(items);
+      } catch (err) {
+        console.error('Failed to load children:', err);
+        if (!cancelled) setChildList([]);
+      } finally {
+        if (!cancelled) setLoadingChildren(false);
+      }
+    }, 250);
 
-    return () => clearTimeout(delayDebounce);
+    return () => {
+      cancelled = true;
+      clearTimeout(delayDebounce);
+    };
   }, [childSearch, open]);
 
   // Parent Select handler
@@ -244,7 +266,7 @@ export default function RelationModal({
       <div className="relative bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-2xl flex flex-col max-h-[90vh] border border-slate-200 dark:border-slate-800 animate-in fade-in zoom-in-95 duration-200 overflow-hidden">
         
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-150 dark:border-slate-800 flex-shrink-0">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex-shrink-0">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-blue-500/10 flex items-center justify-center text-blue-600 dark:text-blue-400">
               <Sparkles size={18} />
@@ -260,7 +282,7 @@ export default function RelationModal({
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-650 dark:hover:text-slate-250 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
           >
             <X size={18} />
           </button>
@@ -271,7 +293,7 @@ export default function RelationModal({
           
           {/* Parent Selection */}
           <div className="relative" ref={parentContainerRef}>
-            <label className="block text-xs font-bold text-slate-700 dark:text-slate-350 uppercase tracking-wide mb-2">
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide mb-2">
               Parent Product <span className="text-red-500">*</span>
             </label>
             <div className="relative">
@@ -325,7 +347,7 @@ export default function RelationModal({
 
           {/* Child Selection */}
           <div className="relative" ref={childContainerRef}>
-            <label className="block text-xs font-bold text-slate-700 dark:text-slate-350 uppercase tracking-wide mb-2">
+            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wide mb-2">
               Child Product(s) / Variants <span className="text-red-500">*</span>
             </label>
             <p className="text-[10px] text-slate-400 dark:text-slate-500 mb-2">
@@ -369,7 +391,7 @@ export default function RelationModal({
 
           {/* Selected Children List Box */}
           <div className="space-y-2">
-            <span className="block text-[11px] font-bold text-slate-450 uppercase tracking-wider">
+            <span className="block text-[11px] font-bold text-slate-400 uppercase tracking-wider">
               Selected Child Products ({selectedChildren.length})
             </span>
             {selectedChildren.length === 0 ? (
@@ -377,15 +399,15 @@ export default function RelationModal({
                 No child variants selected yet. Use the search bar above to map items.
               </div>
             ) : (
-              <div className="border border-slate-200 dark:border-slate-800/80 rounded-xl overflow-hidden divide-y divide-slate-150 dark:divide-slate-800 max-h-48 overflow-y-auto">
+              <div className="border border-slate-200 dark:border-slate-800/80 rounded-xl overflow-hidden divide-y divide-slate-200 dark:divide-slate-800 max-h-48 overflow-y-auto">
                 {selectedChildren.map((child) => (
                   <div key={`sel-${child.id}`} className="flex items-center justify-between p-3 bg-white dark:bg-slate-950/20 hover:bg-slate-50/50 dark:hover:bg-slate-800/10 transition-colors">
                     <div className="flex items-center gap-2 truncate min-w-0 pr-3">
                       <Link2 size={13} className="text-emerald-500 flex-shrink-0" />
-                      <div className="truncate text-xs font-semibold text-slate-750 dark:text-slate-250">
+                      <div className="truncate text-xs font-semibold text-slate-700 dark:text-slate-200">
                         {child.baseProductName}
                       </div>
-                      <span className="text-[10px] font-mono bg-slate-100 dark:bg-slate-800 text-slate-650 dark:text-slate-400 px-1.5 py-0.5 rounded flex-shrink-0">
+                      <span className="text-[10px] font-mono bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 px-1.5 py-0.5 rounded flex-shrink-0">
                         {child.defaultSku}
                       </span>
                     </div>
@@ -406,12 +428,12 @@ export default function RelationModal({
         </form>
 
         {/* Footer Actions */}
-        <div className="px-6 py-4 bg-slate-50 dark:bg-slate-900/50 border-t border-slate-150 dark:border-slate-800 flex items-center justify-end gap-3 flex-shrink-0">
+        <div className="px-6 py-4 bg-slate-50 dark:bg-slate-900/50 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-3 flex-shrink-0">
           <button
             type="button"
             disabled={saving}
             onClick={onClose}
-            className="px-4 py-2 text-xs font-semibold border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-all text-slate-600 dark:text-slate-350 disabled:opacity-50"
+            className="px-4 py-2 text-xs font-semibold border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-all text-slate-600 dark:text-slate-300 disabled:opacity-50"
           >
             Cancel
           </button>

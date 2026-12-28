@@ -1,13 +1,46 @@
 'use client';
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { 
-  User, Building2, MapPin, Users, CreditCard, FileText, Percent, Tag,
-  Mail, History, Plus, Search, Trash2, Edit2, Eye, EyeOff, ChevronLeft, ChevronRight, 
-  ArrowUpDown, ArrowUp, ArrowDown, Image as ImageIcon, ShieldCheck, CheckCircle2, 
-  AlertTriangle, Globe, Phone, ExternalLink, ChevronDown, Check, X, Info, Download,
-  RefreshCw, Package, AlertCircle, Upload, Loader2
+import {
+  User,
+  Building2,
+  MapPin,
+  Users,
+  CreditCard,
+  FileText,
+  Percent,
+  Tag,
+  Mail,
+  History,
+  Plus,
+  Search,
+  Trash2,
+  Edit2,
+  Eye,
+  EyeOff,
+  ChevronLeft,
+  ChevronRight,
+  ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
+  Image as ImageIcon,
+  ShieldCheck,
+  CheckCircle2,
+  AlertTriangle,
+  Globe,
+  Phone,
+  ExternalLink,
+  ChevronDown,
+  Check,
+  X,
+  Info,
+  Download,
+  RefreshCw,
+  Package,
+  AlertCircle,
+  Upload,
+  Loader2,
 } from 'lucide-react';
 import AdminLayout from '@/app/admin/components/AdminLayout';
 import { useAppDispatch, useAppSelector } from '@/redux/hooks';
@@ -19,6 +52,10 @@ import axiosInstance from '@/lib/axios';
 import { toast } from 'sonner';
 import Badge from '@/components/ui/Badge';
 import Modal from '@/components/ui/Modal';
+import MediaImageUpload from './MediaImageUpload';
+import ImageModal from './ImageModal';
+import { getMediaViewUrl } from '@/services/mediaApi';
+import { preorderMasterService } from '@/services/preorderMaster.service';
 
 interface ViewProps {
   type: 'client' | 'supplier';
@@ -94,11 +131,22 @@ function YesNoToggle({ value, onChange }: { value: boolean; onChange: (val: bool
   );
 }
 
-function SortIcon({ col, sortCol, sortDir }: { col: string; sortCol: string; sortDir: 'asc' | 'desc' }) {
-  if (col !== sortCol) return <ArrowUpDown size={11} className="text-black dark:text-slate-400 ml-1" />;
-  return sortDir === 'asc'
-    ? <ArrowUp size={11} className="text-blue-600 ml-1" />
-    : <ArrowDown size={11} className="text-blue-600 ml-1" />;
+function SortIcon({
+  col,
+  sortCol,
+  sortDir,
+}: {
+  col: string;
+  sortCol: string;
+  sortDir: 'asc' | 'desc';
+}) {
+  if (col !== sortCol)
+    return <ArrowUpDown size={11} className="text-black dark:text-slate-400 ml-1" />;
+  return sortDir === 'asc' ? (
+    <ArrowUp size={11} className="text-blue-600 ml-1" />
+  ) : (
+    <ArrowDown size={11} className="text-blue-600 ml-1" />
+  );
 }
 
 export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
@@ -132,8 +180,8 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
   const [categories, setCategories] = useState<any[]>([]);
 
   // Table sorting & pagination
-  const [sortCol, setSortCol] = useState<string>('createdAt');
-  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+  const [sortCol, setSortCol] = useState<string>(type === 'client' ? 'clientName' : 'createdAt');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>(type === 'client' ? 'asc' : 'desc');
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(10);
 
@@ -143,7 +191,9 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
 
   // Delete confirmation modal states
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
-  const [deleteType, setDeleteType] = useState<'supplier' | 'selected-suppliers' | 'client' | 'selected-clients' | null>(null);
+  const [deleteType, setDeleteType] = useState<
+    'supplier' | 'selected-suppliers' | 'client' | 'selected-clients' | null
+  >(null);
   const [idToDelete, setIdToDelete] = useState<number | null>(null);
 
   // Selected Client edit form states
@@ -153,7 +203,11 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
   const [editLogoUrl, setEditLogoUrl] = useState('');
   const [editRemarks, setEditRemarks] = useState('');
   const [editFulfillmentMode, setEditFulfillmentMode] = useState('STANDARD_COURIER');
+  const [allowPreorder, setAllowPreorder] = useState<boolean | null>(null);
+  const [fetchingPreorderPolicy, setFetchingPreorderPolicy] = useState(false);
+  const [savingPreorderPolicy, setSavingPreorderPolicy] = useState(false);
   const [failedLogos, setFailedLogos] = useState<Record<number, boolean>>({});
+  const [clientLogoPreview, setClientLogoPreview] = useState<string | null>(null);
 
   // Selected Client edit business unit states
   const [buId, setBuId] = useState<number | undefined>(undefined);
@@ -198,6 +252,49 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
   const [addrGstin, setAddrGstin] = useState('');
   const [addrStateCode, setAddrStateCode] = useState('');
   const [addrGstType, setAddrGstType] = useState('IGST');
+  const [addrGstTypeManuallyEdited, setAddrGstTypeManuallyEdited] = useState(false);
+
+  const deriveGstTypeFromCodes = (gstinVal: string, stateCodeVal: string): 'CGST_SGST' | 'IGST' => {
+    const cleanGstin = gstinVal.trim().toUpperCase();
+    const cleanState = stateCodeVal.trim();
+    if (cleanState === '33' || cleanGstin.startsWith('33')) {
+      return 'CGST_SGST';
+    }
+    return 'IGST';
+  };
+
+  const handleAddrGstinChange = (rawValue: string) => {
+    const upper = rawValue.toUpperCase();
+    const prevPrefix = /^\d{2}/.test(addrGstin) ? addrGstin.slice(0, 2) : '';
+    const nextPrefix = /^\d{2}/.test(upper) ? upper.slice(0, 2) : '';
+
+    let nextStateCode = addrStateCode;
+    if (nextPrefix && (!addrStateCode.trim() || addrStateCode.trim() === prevPrefix)) {
+      nextStateCode = nextPrefix;
+      setAddrStateCode(nextPrefix);
+    }
+
+    setAddrGstin(upper);
+
+    if (!addrGstTypeManuallyEdited) {
+      if (upper.startsWith('33') || nextStateCode.trim() === '33') {
+        setAddrGstType('CGST_SGST');
+      } else if (nextPrefix || nextStateCode.trim().length === 2) {
+        setAddrGstType('IGST');
+      }
+    }
+  };
+
+  const handleAddrStateCodeChange = (rawValue: string) => {
+    setAddrStateCode(rawValue);
+    if (!addrGstTypeManuallyEdited) {
+      if (rawValue.trim() === '33' || addrGstin.trim().toUpperCase().startsWith('33')) {
+        setAddrGstType('CGST_SGST');
+      } else if (rawValue.trim().length === 2) {
+        setAddrGstType('IGST');
+      }
+    }
+  };
 
   // Address Type creation states
   const [showAddAddrTypeModal, setShowAddAddrTypeModal] = useState(false);
@@ -211,6 +308,39 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
   const [showProgramForm, setShowProgramForm] = useState(false);
   const [savingProgram, setSavingProgram] = useState(false);
   const [editingProgramId, setEditingProgramId] = useState<number | null>(null);
+  const [programSortCol, setProgramSortCol] = useState<
+    'programCode' | 'programName' | 'programLabel'
+  >('programCode');
+  const [programSortDir, setProgramSortDir] = useState<'asc' | 'desc'>('asc');
+  const programFormRef = useRef<HTMLDivElement>(null);
+
+  const scrollToProgramForm = useCallback(() => {
+    setTimeout(() => {
+      if (programFormRef.current) {
+        programFormRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }, 100);
+  }, []);
+
+  // Memoized sorted client programs (default: Ascending by Program Code)
+  const sortedClientPrograms = useMemo(() => {
+    return [...clientPrograms].sort((a, b) => {
+      let valA = '';
+      let valB = '';
+      if (programSortCol === 'programName') {
+        valA = (a.programName || '').toString().trim();
+        valB = (b.programName || '').toString().trim();
+      } else if (programSortCol === 'programLabel') {
+        valA = (a.programLabel || '').toString().trim();
+        valB = (b.programLabel || '').toString().trim();
+      } else {
+        valA = (a.programCode || '').toString().trim();
+        valB = (b.programCode || '').toString().trim();
+      }
+      const cmp = valA.localeCompare(valB, undefined, { numeric: true, sensitivity: 'base' });
+      return programSortDir === 'asc' ? cmp : -cmp;
+    });
+  }, [clientPrograms, programSortCol, programSortDir]);
 
   // Client program form fields
   const [progCode, setProgCode] = useState('');
@@ -234,6 +364,15 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
   const [showGstForm, setShowGstForm] = useState(false);
   const [savingGst, setSavingGst] = useState(false);
   const [editingGstId, setEditingGstId] = useState<number | null>(null);
+  const gstFormRef = useRef<HTMLDivElement>(null);
+
+  const scrollToGstForm = useCallback(() => {
+    setTimeout(() => {
+      if (gstFormRef.current) {
+        gstFormRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }, 100);
+  }, []);
 
   // Client GST form fields
   const [gstin, setGstin] = useState('');
@@ -243,9 +382,30 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
 
   // Business Unit sub-tab states
   const [buPrograms, setBuPrograms] = useState([
-    { id: 1, name: 'B2B Corporate Credit', code: 'B2BCC', discount: '2.5%', status: true, validity: '31 Dec 2026' },
-    { id: 2, name: 'Festival Bulk Reward', code: 'FESTBULK', discount: '5.0%', status: false, validity: '30 Oct 2026' },
-    { id: 3, name: 'Early Payment Rebate', code: 'EARLYPAY', discount: '1.0%', status: true, validity: 'Unlimited' }
+    {
+      id: 1,
+      name: 'B2B Corporate Credit',
+      code: 'B2BCC',
+      discount: '2.5%',
+      status: true,
+      validity: '31 Dec 2026',
+    },
+    {
+      id: 2,
+      name: 'Festival Bulk Reward',
+      code: 'FESTBULK',
+      discount: '5.0%',
+      status: false,
+      validity: '30 Oct 2026',
+    },
+    {
+      id: 3,
+      name: 'Early Payment Rebate',
+      code: 'EARLYPAY',
+      discount: '1.0%',
+      status: true,
+      validity: 'Unlimited',
+    },
   ]);
   // Business Unit payment modes states
   const [buMappedPaymentModes, setBuMappedPaymentModes] = useState<any[]>([]);
@@ -253,19 +413,39 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
   const [savingBuPaymentModes, setSavingBuPaymentModes] = useState(false);
   const [selectedPaymentModeIds, setSelectedPaymentModeIds] = useState<number[]>([]);
   const [masterPaymentModes, setMasterPaymentModes] = useState<any[]>([
-    { id: 1, name: 'Credit & Debit Card', code: 'CARD', desc: 'Accept Visa, MasterCard, RuPay, Maestro' },
+    {
+      id: 1,
+      name: 'Credit & Debit Card',
+      code: 'CARD',
+      desc: 'Accept Visa, MasterCard, RuPay, Maestro',
+    },
     { id: 2, name: 'Net Banking', code: 'NB', desc: 'Direct bank transfer from major banks' },
-    { id: 3, name: 'UPI / QR Code', code: 'UPI', desc: 'Instant mobile payments via GPay, PhonePe, BHIM' },
+    {
+      id: 3,
+      name: 'UPI / QR Code',
+      code: 'UPI',
+      desc: 'Instant mobile payments via GPay, PhonePe, BHIM',
+    },
     { id: 4, name: 'Wallets', code: 'WALLET', desc: 'Paytm, PhonePe Wallet, Amazon Pay' },
-    { id: 5, name: 'Corporate Credit Limit', code: 'CREDIT', desc: 'Allow net terms invoicing & corporate credit line' },
-    { id: 6, name: 'Bank Transfer (NEFT/RTGS)', code: 'FT', desc: 'Manual deposit verification with bank receipt' },
-    { id: 7, name: 'Cash on Delivery', code: 'COD', desc: 'Collect cash upon delivery' }
+    {
+      id: 5,
+      name: 'Corporate Credit Limit',
+      code: 'CREDIT',
+      desc: 'Allow net terms invoicing & corporate credit line',
+    },
+    {
+      id: 6,
+      name: 'Bank Transfer (NEFT/RTGS)',
+      code: 'FT',
+      desc: 'Manual deposit verification with bank receipt',
+    },
+    { id: 7, name: 'Cash on Delivery', code: 'COD', desc: 'Collect cash upon delivery' },
   ]);
   const [buGstNo, setBuGstNo] = useState('27ICICIBANK1Z1');
   const [buPanNo, setBuPanNo] = useState('ICICIBANKP');
   const [buGstState, setBuGstState] = useState('Maharashtra');
   const [buGstAddress, setBuGstAddress] = useState('ICICI Bank Towers, BKC, Mumbai - 400051');
-  
+
   // Business Unit config form states
   const [buCredentials, setBuCredentials] = useState<any>(null);
   const [loadingCredentials, setLoadingCredentials] = useState(false);
@@ -293,7 +473,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
   const [pricingSourceOptions, setPricingSourceOptions] = useState<any[]>([]);
   const [loadingPricingSourceOptions, setLoadingPricingSourceOptions] = useState(false);
   const [pricingSourceConfigId, setPricingSourceConfigId] = useState<number | null>(null);
-  const [pricingSourceValue, setPricingSourceValue] = useState<string>('EXCEL');
+  const [pricingSourceValue, setPricingSourceValue] = useState<string>('');
   const [loadingPricingSourceConfig, setLoadingPricingSourceConfig] = useState(false);
   const [savingPricingSourceConfig, setSavingPricingSourceConfig] = useState(false);
 
@@ -363,7 +543,12 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
   const [docNumber, setDocNumber] = useState('');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [uploadingFile, setUploadingFile] = useState(false);
-  const [uploadedFileInfo, setUploadedFileInfo] = useState<{ path: string; originalName: string; contentType: string; size: number } | null>(null);
+  const [uploadedFileInfo, setUploadedFileInfo] = useState<{
+    path: string;
+    originalName: string;
+    contentType: string;
+    size: number;
+  } | null>(null);
 
   // Document Types Management states
   const [documentTypes, setDocumentTypes] = useState<any[]>([]);
@@ -420,10 +605,15 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
       hasOwnProductCode: !!buHasOwnProductCode,
       hasMultiProductOrder: !!buHasMultiProductOrder,
       hasProgram: !!buHasProgram,
-      billingType: buBillingType || 'B2B'
+      billingType: buBillingType || 'B2B',
     };
 
-    console.log(buId ? `[PUT /client/business-unit/${buId}] Payload:` : '[POST /client/business-unit] Payload:', buPayload);
+    console.log(
+      buId
+        ? `[PUT /client/business-unit/${buId}] Payload:`
+        : '[POST /client/business-unit] Payload:',
+      buPayload
+    );
 
     try {
       let response;
@@ -450,7 +640,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
 
         const updatedClient = {
           ...selectedClient,
-          businessUnits: [updatedBU]
+          businessUnits: [updatedBU],
         };
         dispatch(selectClient(updatedClient));
       }
@@ -458,7 +648,11 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
       toast.success('Business unit updated successfully!', { id: toastId });
     } catch (err: any) {
       console.error('Failed to save business unit:', err);
-      const errMsg = err.response?.data?.message || err.response?.data?.error || err.message || 'Failed to save business unit.';
+      const errMsg =
+        err.response?.data?.message ||
+        err.response?.data?.error ||
+        err.message ||
+        'Failed to save business unit.';
       toast.error(errMsg, { id: toastId });
     } finally {
       setSavingBU(false);
@@ -531,7 +725,15 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
         fetchSupplierAddresses(selectedSupplier.id);
       }
     }
-  }, [selectedClient?.id, selectedSupplier?.id, tab, type, fetchAddressTypes, fetchClientAddresses, fetchSupplierAddresses]);
+  }, [
+    selectedClient?.id,
+    selectedSupplier?.id,
+    tab,
+    type,
+    fetchAddressTypes,
+    fetchClientAddresses,
+    fetchSupplierAddresses,
+  ]);
 
   const handleSaveAddress = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -550,7 +752,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
         state: addrState.trim(),
         pincode: addrPincode.trim(),
         country: addrCountry.trim(),
-        isPrimary: !!addrIsPrimary
+        isPrimary: !!addrIsPrimary,
       };
       try {
         if (editingAddressId) {
@@ -560,7 +762,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
           await axiosInstance.post('/client/address', payload);
           toast.success('Address added successfully!', { id: toastId });
         }
-        
+
         // Reset form states
         setEditingAddressId(null);
         setShowAddressForm(false);
@@ -590,6 +792,11 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
       }
     } else {
       if (!selectedSupplier) return;
+      const cleanGstin = addrGstin.trim().toUpperCase();
+      if (!cleanGstin) {
+        toast.error('GSTIN is mandatory.');
+        return;
+      }
       setSavingAddress(true);
       const toastId = toast.loading(editingAddressId ? 'Updating address...' : 'Adding address...');
       try {
@@ -606,9 +813,9 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
             country: addrCountry.trim(),
             isDefault: addrIsDefault,
             status: addrStatus,
-            gstin: addrGstin.trim() || null,
+            gstin: cleanGstin,
             stateCode: addrStateCode.trim() || null,
-            gstType: addrGstType
+            gstType: addrGstType,
           };
           await axiosInstance.put(`/vendor/supplier-addresses/${editingAddressId}`, payload);
           toast.success('Address updated successfully!', { id: toastId });
@@ -625,14 +832,14 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
             pincode: addrPincode.trim(),
             country: addrCountry.trim(),
             isDefault: addrIsDefault,
-            gstin: addrGstin.trim() || null,
+            gstin: cleanGstin,
             stateCode: addrStateCode.trim() || null,
-            gstType: addrGstType
+            gstType: addrGstType,
           };
           await axiosInstance.post('/vendor/supplier-addresses', payload);
           toast.success('Address added successfully!', { id: toastId });
         }
-        
+
         // Reset form states
         setEditingAddressId(null);
         setShowAddressForm(false);
@@ -651,6 +858,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
         setAddrGstin('');
         setAddrStateCode('');
         setAddrGstType('IGST');
+        setAddrGstTypeManuallyEdited(false);
         if (addressTypes.length > 0) {
           setAddrTypeId(addressTypes[0].id || 1);
         } else {
@@ -710,9 +918,10 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
     setAddrIsPrimary(!!addr.isPrimary);
     setAddrIsDefault(!!addr.isDefault);
     setAddrStatus(addr.status !== undefined ? addr.status : 1);
+    setAddrGstTypeManuallyEdited(false);
     setAddrGstin(addr.gstin || '');
     setAddrStateCode(addr.stateCode || '');
-    setAddrGstType(addr.gstType || 'IGST');
+    setAddrGstType(addr.gstType || deriveGstTypeFromCodes(addr.gstin || '', addr.stateCode || ''));
     setShowAddressForm(true);
   };
 
@@ -726,7 +935,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
     const toastId = toast.loading('Creating address type...');
     const payload = {
       code: newAddrTypeCode.trim().toUpperCase().replace(/\s+/g, '_'),
-      name: newAddrTypeName.trim()
+      name: newAddrTypeName.trim(),
     };
     try {
       const url = type === 'supplier' ? '/vendor/address-types' : '/client/address-type';
@@ -757,7 +966,12 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
       });
       const parsed = parseNdjson(response.data);
       console.log(`[GET /client/program/${businessUnitId}] Fetched Programs:`, parsed);
-      setClientPrograms(parsed);
+      const sorted = [...parsed].sort((a, b) => {
+        const codeA = (a.programCode || '').toString().trim();
+        const codeB = (b.programCode || '').toString().trim();
+        return codeA.localeCompare(codeB, undefined, { numeric: true, sensitivity: 'base' });
+      });
+      setClientPrograms(sorted);
     } catch (err) {
       console.error('Failed to fetch client programs:', err);
       setClientPrograms([]);
@@ -798,10 +1012,15 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
       isSeparateBatching: !!progSepBatching,
       hasSeparateExcludeCourier: !!progHasSepExcludeCourier,
       tatHours: progTatHours === '' ? 0 : Number(progTatHours),
-      printGroup: progPrintGroup.trim()
+      printGroup: progPrintGroup.trim(),
     };
 
-    console.log(editingProgramId ? `[PUT /client/program/${editingProgramId}] Payload:` : '[POST /client/program] Payload:', payload);
+    console.log(
+      editingProgramId
+        ? `[PUT /client/program/${editingProgramId}] Payload:`
+        : '[POST /client/program] Payload:',
+      payload
+    );
 
     try {
       if (editingProgramId) {
@@ -872,6 +1091,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
     setProgTatHours(prog.tatHours ?? 0);
     setProgPrintGroup(prog.printGroup || '');
     setShowProgramForm(true);
+    scrollToProgramForm();
   };
 
   const fetchStatesList = useCallback(async () => {
@@ -911,7 +1131,16 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
         fetchClientGsts(buId);
       }
     }
-  }, [selectedClient?.id, buId, tab, buSubTab, type, fetchStatesList, fetchClientAddresses, fetchClientGsts]);
+  }, [
+    selectedClient?.id,
+    buId,
+    tab,
+    buSubTab,
+    type,
+    fetchStatesList,
+    fetchClientAddresses,
+    fetchClientGsts,
+  ]);
 
   const fetchMasterPaymentModes = useCallback(async () => {
     try {
@@ -923,22 +1152,42 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
       const parsed = parseNdjson(response.data);
       if (parsed && parsed.length > 0) {
         const fallbackModes = [
-          { id: 1, name: 'Credit & Debit Card', code: 'CARD', desc: 'Accept Visa, MasterCard, RuPay, Maestro' },
+          {
+            id: 1,
+            name: 'Credit & Debit Card',
+            code: 'CARD',
+            desc: 'Accept Visa, MasterCard, RuPay, Maestro',
+          },
           { id: 2, name: 'Net Banking', code: 'NB', desc: 'Direct bank transfer from major banks' },
-          { id: 3, name: 'UPI / QR Code', code: 'UPI', desc: 'Instant mobile payments via GPay, PhonePe, BHIM' },
+          {
+            id: 3,
+            name: 'UPI / QR Code',
+            code: 'UPI',
+            desc: 'Instant mobile payments via GPay, PhonePe, BHIM',
+          },
           { id: 4, name: 'Wallets', code: 'WALLET', desc: 'Paytm, PhonePe Wallet, Amazon Pay' },
-          { id: 5, name: 'Corporate Credit Limit', code: 'CREDIT', desc: 'Allow net terms invoicing & corporate credit line' },
-          { id: 6, name: 'Bank Transfer (NEFT/RTGS)', code: 'FT', desc: 'Manual deposit verification with bank receipt' },
-          { id: 7, name: 'Cash on Delivery', code: 'COD', desc: 'Collect cash upon delivery' }
+          {
+            id: 5,
+            name: 'Corporate Credit Limit',
+            code: 'CREDIT',
+            desc: 'Allow net terms invoicing & corporate credit line',
+          },
+          {
+            id: 6,
+            name: 'Bank Transfer (NEFT/RTGS)',
+            code: 'FT',
+            desc: 'Manual deposit verification with bank receipt',
+          },
+          { id: 7, name: 'Cash on Delivery', code: 'COD', desc: 'Collect cash upon delivery' },
         ];
         const mapped = parsed.map((m: any) => {
           const mId = m.id || m.paymentModeId;
-          const matched = fallbackModes.find(item => item.id === mId);
+          const matched = fallbackModes.find((item) => item.id === mId);
           return {
             id: mId,
             name: m.modeName || m.name || matched?.name || `Payment Mode ${mId}`,
             code: m.modeCode || m.code || matched?.code || `MODE_${mId}`,
-            desc: m.description || m.desc || matched?.desc || 'No description available'
+            desc: m.description || m.desc || matched?.desc || 'No description available',
           };
         });
         setMasterPaymentModes(mapped);
@@ -951,11 +1200,14 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
   const fetchBuPaymentModes = useCallback(async (businessUnitId: number) => {
     setLoadingBuPaymentModes(true);
     try {
-      const response = await axiosInstance.get<string>(`/client/payment-mode-mapping/${businessUnitId}`, {
-        headers: { Accept: 'application/x-ndjson' },
-        responseType: 'text',
-        transformResponse: [(data) => data],
-      });
+      const response = await axiosInstance.get<string>(
+        `/client/payment-mode-mapping/${businessUnitId}`,
+        {
+          headers: { Accept: 'application/x-ndjson' },
+          responseType: 'text',
+          transformResponse: [(data) => data],
+        }
+      );
       const parsed = parseNdjson(response.data);
       setBuMappedPaymentModes(parsed);
     } catch (err) {
@@ -1000,7 +1252,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
 
     const payload = {
       businessUnitId: buId,
-      paymentModeIds: selectedPaymentModeIds
+      paymentModeIds: selectedPaymentModeIds,
     };
 
     try {
@@ -1033,7 +1285,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
       console.error('Failed to fetch environments:', err);
       setEnvironments([
         { id: 1, envCode: 'DEV', envName: 'Development' },
-        { id: 2, envCode: 'PROD', envName: 'Production' }
+        { id: 2, envCode: 'PROD', envName: 'Production' },
       ]);
     } finally {
       setLoadingEnvironments(false);
@@ -1043,7 +1295,9 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
   const fetchBuCredentials = useCallback(async (businessUnitId: number) => {
     setLoadingCredentials(true);
     try {
-      const response = await axiosInstance.get(`/client/config/business-unit/${businessUnitId}/credentials`);
+      const response = await axiosInstance.get(
+        `/client/config/business-unit/${businessUnitId}/credentials`
+      );
       if (response.data?.success && response.data?.data) {
         const creds = response.data.data;
         setBuCredentials(creds);
@@ -1093,11 +1347,14 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
     const payload = {
       merchantId: merchantId.trim(),
       secretKey: secretKey.trim(),
-      environmentId: Number(environmentId)
+      environmentId: Number(environmentId),
     };
 
     try {
-      const response = await axiosInstance.put(`/client/config/business-unit/${buId}/credentials`, payload);
+      const response = await axiosInstance.put(
+        `/client/config/business-unit/${buId}/credentials`,
+        payload
+      );
       if (response.data?.success) {
         toast.success('API configurations updated successfully!', { id: toastId });
         fetchBuCredentials(buId);
@@ -1115,11 +1372,14 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
   const fetchBuCommTemplates = useCallback(async (businessUnitId: number) => {
     setLoadingCommTemplates(true);
     try {
-      const response = await axiosInstance.get<string>(`/client/transaction-text/${businessUnitId}`, {
-        headers: { Accept: 'application/x-ndjson' },
-        responseType: 'text',
-        transformResponse: [(data) => data],
-      });
+      const response = await axiosInstance.get<string>(
+        `/client/transaction-text/${businessUnitId}`,
+        {
+          headers: { Accept: 'application/x-ndjson' },
+          responseType: 'text',
+          transformResponse: [(data) => data],
+        }
+      );
       const parsed = parseNdjson(response.data);
       setBuCommTemplates(parsed);
     } catch (err) {
@@ -1144,7 +1404,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
       setCommEnums([
         { type: 'CHANNEL_TYPE', value: 'SMS', displayName: 'SMS' },
         { type: 'CHANNEL_TYPE', value: 'EMAIL', displayName: 'Email' },
-        { type: 'CHANNEL_TYPE', value: 'WHATSAPP', displayName: 'WhatsApp' }
+        { type: 'CHANNEL_TYPE', value: 'WHATSAPP', displayName: 'WhatsApp' },
       ]);
     }
   }, []);
@@ -1170,14 +1430,16 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
     }
 
     setSavingCommTemplate(true);
-    const toastId = toast.loading(editingCommTemplateId ? 'Updating template...' : 'Creating template...');
+    const toastId = toast.loading(
+      editingCommTemplateId ? 'Updating template...' : 'Creating template...'
+    );
 
     const payload = {
       businessUnitId: buId,
       packStatus: packStatus.trim(),
       channelType: channelType.trim(),
       subject: subject.trim() || null,
-      messageText: messageText.trim()
+      messageText: messageText.trim(),
     };
 
     try {
@@ -1243,7 +1505,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
         setPricingSourceOptions([
           { code: 1, source: 'EXCEL' },
           { code: 2, source: 'SYSTEM' },
-          { code: 3, source: 'HYBRID' }
+          { code: 3, source: 'HYBRID' },
         ]);
       }
     } catch (err) {
@@ -1251,7 +1513,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
       setPricingSourceOptions([
         { code: 1, source: 'EXCEL' },
         { code: 2, source: 'SYSTEM' },
-        { code: 3, source: 'HYBRID' }
+        { code: 3, source: 'HYBRID' },
       ]);
     } finally {
       setLoadingPricingSourceOptions(false);
@@ -1279,15 +1541,15 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
 
       if (foundConfig && (foundConfig.id || foundConfig.configValue)) {
         setPricingSourceConfigId(foundConfig.id || null);
-        setPricingSourceValue(foundConfig.configValue || 'EXCEL');
+        setPricingSourceValue(foundConfig.configValue || '');
       } else {
         setPricingSourceConfigId(null);
-        setPricingSourceValue('EXCEL');
+        setPricingSourceValue('');
       }
     } catch (err) {
       console.error('Failed to fetch pricing source config:', err);
       setPricingSourceConfigId(null);
-      setPricingSourceValue('EXCEL');
+      setPricingSourceValue('');
     } finally {
       setLoadingPricingSourceConfig(false);
     }
@@ -1300,8 +1562,20 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
         fetchPricingSourceOptions();
         fetchPricingSourceConfig(currentClientId, buId);
       }
+    } else {
+      setPricingSourceConfigId(null);
+      setPricingSourceValue('');
     }
-  }, [selectedClient?.id, fetchedClientId, buId, tab, buSubTab, type, fetchPricingSourceOptions, fetchPricingSourceConfig]);
+  }, [
+    selectedClient?.id,
+    fetchedClientId,
+    buId,
+    tab,
+    buSubTab,
+    type,
+    fetchPricingSourceOptions,
+    fetchPricingSourceConfig,
+  ]);
 
   const handleSavePricingSource = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1316,7 +1590,9 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
     }
 
     setSavingPricingSourceConfig(true);
-    const toastId = toast.loading(pricingSourceConfigId ? 'Updating pricing source...' : 'Creating pricing source...');
+    const toastId = toast.loading(
+      pricingSourceConfigId ? 'Updating pricing source...' : 'Creating pricing source...'
+    );
 
     const payload = {
       clientId: currentClientId,
@@ -1347,11 +1623,15 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
           fetchPricingSourceConfig(currentClientId, buId);
         }
       } else {
-        toast.error(res.data?.message || 'Failed to save pricing source configuration.', { id: toastId });
+        toast.error(res.data?.message || 'Failed to save pricing source configuration.', {
+          id: toastId,
+        });
       }
     } catch (err: any) {
       console.error('Save pricing source error:', err);
-      toast.error(err.response?.data?.message || 'Failed to save pricing source configuration.', { id: toastId });
+      toast.error(err.response?.data?.message || 'Failed to save pricing source configuration.', {
+        id: toastId,
+      });
     } finally {
       setSavingPricingSourceConfig(false);
     }
@@ -1373,7 +1653,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
         { id: 1, typeCode: 'PRIMARY', typeName: 'Primary Contact' },
         { id: 2, typeCode: 'ACCOUNTS', typeName: 'Accounts Contact' },
         { id: 3, typeCode: 'OPERATIONS', typeName: 'Operations Contact' },
-        { id: 4, typeCode: 'ESCALATION', typeName: 'Escalation Contact' }
+        { id: 4, typeCode: 'ESCALATION', typeName: 'Escalation Contact' },
       ]);
     } finally {
       setLoadingContactTypes(false);
@@ -1573,7 +1853,22 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
         fetchSupplierDocuments(selectedSupplier.id);
       }
     }
-  }, [selectedClient?.id, selectedSupplier?.id, tab, type, fetchContactTypes, fetchBuContacts, fetchSupplierContacts, fetchBuBanks, fetchSupplierBanks, fetchGlobalTags, fetchDocumentTypes, fetchClientDocuments, fetchSupplierEmails, fetchSupplierDocuments]);
+  }, [
+    selectedClient?.id,
+    selectedSupplier?.id,
+    tab,
+    type,
+    fetchContactTypes,
+    fetchBuContacts,
+    fetchSupplierContacts,
+    fetchBuBanks,
+    fetchSupplierBanks,
+    fetchGlobalTags,
+    fetchDocumentTypes,
+    fetchClientDocuments,
+    fetchSupplierEmails,
+    fetchSupplierDocuments,
+  ]);
 
   const handleSaveContact = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1582,7 +1877,12 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
         toast.error('Client ID is missing.');
         return;
       }
-      if (!contactName.trim() || !contactEmail.trim() || !contactMobile.trim() || contactTypeId === '') {
+      if (
+        !contactName.trim() ||
+        !contactEmail.trim() ||
+        !contactMobile.trim() ||
+        contactTypeId === ''
+      ) {
         toast.error('Name, Email, Mobile and Contact Type are required.');
         return;
       }
@@ -1600,7 +1900,9 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
       }
 
       setSavingContact(true);
-      const toastId = toast.loading(editingContactId ? 'Updating contact...' : 'Creating contact...');
+      const toastId = toast.loading(
+        editingContactId ? 'Updating contact...' : 'Creating contact...'
+      );
 
       const payload = {
         clientId: selectedClient.id,
@@ -1609,7 +1911,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
         mobile: contactMobile.trim(),
         designation: contactDesignation.trim(),
         contactTypeId: Number(contactTypeId),
-        isPrimary: isPrimaryContact
+        isPrimary: isPrimaryContact,
       };
 
       try {
@@ -1661,7 +1963,9 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
       }
 
       setSavingContact(true);
-      const toastId = toast.loading(editingContactId ? 'Updating contact...' : 'Creating contact...');
+      const toastId = toast.loading(
+        editingContactId ? 'Updating contact...' : 'Creating contact...'
+      );
 
       try {
         if (editingContactId) {
@@ -1671,7 +1975,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
             phone: contactMobile.trim(),
             email: contactEmail.trim(),
             isPrimary: isPrimaryContact,
-            status: contactStatus
+            status: contactStatus,
           };
           await axiosInstance.put(`/vendor/supplier-contacts/${editingContactId}`, payload);
           toast.success('Contact updated successfully!', { id: toastId });
@@ -1682,7 +1986,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
             designation: contactDesignation.trim(),
             phone: contactMobile.trim(),
             email: contactEmail.trim(),
-            isPrimary: isPrimaryContact
+            isPrimary: isPrimaryContact,
           };
           await axiosInstance.post('/vendor/supplier-contacts', payload);
           toast.success('Contact created successfully!', { id: toastId });
@@ -1751,7 +2055,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
     const payload = {
       typeCode: newTypeCode.trim().toUpperCase(),
       typeName: newTypeName.trim(),
-      description: newTypeDescription.trim()
+      description: newTypeDescription.trim(),
     };
 
     try {
@@ -1762,7 +2066,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
         setNewTypeCode('');
         setNewTypeName('');
         setNewTypeDescription('');
-        
+
         await fetchContactTypes();
         if (response.data.data?.id) {
           setContactTypeId(response.data.data.id);
@@ -1785,7 +2089,13 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
         toast.error('Client ID is missing.');
         return;
       }
-      if (!accountHolderName.trim() || !accountNumber.trim() || !ifscCode.trim() || !bankName.trim() || !branchName.trim()) {
+      if (
+        !accountHolderName.trim() ||
+        !accountNumber.trim() ||
+        !ifscCode.trim() ||
+        !bankName.trim() ||
+        !branchName.trim()
+      ) {
         toast.error('All fields except Primary are required.');
         return;
       }
@@ -1798,7 +2108,9 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
       }
 
       setSavingBank(true);
-      const toastId = toast.loading(editingBankId ? 'Updating bank account...' : 'Adding bank account...');
+      const toastId = toast.loading(
+        editingBankId ? 'Updating bank account...' : 'Adding bank account...'
+      );
 
       const payload = {
         clientId: selectedClient.id,
@@ -1807,7 +2119,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
         ifscCode: ifscCode.trim().toUpperCase(),
         bankName: bankName.trim(),
         branchName: branchName.trim(),
-        isPrimary: isPrimaryBank
+        isPrimary: isPrimaryBank,
       };
 
       try {
@@ -1841,7 +2153,14 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
         toast.error('Supplier ID is missing.');
         return;
       }
-      if (!accountHolderName.trim() || !accountNumber.trim() || !ifscCode.trim() || !bankName.trim() || !branchName.trim() || !accountType) {
+      if (
+        !accountHolderName.trim() ||
+        !accountNumber.trim() ||
+        !ifscCode.trim() ||
+        !bankName.trim() ||
+        !branchName.trim() ||
+        !accountType
+      ) {
         toast.error('All fields except Primary are required.');
         return;
       }
@@ -1854,7 +2173,9 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
       }
 
       setSavingBank(true);
-      const toastId = toast.loading(editingBankId ? 'Updating bank account...' : 'Adding bank account...');
+      const toastId = toast.loading(
+        editingBankId ? 'Updating bank account...' : 'Adding bank account...'
+      );
 
       try {
         if (editingBankId) {
@@ -1866,7 +2187,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
             ifsc: ifscCode.trim().toUpperCase(),
             accountType: accountType,
             isPrimary: isPrimaryBank,
-            status: bankStatus
+            status: bankStatus,
           };
           await axiosInstance.put(`/vendor/supplier-banks/${editingBankId}`, payload);
           toast.success('Bank account updated successfully!', { id: toastId });
@@ -1879,7 +2200,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
             branch: branchName.trim(),
             ifsc: ifscCode.trim().toUpperCase(),
             accountType: accountType,
-            isPrimary: isPrimaryBank
+            isPrimary: isPrimaryBank,
           };
           await axiosInstance.post('/vendor/supplier-banks', payload);
           toast.success('Bank account added successfully!', { id: toastId });
@@ -1917,7 +2238,9 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
         fetchBuBanks(selectedClient.id);
       } catch (err: any) {
         console.error(err);
-        toast.error(err.response?.data?.message || 'Failed to delete bank account.', { id: toastId });
+        toast.error(err.response?.data?.message || 'Failed to delete bank account.', {
+          id: toastId,
+        });
       }
     } else {
       if (!selectedSupplier?.id) return;
@@ -1930,7 +2253,9 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
         fetchSupplierBanks(selectedSupplier.id);
       } catch (err: any) {
         console.error(err);
-        toast.error(err.response?.data?.message || 'Failed to delete bank account.', { id: toastId });
+        toast.error(err.response?.data?.message || 'Failed to delete bank account.', {
+          id: toastId,
+        });
       }
     }
   };
@@ -1970,15 +2295,14 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
     const formData = new FormData();
     formData.append('file', file);
 
-    const uploadUrl = type === 'client' 
-      ? '/client/upload?category=client' 
-      : '/vendor/upload?category=supplier';
+    const uploadUrl =
+      type === 'client' ? '/client/upload?category=client' : '/vendor/upload?category=supplier';
 
     try {
       const response = await axiosInstance.post(uploadUrl, formData, {
         headers: {
-          'Content-Type': 'multipart/form-data'
-        }
+          'Content-Type': 'multipart/form-data',
+        },
       });
 
       if (response.data?.success && response.data?.data) {
@@ -1989,7 +2313,9 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
       }
     } catch (err: any) {
       console.error('File upload failed:', err);
-      toast.error(err.response?.data?.message || 'File upload failed. Please try again.', { id: toastId });
+      toast.error(err.response?.data?.message || 'File upload failed. Please try again.', {
+        id: toastId,
+      });
       setSelectedFile(null);
     } finally {
       setUploadingFile(false);
@@ -2025,7 +2351,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
       originalName: uploadedFileInfo.originalName,
       contentType: uploadedFileInfo.contentType,
       fileSize: uploadedFileInfo.size,
-      documentNumber: docNumber.trim()
+      documentNumber: docNumber.trim(),
     };
 
     try {
@@ -2064,23 +2390,27 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
 
   const handleDownloadDocument = async (documentUrl: string, originalName: string) => {
     // Remove "client/" from documentUrl if it starts with it
-    const filename = documentUrl.startsWith('client/') ? documentUrl.replace('client/', '') : documentUrl;
+    const filename = documentUrl.startsWith('client/')
+      ? documentUrl.replace('client/', '')
+      : documentUrl;
     const downloadUrl = `/client/upload/files/client/${filename}`;
-    
+
     const toastId = toast.loading(`Downloading "${originalName}"...`);
     try {
       const response = await axiosInstance.get(downloadUrl, {
-        responseType: 'blob'
+        responseType: 'blob',
       });
-      
-      const blob = new Blob([response.data], { type: (response.headers['content-type'] as string) || 'application/octet-stream' });
+
+      const blob = new Blob([response.data], {
+        type: (response.headers['content-type'] as string) || 'application/octet-stream',
+      });
       const url = window.URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
       link.setAttribute('download', originalName);
       document.body.appendChild(link);
       link.click();
-      
+
       link.parentNode?.removeChild(link);
       window.URL.revokeObjectURL(url);
       toast.success('Download completed successfully', { id: toastId });
@@ -2106,7 +2436,9 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
     }
 
     setSavingSupplierDoc(true);
-    const toastId = toast.loading(editingSupplierDocId ? 'Updating document...' : 'Saving document...');
+    const toastId = toast.loading(
+      editingSupplierDocId ? 'Updating document...' : 'Saving document...'
+    );
 
     try {
       if (editingSupplierDocId) {
@@ -2114,7 +2446,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
           documentType: supDocType.trim(),
           documentNumber: supDocNumber.trim(),
           remarks: supDocRemarks.trim(),
-          status: Number(supDocStatus)
+          status: Number(supDocStatus),
         };
         if (uploadedFileInfo) {
           payload.filePath = uploadedFileInfo.path;
@@ -2133,7 +2465,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
           originalName: uploadedFileInfo!.originalName,
           contentType: uploadedFileInfo!.contentType,
           fileSize: uploadedFileInfo!.size,
-          remarks: supDocRemarks.trim()
+          remarks: supDocRemarks.trim(),
         };
         await axiosInstance.post('/vendor/supplier-documents', payload);
         toast.success('Document saved successfully!', { id: toastId });
@@ -2167,7 +2499,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
       path: doc.filePath,
       originalName: doc.originalName,
       contentType: doc.contentType || '',
-      size: doc.fileSize || 0
+      size: doc.fileSize || 0,
     });
     setShowSupplierDocForm(true);
   };
@@ -2188,17 +2520,23 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
   };
 
   const handleDownloadSupplierDocument = async (documentUrl: string, originalName: string) => {
-    const cleanUrl = documentUrl.startsWith('vendor/') ? documentUrl.replace('vendor/', '') : documentUrl;
-    const filename = cleanUrl.startsWith('supplier/') ? cleanUrl.replace('supplier/', '') : cleanUrl;
+    const cleanUrl = documentUrl.startsWith('vendor/')
+      ? documentUrl.replace('vendor/', '')
+      : documentUrl;
+    const filename = cleanUrl.startsWith('supplier/')
+      ? cleanUrl.replace('supplier/', '')
+      : cleanUrl;
     const downloadUrl = `/vendor/upload/files/supplier/${filename}`;
 
     const toastId = toast.loading(`Downloading "${originalName}"...`);
     try {
       const response = await axiosInstance.get(downloadUrl, {
-        responseType: 'blob'
+        responseType: 'blob',
       });
 
-      const blob = new Blob([response.data], { type: (response.headers['content-type'] as string) || 'application/octet-stream' });
+      const blob = new Blob([response.data], {
+        type: (response.headers['content-type'] as string) || 'application/octet-stream',
+      });
       const url = window.URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
@@ -2223,12 +2561,14 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
     }
 
     setSavingDocumentType(true);
-    const toastId = toast.loading(editingDocumentTypeId ? 'Updating document type...' : 'Creating document type...');
+    const toastId = toast.loading(
+      editingDocumentTypeId ? 'Updating document type...' : 'Creating document type...'
+    );
 
     const payload = {
       typeCode: docTypeCode.trim().toUpperCase(),
       typeName: docTypeName.trim(),
-      description: docTypeDescription.trim()
+      description: docTypeDescription.trim(),
     };
 
     try {
@@ -2263,7 +2603,9 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
       fetchDocumentTypes();
     } catch (err: any) {
       console.error(err);
-      toast.error(err.response?.data?.message || 'Failed to delete document type.', { id: toastId });
+      toast.error(err.response?.data?.message || 'Failed to delete document type.', {
+        id: toastId,
+      });
     }
   };
 
@@ -2279,14 +2621,16 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
     }
 
     setSavingEmail(true);
-    const toastId = toast.loading(editingEmailId ? 'Updating email configuration...' : 'Adding email configuration...');
+    const toastId = toast.loading(
+      editingEmailId ? 'Updating email configuration...' : 'Adding email configuration...'
+    );
 
     try {
       if (editingEmailId) {
         const payload = {
           email: emailAddress.trim(),
           type: emailType,
-          status: Number(emailStatus)
+          status: Number(emailStatus),
         };
         await axiosInstance.put(`/vendor/supplier-emails/${editingEmailId}`, payload);
         toast.success('Email configuration updated successfully!', { id: toastId });
@@ -2294,7 +2638,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
         const payload = {
           supplierId: selectedSupplier.id,
           email: emailAddress.trim(),
-          type: emailType
+          type: emailType,
         };
         await axiosInstance.post('/vendor/supplier-emails', payload);
         toast.success('Email configuration added successfully!', { id: toastId });
@@ -2308,7 +2652,9 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
       fetchSupplierEmails(selectedSupplier.id);
     } catch (err: any) {
       console.error(err);
-      toast.error(err.response?.data?.message || 'Failed to save email configuration.', { id: toastId });
+      toast.error(err.response?.data?.message || 'Failed to save email configuration.', {
+        id: toastId,
+      });
     } finally {
       setSavingEmail(false);
     }
@@ -2333,7 +2679,9 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
       fetchSupplierEmails(selectedSupplier.id);
     } catch (err: any) {
       console.error(err);
-      toast.error(err.response?.data?.message || 'Failed to delete email configuration.', { id: toastId });
+      toast.error(err.response?.data?.message || 'Failed to delete email configuration.', {
+        id: toastId,
+      });
     }
   };
 
@@ -2350,7 +2698,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
     try {
       if (type === 'client') {
         const payload = {
-          tagName: tagName.trim()
+          tagName: tagName.trim(),
         };
         if (editingTagId) {
           await axiosInstance.put(`/client/tag/${editingTagId}`, payload);
@@ -2363,13 +2711,13 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
         if (editingTagId) {
           const payload = {
             name: tagName.trim(),
-            status: Number(tagStatus)
+            status: Number(tagStatus),
           };
           await axiosInstance.put(`/vendor/supplier-tags/${editingTagId}`, payload);
           toast.success('Tag updated successfully!', { id: toastId });
         } else {
           const payload = {
-            name: tagName.trim()
+            name: tagName.trim(),
           };
           await axiosInstance.post('/vendor/supplier-tags', payload);
           toast.success('Tag created successfully!', { id: toastId });
@@ -2406,7 +2754,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
 
   const handleEditTagClick = (tag: any) => {
     setEditingTagId(tag.id);
-    setTagName(type === 'client' ? (tag.tagName || '') : (tag.name || ''));
+    setTagName(type === 'client' ? tag.tagName || '' : tag.name || '');
     setTagStatus(tag.status !== undefined ? tag.status : 1);
     setShowTagForm(true);
   };
@@ -2433,7 +2781,9 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
     }
 
     setSavingGst(true);
-    const toastId = toast.loading(editingGstId ? 'Updating GST registration...' : 'Adding GST registration...');
+    const toastId = toast.loading(
+      editingGstId ? 'Updating GST registration...' : 'Adding GST registration...'
+    );
 
     const payload = {
       clientId: selectedClient.id,
@@ -2442,7 +2792,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
       gstState: stateObj.stateName,
       gstStateCode: stateObj.stateCode,
       addressId: Number(gstAddressId),
-      isPrimary: !!gstIsPrimary
+      isPrimary: !!gstIsPrimary,
     };
 
     try {
@@ -2466,7 +2816,9 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
       fetchClientGsts(buId);
     } catch (err: any) {
       console.error(err);
-      toast.error(err.response?.data?.message || 'Failed to save GST registration.', { id: toastId });
+      toast.error(err.response?.data?.message || 'Failed to save GST registration.', {
+        id: toastId,
+      });
     } finally {
       setSavingGst(false);
     }
@@ -2483,7 +2835,9 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
       fetchClientGsts(buId);
     } catch (err: any) {
       console.error(err);
-      toast.error(err.response?.data?.message || 'Failed to delete GST registration.', { id: toastId });
+      toast.error(err.response?.data?.message || 'Failed to delete GST registration.', {
+        id: toastId,
+      });
     }
   };
 
@@ -2494,10 +2848,11 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
     setGstIsPrimary(!!gst.isPrimary);
 
     // Find state index in statesList
-    const idx = statesList.findIndex(s => s.stateCode === gst.gstStateCode);
+    const idx = statesList.findIndex((s) => s.stateCode === gst.gstStateCode);
     setSelectedStateIndex(idx !== -1 ? idx : '');
 
     setShowGstForm(true);
+    scrollToGstForm();
   };
 
   useEffect(() => {
@@ -2510,12 +2865,12 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
         try {
           const res = await axiosInstance.get(`/client/${selectedClient.id}`);
           const clientData = res.data?.data || res.data;
-          
+
           if (clientData) {
             setFetchedClientId(selectedClient.id);
             // Update Redux state with latest detailed client details
             dispatch(selectClient(clientData));
-            
+
             const buData = clientData.businessUnits?.[0];
             if (buData) {
               setBuOriginalData(buData);
@@ -2604,7 +2959,12 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
   const clientTabs = [
     { code: 'profile', title: 'Profile', icon: User, desc: 'Company profile details' },
     { code: 'address', title: 'Address', icon: MapPin, desc: 'Billing & shipping addresses' },
-    { code: 'business-unit', title: 'Business Unit', icon: Building2, desc: 'Branches & business units' },
+    {
+      code: 'business-unit',
+      title: 'Business Unit',
+      icon: Building2,
+      desc: 'Branches & business units',
+    },
     { code: 'contacts', title: 'Contacts', icon: Users, desc: 'Key contact persons' },
     { code: 'banks', title: 'Banks', icon: CreditCard, desc: 'Payment bank accounts' },
     { code: 'documents', title: 'Documents', icon: FileText, desc: 'Compliance & attachments' },
@@ -2622,7 +2982,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
   ];
 
   const activeTabs = type === 'client' ? clientTabs : supplierTabs;
-  const activeTabDetails = activeTabs.find(t => t.code === tab) || activeTabs[0];
+  const activeTabDetails = activeTabs.find((t) => t.code === tab) || activeTabs[0];
 
   // Fetch clients for list view
   const fetchClients = useCallback(async () => {
@@ -2635,6 +2995,9 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
         transformResponse: [(data) => data],
       });
       const parsed = parseNdjson(response.data) as Client[];
+      parsed.sort((a, b) =>
+        (a.clientName || '').localeCompare(b.clientName || '', undefined, { sensitivity: 'base' })
+      );
       setClients(parsed);
     } catch (err) {
       console.error('Failed to fetch clients:', err);
@@ -2706,6 +3069,63 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
     }
   }, [selectedClient, tab]);
 
+  // Fetch Client PreOrder policy when client or profile tab changes
+  useEffect(() => {
+    if (type === 'client' && tab === 'profile' && selectedClient?.id) {
+      let isMounted = true;
+      setFetchingPreorderPolicy(true);
+      preorderMasterService
+        .getClientPreorderPolicy(selectedClient.id)
+        .then((policy) => {
+          if (isMounted) {
+            if (policy && typeof policy.allowPreorder === 'boolean') {
+              setAllowPreorder(policy.allowPreorder);
+            } else {
+              setAllowPreorder(false);
+            }
+          }
+        })
+        .catch((err) => {
+          console.warn('Failed to load client preorder policy:', err);
+          if (isMounted) {
+            setAllowPreorder(false);
+          }
+        })
+        .finally(() => {
+          if (isMounted) {
+            setFetchingPreorderPolicy(false);
+          }
+        });
+
+      return () => {
+        isMounted = false;
+      };
+    } else {
+      setAllowPreorder(null);
+    }
+  }, [type, tab, selectedClient?.id]);
+
+  const handleAllowPreorderChange = async (e: React.ChangeEvent<HTMLSelectElement>) => {
+    const nextVal = e.target.value === 'true';
+    if (!selectedClient?.id) {
+      toast.error('No client selected');
+      return;
+    }
+    const prevVal = allowPreorder;
+    setAllowPreorder(nextVal);
+    setSavingPreorderPolicy(true);
+    try {
+      await preorderMasterService.updateClientPreorderPolicy(selectedClient.id, nextVal);
+      toast.success(`Allow PreOrder updated to ${nextVal ? 'Yes' : 'No'}`);
+    } catch (err: any) {
+      console.error('Failed to update client preorder policy:', err);
+      setAllowPreorder(prevVal);
+      toast.error(err.response?.data?.message || 'Failed to update Allow PreOrder');
+    } finally {
+      setSavingPreorderPolicy(false);
+    }
+  };
+
   // Synchronize form fields when selectedSupplier updates
   useEffect(() => {
     if (selectedSupplier && tab === 'profile') {
@@ -2764,15 +3184,16 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
           hasOwnProductCode: !!buHasOwnProductCode,
           hasMultiProductOrder: !!buHasMultiProductOrder,
           hasProgram: !!buHasProgram,
-          billingType: buBillingType || 'B2B'
-        }
-      ]
+          billingType: buBillingType || 'B2B',
+        },
+      ],
     };
 
     try {
       const response = await axiosInstance.put(`/client/${selectedClient.id}`, payload);
       const updatedClient = response.data.data || { ...selectedClient, ...payload };
       dispatch(selectClient(updatedClient));
+      fetchClients();
       toast.success('Profile updated successfully!', { id: toastId });
     } catch (err: any) {
       console.error(err);
@@ -2798,7 +3219,9 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
 
     const trimmedPan = editSupplierPan.trim().toUpperCase();
     if (trimmedPan && !/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(trimmedPan)) {
-      toast.error('Invalid PAN Number format (should be 5 letters, 4 digits, 1 letter, e.g. ABCDE1234F)');
+      toast.error(
+        'Invalid PAN Number format (should be 5 letters, 4 digits, 1 letter, e.g. ABCDE1234F)'
+      );
       return;
     }
 
@@ -2818,7 +3241,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
       creditLimit: editSupplierCreditLimit,
       preferredSupplier: editSupplierPreferredSupplier,
       remarks: editSupplierRemarks.trim() || null,
-      status: selectedSupplier.status
+      status: selectedSupplier.status,
     };
 
     try {
@@ -2868,7 +3291,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
       const id = idToDelete;
       const toastId = toast.loading('Deleting supplier...');
       try {
-        const supp = suppliers.find(s => s.id === id);
+        const supp = suppliers.find((s) => s.id === id);
         if (supp) {
           const payload = {
             name: supp.name,
@@ -2883,7 +3306,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
             creditLimit: supp.creditLimit || 0,
             preferredSupplier: supp.preferredSupplier || false,
             remarks: supp.remarks || null,
-            status: 0
+            status: 0,
           };
           await axiosInstance.put(`/vendor/suppliers/${id}`, payload);
           toast.success('Supplier deleted successfully', { id: toastId });
@@ -2901,7 +3324,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
       try {
         await Promise.all(
           selectedSupplierIds.map(async (id) => {
-            const supp = suppliers.find(s => s.id === id);
+            const supp = suppliers.find((s) => s.id === id);
             if (supp) {
               const payload = {
                 name: supp.name,
@@ -2916,7 +3339,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                 creditLimit: supp.creditLimit || 0,
                 preferredSupplier: supp.preferredSupplier || false,
                 remarks: supp.remarks || null,
-                status: 0
+                status: 0,
               };
               await axiosInstance.put(`/vendor/suppliers/${id}`, payload);
             }
@@ -2948,11 +3371,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
     } else if (deleteType === 'selected-clients') {
       const toastId = toast.loading(`Deleting ${selectedClientIds.length} clients...`);
       try {
-        await Promise.all(
-          selectedClientIds.map((id) =>
-            axiosInstance.delete(`/client/${id}`)
-          )
-        );
+        await Promise.all(selectedClientIds.map((id) => axiosInstance.delete(`/client/${id}`)));
         toast.success(`Deleted ${selectedClientIds.length} clients`, { id: toastId });
         setSelectedClientIds([]);
         fetchClients();
@@ -2970,7 +3389,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
   // Sort & filter list
   const handleSort = (col: string) => {
     if (sortCol === col) {
-      setSortDir(prev => prev === 'asc' ? 'desc' : 'asc');
+      setSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
     } else {
       setSortCol(col);
       setSortDir('asc');
@@ -2981,10 +3400,11 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
     let result = [...clients];
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
-      result = result.filter(c => 
-        (c.clientName || '').toLowerCase().includes(q) || 
-        (c.clientCode || '').toLowerCase().includes(q) || 
-        (c.legalName || '').toLowerCase().includes(q)
+      result = result.filter(
+        (c) =>
+          (c.clientName || '').toLowerCase().includes(q) ||
+          (c.clientCode || '').toLowerCase().includes(q) ||
+          (c.legalName || '').toLowerCase().includes(q)
       );
     }
     result.sort((a, b) => {
@@ -2993,14 +3413,12 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
       if (valA === undefined || valA === null) return 1;
       if (valB === undefined || valB === null) return -1;
       if (typeof valA === 'string') {
-        return sortDir === 'asc' 
+        return sortDir === 'asc'
           ? valA.localeCompare(valB as string)
           : (valB as string).localeCompare(valA);
       }
       if (typeof valA === 'number') {
-        return sortDir === 'asc'
-          ? valA - (valB as number)
-          : (valB as number) - valA;
+        return sortDir === 'asc' ? valA - (valB as number) : (valB as number) - valA;
       }
       return 0;
     });
@@ -3015,23 +3433,24 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
   const totalPages = Math.ceil(sortedClients.length / perPage) || 1;
 
   // Single & Multi-selection checkbox handlers for clients
-  const allPageIds = paginatedClients.map(c => c.id);
-  const allSelected = allPageIds.length > 0 && allPageIds.every(id => selectedClientIds.includes(id));
-  const someSelected = allPageIds.some(id => selectedClientIds.includes(id));
+  const allPageIds = paginatedClients.map((c) => c.id);
+  const allSelected =
+    allPageIds.length > 0 && allPageIds.every((id) => selectedClientIds.includes(id));
+  const someSelected = allPageIds.some((id) => selectedClientIds.includes(id));
 
   const toggleSelectAll = () => {
     if (allSelected) {
-      setSelectedClientIds(prev => prev.filter(id => !allPageIds.includes(id)));
+      setSelectedClientIds((prev) => prev.filter((id) => !allPageIds.includes(id)));
     } else {
-      setSelectedClientIds(prev => [...new Set([...prev, ...allPageIds])]);
+      setSelectedClientIds((prev) => [...new Set([...prev, ...allPageIds])]);
     }
   };
 
   const toggleSelectOne = (id: number) => {
     if (selectedClientIds.includes(id)) {
-      setSelectedClientIds(prev => prev.filter(x => x !== id));
+      setSelectedClientIds((prev) => prev.filter((x) => x !== id));
     } else {
-      setSelectedClientIds(prev => [...prev, id]);
+      setSelectedClientIds((prev) => [...prev, id]);
     }
   };
 
@@ -3040,10 +3459,11 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
     let result = [...suppliers];
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
-      result = result.filter(s => 
-        (s.name || '').toLowerCase().includes(q) || 
-        (s.supplierCode || '').toLowerCase().includes(q) || 
-        (s.legalName || '').toLowerCase().includes(q)
+      result = result.filter(
+        (s) =>
+          (s.name || '').toLowerCase().includes(q) ||
+          (s.supplierCode || '').toLowerCase().includes(q) ||
+          (s.legalName || '').toLowerCase().includes(q)
       );
     }
     result.sort((a, b) => {
@@ -3052,14 +3472,12 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
       if (valA === undefined || valA === null) return 1;
       if (valB === undefined || valB === null) return -1;
       if (typeof valA === 'string') {
-        return sortDir === 'asc' 
+        return sortDir === 'asc'
           ? valA.localeCompare(valB as string)
           : (valB as string).localeCompare(valA);
       }
       if (typeof valA === 'number') {
-        return sortDir === 'asc'
-          ? valA - (valB as number)
-          : (valB as number) - valA;
+        return sortDir === 'asc' ? valA - (valB as number) : (valB as number) - valA;
       }
       return 0;
     });
@@ -3074,53 +3492,117 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
   const totalPagesSupp = Math.ceil(sortedSuppliers.length / perPage) || 1;
 
   // Single & Multi-selection checkbox handlers for suppliers
-  const allPageSuppIds = paginatedSuppliers.map(s => s.id);
-  const allSuppSelected = allPageSuppIds.length > 0 && allPageSuppIds.every(id => selectedSupplierIds.includes(id));
-  const someSuppSelected = allPageSuppIds.some(id => selectedSupplierIds.includes(id));
+  const allPageSuppIds = paginatedSuppliers.map((s) => s.id);
+  const allSuppSelected =
+    allPageSuppIds.length > 0 && allPageSuppIds.every((id) => selectedSupplierIds.includes(id));
+  const someSuppSelected = allPageSuppIds.some((id) => selectedSupplierIds.includes(id));
 
   const toggleSelectAllSupp = () => {
     if (allSuppSelected) {
-      setSelectedSupplierIds(prev => prev.filter(id => !allPageSuppIds.includes(id)));
+      setSelectedSupplierIds((prev) => prev.filter((id) => !allPageSuppIds.includes(id)));
     } else {
-      setSelectedSupplierIds(prev => [...new Set([...prev, ...allPageSuppIds])]);
+      setSelectedSupplierIds((prev) => [...new Set([...prev, ...allPageSuppIds])]);
     }
   };
 
   const toggleSelectOneSupp = (id: number) => {
     if (selectedSupplierIds.includes(id)) {
-      setSelectedSupplierIds(prev => prev.filter(x => x !== id));
+      setSelectedSupplierIds((prev) => prev.filter((x) => x !== id));
     } else {
-      setSelectedSupplierIds(prev => [...prev, id]);
+      setSelectedSupplierIds((prev) => [...prev, id]);
     }
   };
 
   // Mock submenus data lists
   const businessUnits = [
-    { name: 'Acme HQ', code: 'HQ-01', manager: 'John Doe', location: 'New York, US', status: 'Active' },
-    { name: 'Acme Warehouse East', code: 'WH-02', manager: 'Jane Smith', location: 'Boston, US', status: 'Active' },
-    { name: 'Acme Europe Hub', code: 'EU-03', manager: 'Pierre Dubois', location: 'Paris, FR', status: 'Inactive' }
+    {
+      name: 'Acme HQ',
+      code: 'HQ-01',
+      manager: 'John Doe',
+      location: 'New York, US',
+      status: 'Active',
+    },
+    {
+      name: 'Acme Warehouse East',
+      code: 'WH-02',
+      manager: 'Jane Smith',
+      location: 'Boston, US',
+      status: 'Active',
+    },
+    {
+      name: 'Acme Europe Hub',
+      code: 'EU-03',
+      manager: 'Pierre Dubois',
+      location: 'Paris, FR',
+      status: 'Inactive',
+    },
   ];
 
   const addresses = [
-    { type: 'Corporate Headquarter', street: '123 Corporate Way', city: 'New York', state: 'NY', zip: '10001', country: 'US', isPrimary: true },
-    { type: 'Distribution Warehouse', street: '456 Industrial Blvd', city: 'Boston', state: 'MA', zip: '02101', country: 'US', isPrimary: false }
+    {
+      type: 'Corporate Headquarter',
+      street: '123 Corporate Way',
+      city: 'New York',
+      state: 'NY',
+      zip: '10001',
+      country: 'US',
+      isPrimary: true,
+    },
+    {
+      type: 'Distribution Warehouse',
+      street: '456 Industrial Blvd',
+      city: 'Boston',
+      state: 'MA',
+      zip: '02101',
+      country: 'US',
+      isPrimary: false,
+    },
   ];
 
   const channelTypeOptions = useMemo(() => {
-    return commEnums.filter(e => e.type === 'CHANNEL_TYPE');
+    return commEnums.filter((e) => e.type === 'CHANNEL_TYPE');
   }, [commEnums]);
 
-
   const emails = [
-    { subject: 'Dispatch Notice: Shipment #99218', date: '2026-06-30 14:30', sender: 'system@globallogistics.com', status: 'Delivered' },
-    { subject: 'Rate Card Update Q3', date: '2026-06-28 09:15', sender: 'sales@globallogistics.com', status: 'Opened' },
-    { subject: 'Urgent: Invoice Reconciliation Request', date: '2026-06-20 17:45', sender: 'accounts@globallogistics.com', status: 'Bounced' }
+    {
+      subject: 'Dispatch Notice: Shipment #99218',
+      date: '2026-06-30 14:30',
+      sender: 'system@globallogistics.com',
+      status: 'Delivered',
+    },
+    {
+      subject: 'Rate Card Update Q3',
+      date: '2026-06-28 09:15',
+      sender: 'sales@globallogistics.com',
+      status: 'Opened',
+    },
+    {
+      subject: 'Urgent: Invoice Reconciliation Request',
+      date: '2026-06-20 17:45',
+      sender: 'accounts@globallogistics.com',
+      status: 'Bounced',
+    },
   ];
 
   const statusLogs = [
-    { event: 'Onboarding approved by Admin', date: '2026-06-01 11:00', user: 'Admin User', remarks: 'All credentials check passed.' },
-    { event: 'Supplier profile created', date: '2026-05-28 15:45', user: 'Self Onboarding', remarks: 'Awaiting document verification.' },
-    { event: 'Tax parameters configured', date: '2026-05-28 16:02', user: 'System Agent', remarks: 'Linked to Zone-1 standard tax rates.' }
+    {
+      event: 'Onboarding approved by Admin',
+      date: '2026-06-01 11:00',
+      user: 'Admin User',
+      remarks: 'All credentials check passed.',
+    },
+    {
+      event: 'Supplier profile created',
+      date: '2026-05-28 15:45',
+      user: 'Self Onboarding',
+      remarks: 'Awaiting document verification.',
+    },
+    {
+      event: 'Tax parameters configured',
+      date: '2026-05-28 16:02',
+      user: 'System Agent',
+      remarks: 'Linked to Zone-1 standard tax rates.',
+    },
   ];
 
   // Render contents according to current tab
@@ -3132,10 +3614,14 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
             <form onSubmit={handleProfileSave} className="space-y-6">
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800 gap-4">
                 <div>
-                  <h3 className="text-base font-semibold text-slate-800 dark:text-white">General Information</h3>
-                  <p className="text-xs text-slate-400">View and update core business descriptors.</p>
+                  <h3 className="text-base font-semibold text-slate-800 dark:text-white">
+                    General Information
+                  </h3>
+                  <p className="text-xs text-slate-400">
+                    View and update core business descriptors.
+                  </p>
                 </div>
-                <button 
+                <button
                   type="submit"
                   disabled={savingProfile}
                   className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-sm transition-all duration-150 flex items-center gap-1.5 hover:scale-[1.02] disabled:opacity-50"
@@ -3145,16 +3631,16 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                 </button>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
                 <div className="space-y-1">
                   <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                     Client Code <span className="text-red-500">*</span>
                   </label>
-                  <input 
-                    type="text" 
+                  <input
+                    type="text"
                     required
-                    value={editClientCode} 
-                    onChange={e => setEditClientCode(e.target.value)}
+                    value={editClientCode}
+                    onChange={(e) => setEditClientCode(e.target.value)}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                   />
                 </div>
@@ -3163,11 +3649,11 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                   <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                     Client Name <span className="text-red-500">*</span>
                   </label>
-                  <input 
-                    type="text" 
+                  <input
+                    type="text"
                     required
-                    value={editClientName} 
-                    onChange={e => setEditClientName(e.target.value)}
+                    value={editClientName}
+                    onChange={(e) => setEditClientName(e.target.value)}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                   />
                 </div>
@@ -3176,17 +3662,19 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                   <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                     Legal Name <span className="text-red-500">*</span>
                   </label>
-                  <input 
-                    type="text" 
+                  <input
+                    type="text"
                     required
-                    value={editLegalName} 
-                    onChange={e => setEditLegalName(e.target.value)}
+                    value={editLegalName}
+                    onChange={(e) => setEditLegalName(e.target.value)}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                   />
                 </div>
 
                 <div className="space-y-1">
-                  <label className="text-xs font-medium text-slate-500 dark:text-slate-400">Fulfillment Mode</label>
+                  <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                    Fulfillment Mode
+                  </label>
                   <select
                     value={editFulfillmentMode}
                     onChange={(e) => setEditFulfillmentMode(e.target.value)}
@@ -3197,40 +3685,60 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                     <option value="BULK_DELIVERY_CHALLAN">BULK_DELIVERY_CHALLAN</option>
                   </select>
                 </div>
+
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                      Allow PreOrder
+                    </label>
+                    {savingPreorderPolicy && (
+                      <span className="flex items-center gap-1 text-[10px] text-blue-600 font-medium">
+                        <Loader2 size={11} className="animate-spin" />
+                        Saving...
+                      </span>
+                    )}
+                    {!savingPreorderPolicy && fetchingPreorderPolicy && (
+                      <span className="flex items-center gap-1 text-[10px] text-slate-400">
+                        <Loader2 size={11} className="animate-spin" />
+                        Loading...
+                      </span>
+                    )}
+                  </div>
+                  <select
+                    value={allowPreorder === null ? '' : allowPreorder ? 'true' : 'false'}
+                    onChange={handleAllowPreorderChange}
+                    disabled={savingPreorderPolicy || fetchingPreorderPolicy || !selectedClient?.id}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    {allowPreorder === null && (
+                      <option value="" disabled>
+                        Select...
+                      </option>
+                    )}
+                    <option value="true">Yes</option>
+                    <option value="false">No</option>
+                  </select>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mt-5">
-
                 <div className="space-y-1 md:col-span-2">
-                  <label className="text-xs font-medium text-slate-500 dark:text-slate-400">Logo URL</label>
-                  <div className="flex items-center gap-3">
-                    <input 
-                      type="url" 
-                      value={editLogoUrl} 
-                      onChange={e => setEditLogoUrl(e.target.value)}
-                      placeholder="e.g. https://logo.png"
-                      className="flex-grow px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
-                    />
-                    {editLogoUrl && (
-                      <div className="flex-shrink-0 p-1 bg-slate-50 dark:bg-slate-900/40 rounded-xl border border-slate-100 dark:border-slate-800">
-                        <img 
-                          src={editLogoUrl} 
-                          alt="Logo Preview" 
-                          className="h-8 w-auto max-w-[80px] object-contain"
-                          onError={(e) => {
-                            (e.target as HTMLElement).style.display = 'none';
-                          }}
-                        />
-                      </div>
-                    )}
-                  </div>
+                  <MediaImageUpload
+                    value={editLogoUrl}
+                    onChange={(url) => setEditLogoUrl(url)}
+                    label="Client Logo"
+                    helperText="Upload PNG, JPG, WEBP, SVG (saved via Media API)"
+                    folderPath="clients"
+                  />
                 </div>
 
                 <div className="space-y-1 md:col-span-2">
-                  <label className="text-xs font-medium text-slate-500 dark:text-slate-400">Remarks</label>
-                  <textarea 
-                    value={editRemarks} 
-                    onChange={e => setEditRemarks(e.target.value)}
+                  <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                    Remarks
+                  </label>
+                  <textarea
+                    value={editRemarks}
+                    onChange={(e) => setEditRemarks(e.target.value)}
                     rows={3}
                     className="w-full p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors resize-none"
                   />
@@ -3243,10 +3751,12 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
             <form onSubmit={handleSupplierProfileSave} className="space-y-6">
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800 gap-4">
                 <div>
-                  <h3 className="text-base font-semibold text-slate-800 dark:text-white">Supplier General Information</h3>
+                  <h3 className="text-base font-semibold text-slate-800 dark:text-white">
+                    Supplier General Information
+                  </h3>
                   <p className="text-xs text-slate-400">View and update core vendor descriptors.</p>
                 </div>
-                <button 
+                <button
                   type="submit"
                   disabled={savingProfile}
                   className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-sm transition-all duration-150 flex items-center gap-1.5 hover:scale-[1.02] disabled:opacity-50"
@@ -3258,9 +3768,11 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
                 <div className="space-y-1">
-                  <label className="text-xs font-medium text-slate-500 dark:text-slate-400">Supplier Code</label>
-                  <input 
-                    type="text" 
+                  <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                    Supplier Code
+                  </label>
+                  <input
+                    type="text"
                     disabled
                     value={editSupplierCode}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/40 text-sm text-slate-500 dark:text-slate-400 cursor-not-allowed focus:outline-none"
@@ -3268,21 +3780,25 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                 </div>
 
                 <div className="space-y-1">
-                  <label className="text-xs font-medium text-slate-500 dark:text-slate-400">Supplier Name</label>
-                  <input 
-                    type="text" 
-                    value={editSupplierName} 
-                    onChange={e => setEditSupplierName(e.target.value)}
+                  <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                    Supplier Name
+                  </label>
+                  <input
+                    type="text"
+                    value={editSupplierName}
+                    onChange={(e) => setEditSupplierName(e.target.value)}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                   />
                 </div>
 
                 <div className="space-y-1">
-                  <label className="text-xs font-medium text-slate-500 dark:text-slate-400">Legal Name</label>
-                  <input 
-                    type="text" 
-                    value={editSupplierLegalName} 
-                    onChange={e => setEditSupplierLegalName(e.target.value)}
+                  <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                    Legal Name
+                  </label>
+                  <input
+                    type="text"
+                    value={editSupplierLegalName}
+                    onChange={(e) => setEditSupplierLegalName(e.target.value)}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                   />
                 </div>
@@ -3290,35 +3806,43 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-5 mt-5">
                 <div className="space-y-1">
-                  <label className="text-xs font-medium text-slate-500 dark:text-slate-400">Supplier Category</label>
-                  <select 
-                    value={editSupplierCategoryId} 
-                    onChange={e => setEditSupplierCategoryId(Number(e.target.value) || '')}
+                  <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                    Supplier Category
+                  </label>
+                  <select
+                    value={editSupplierCategoryId}
+                    onChange={(e) => setEditSupplierCategoryId(Number(e.target.value) || '')}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                   >
                     <option value="">Select Category</option>
                     {categories.map((c) => (
-                      <option key={c.id} value={c.id}>{c.name}</option>
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
                     ))}
                   </select>
                 </div>
 
                 <div className="space-y-1">
-                  <label className="text-xs font-medium text-slate-500 dark:text-slate-400">PAN No</label>
-                  <input 
-                    type="text" 
-                    value={editSupplierPan} 
-                    onChange={e => setEditSupplierPan(e.target.value.toUpperCase())}
+                  <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                    PAN No
+                  </label>
+                  <input
+                    type="text"
+                    value={editSupplierPan}
+                    onChange={(e) => setEditSupplierPan(e.target.value.toUpperCase())}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                   />
                 </div>
 
                 <div className="space-y-1">
-                  <label className="text-xs font-medium text-slate-500 dark:text-slate-400">Website URL</label>
-                  <input 
-                    type="url" 
-                    value={editSupplierWebsite} 
-                    onChange={e => setEditSupplierWebsite(e.target.value)}
+                  <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                    Website URL
+                  </label>
+                  <input
+                    type="url"
+                    value={editSupplierWebsite}
+                    onChange={(e) => setEditSupplierWebsite(e.target.value)}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                   />
                 </div>
@@ -3326,42 +3850,50 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 mt-5">
                 <div className="space-y-1">
-                  <label className="text-xs font-medium text-slate-500 dark:text-slate-400">Lead Days</label>
-                  <input 
-                    type="number" 
-                    value={editSupplierLeadDays} 
-                    onChange={e => setEditSupplierLeadDays(Number(e.target.value) || 0)}
+                  <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                    Lead Days
+                  </label>
+                  <input
+                    type="number"
+                    value={editSupplierLeadDays}
+                    onChange={(e) => setEditSupplierLeadDays(Number(e.target.value) || 0)}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                   />
                 </div>
 
                 <div className="space-y-1">
-                  <label className="text-xs font-medium text-slate-500 dark:text-slate-400">Default Discount (%)</label>
-                  <input 
-                    type="number" 
+                  <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                    Default Discount (%)
+                  </label>
+                  <input
+                    type="number"
                     step="0.01"
-                    value={editSupplierDiscountPercent} 
-                    onChange={e => setEditSupplierDiscountPercent(Number(e.target.value) || 0)}
+                    value={editSupplierDiscountPercent}
+                    onChange={(e) => setEditSupplierDiscountPercent(Number(e.target.value) || 0)}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                   />
                 </div>
 
                 <div className="space-y-1">
-                  <label className="text-xs font-medium text-slate-500 dark:text-slate-400">Payment Terms (Days)</label>
-                  <input 
-                    type="number" 
-                    value={editSupplierPaymentTermsDays} 
-                    onChange={e => setEditSupplierPaymentTermsDays(Number(e.target.value) || 0)}
+                  <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                    Payment Terms (Days)
+                  </label>
+                  <input
+                    type="number"
+                    value={editSupplierPaymentTermsDays}
+                    onChange={(e) => setEditSupplierPaymentTermsDays(Number(e.target.value) || 0)}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                   />
                 </div>
 
                 <div className="space-y-1">
-                  <label className="text-xs font-medium text-slate-500 dark:text-slate-400">Credit Limit</label>
-                  <input 
-                    type="number" 
-                    value={editSupplierCreditLimit} 
-                    onChange={e => setEditSupplierCreditLimit(Number(e.target.value) || 0)}
+                  <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                    Credit Limit
+                  </label>
+                  <input
+                    type="number"
+                    value={editSupplierCreditLimit}
+                    onChange={(e) => setEditSupplierCreditLimit(Number(e.target.value) || 0)}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                   />
                 </div>
@@ -3369,41 +3901,49 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
 
               <div className="flex items-center gap-6 pt-2 flex-wrap">
                 <div className="flex items-center gap-2">
-                  <input 
-                    type="checkbox" 
+                  <input
+                    type="checkbox"
                     id="editSupplierUsesOwnProductCode"
-                    checked={editSupplierUsesOwnProductCode} 
-                    onChange={e => setEditSupplierUsesOwnProductCode(e.target.checked)}
-                    className="w-4 h-4 rounded border-slate-350 accent-blue-600 cursor-pointer"
+                    checked={editSupplierUsesOwnProductCode}
+                    onChange={(e) => setEditSupplierUsesOwnProductCode(e.target.checked)}
+                    className="w-4 h-4 rounded border-slate-300 accent-blue-600 cursor-pointer"
                   />
-                  <label htmlFor="editSupplierUsesOwnProductCode" className="text-xs font-medium text-slate-500 dark:text-slate-400 cursor-pointer select-none">
+                  <label
+                    htmlFor="editSupplierUsesOwnProductCode"
+                    className="text-xs font-medium text-slate-500 dark:text-slate-400 cursor-pointer select-none"
+                  >
                     Supplier has own product code
                   </label>
                 </div>
 
                 <div className="flex items-center gap-2">
-                  <input 
-                    type="checkbox" 
+                  <input
+                    type="checkbox"
                     id="editSupplierPreferredSupplier"
-                    checked={editSupplierPreferredSupplier} 
-                    onChange={e => setEditSupplierPreferredSupplier(e.target.checked)}
-                    className="w-4 h-4 rounded border-slate-350 accent-blue-600 cursor-pointer"
+                    checked={editSupplierPreferredSupplier}
+                    onChange={(e) => setEditSupplierPreferredSupplier(e.target.checked)}
+                    className="w-4 h-4 rounded border-slate-300 accent-blue-600 cursor-pointer"
                   />
-                  <label htmlFor="editSupplierPreferredSupplier" className="text-xs font-medium text-slate-500 dark:text-slate-400 cursor-pointer select-none">
+                  <label
+                    htmlFor="editSupplierPreferredSupplier"
+                    className="text-xs font-medium text-slate-500 dark:text-slate-400 cursor-pointer select-none"
+                  >
                     Preferred Supplier
                   </label>
                 </div>
               </div>
 
-                <div className="space-y-1 md:col-span-2">
-                  <label className="text-xs font-medium text-slate-500 dark:text-slate-400">Remarks</label>
-                  <textarea 
-                    value={editSupplierRemarks} 
-                    onChange={e => setEditSupplierRemarks(e.target.value)}
-                    rows={3}
-                    className="w-full p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors resize-none"
-                  />
-                </div>
+              <div className="space-y-1 md:col-span-2">
+                <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                  Remarks
+                </label>
+                <textarea
+                  value={editSupplierRemarks}
+                  onChange={(e) => setEditSupplierRemarks(e.target.value)}
+                  rows={3}
+                  className="w-full p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors resize-none"
+                />
+              </div>
             </form>
           );
         }
@@ -3445,12 +3985,16 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
             {/* Sub Tab Content */}
             {buSubTab === 'profile' && (
               <form onSubmit={handleBUSave} className="space-y-6">
-                <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between pb-4 border-b border-slate-50 dark:border-slate-850 gap-4">
+                <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between pb-4 border-b border-slate-50 dark:border-slate-800 gap-4">
                   <div>
-                    <h3 className="text-base font-semibold text-slate-850 dark:text-white">Business Unit Profile</h3>
-                    <p className="text-xs text-slate-400">Configure business unit settings and ordering rules.</p>
+                    <h3 className="text-base font-semibold text-slate-800 dark:text-white">
+                      Business Unit Profile
+                    </h3>
+                    <p className="text-xs text-slate-400">
+                      Configure business unit settings and ordering rules.
+                    </p>
                   </div>
-                  <button 
+                  <button
                     type="submit"
                     disabled={savingBU}
                     className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-sm transition-all duration-150 flex items-center gap-1.5 hover:scale-[1.02] disabled:opacity-50"
@@ -3466,11 +4010,11 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                       <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                         Unit Code <span className="text-red-500">*</span>
                       </label>
-                      <input 
-                        type="text" 
+                      <input
+                        type="text"
                         required
-                        value={buUnitCode} 
-                        onChange={e => setBuUnitCode(e.target.value)}
+                        value={buUnitCode}
+                        onChange={(e) => setBuUnitCode(e.target.value)}
                         className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                       />
                     </div>
@@ -3479,11 +4023,11 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                       <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                         Unit Name <span className="text-red-500">*</span>
                       </label>
-                      <input 
-                        type="text" 
+                      <input
+                        type="text"
                         required
-                        value={buUnitName} 
-                        onChange={e => setBuUnitName(e.target.value)}
+                        value={buUnitName}
+                        onChange={(e) => setBuUnitName(e.target.value)}
                         className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                       />
                     </div>
@@ -3493,38 +4037,52 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                     <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                       Legal Name <span className="text-red-500">*</span>
                     </label>
-                    <input 
-                      type="text" 
+                    <input
+                      type="text"
                       required
-                      value={buUnitLegalName} 
-                      onChange={e => setBuUnitLegalName(e.target.value)}
+                      value={buUnitLegalName}
+                      onChange={(e) => setBuUnitLegalName(e.target.value)}
                       className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                     />
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                     <div className="space-y-1">
-                      <label className="text-xs font-medium text-slate-500 dark:text-slate-400">Dispatch Days</label>
-                      <input 
-                        type="number" 
-                        value={buDispatchWithinDays} 
-                        onChange={e => setBuDispatchWithinDays(e.target.value === '' ? '' : Number(e.target.value))}
+                      <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                        Dispatch Days
+                      </label>
+                      <input
+                        type="number"
+                        value={buDispatchWithinDays}
+                        onChange={(e) =>
+                          setBuDispatchWithinDays(
+                            e.target.value === '' ? '' : Number(e.target.value)
+                          )
+                        }
                         className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                       />
                     </div>
 
                     <div className="space-y-1">
-                      <label className="text-xs font-medium text-slate-500 dark:text-slate-400">Delivery Days</label>
-                      <input 
-                        type="number" 
-                        value={buDeliverWithinDays} 
-                        onChange={e => setBuDeliverWithinDays(e.target.value === '' ? '' : Number(e.target.value))}
+                      <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                        Delivery Days
+                      </label>
+                      <input
+                        type="number"
+                        value={buDeliverWithinDays}
+                        onChange={(e) =>
+                          setBuDeliverWithinDays(
+                            e.target.value === '' ? '' : Number(e.target.value)
+                          )
+                        }
                         className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                       />
                     </div>
 
                     <div className="space-y-1">
-                      <label className="text-xs font-medium text-slate-500 dark:text-slate-400">Billing Type</label>
+                      <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                        Billing Type
+                      </label>
                       <select
                         value={buBillingType}
                         onChange={(e) => setBuBillingType(e.target.value)}
@@ -3543,7 +4101,10 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         Client has Own Product code
                       </label>
                       <div className="pt-1">
-                        <YesNoToggle value={buHasOwnProductCode} onChange={setBuHasOwnProductCode} />
+                        <YesNoToggle
+                          value={buHasOwnProductCode}
+                          onChange={setBuHasOwnProductCode}
+                        />
                       </div>
                     </div>
 
@@ -3552,7 +4113,10 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         Multiple Product Order
                       </label>
                       <div className="pt-1">
-                        <YesNoToggle value={buHasMultiProductOrder} onChange={setBuHasMultiProductOrder} />
+                        <YesNoToggle
+                          value={buHasMultiProductOrder}
+                          onChange={setBuHasMultiProductOrder}
+                        />
                       </div>
                     </div>
 
@@ -3569,17 +4133,21 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
               </form>
             )}
 
-            {buSubTab === 'programs' && (
-              type === 'client' ? (
+            {buSubTab === 'programs' &&
+              (type === 'client' ? (
                 <div className="space-y-6">
                   {/* Header */}
                   <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800 gap-4">
                     <div>
-                      <h3 className="text-base font-semibold text-slate-800 dark:text-white">Loyalty & Reward Programs</h3>
-                      <p className="text-xs text-slate-400">Manage client reward schedules and special discount campaigns.</p>
+                      <h3 className="text-base font-semibold text-slate-800 dark:text-white">
+                        Loyalty & Reward Programs
+                      </h3>
+                      <p className="text-xs text-slate-400">
+                        Manage client reward schedules and special discount campaigns.
+                      </p>
                     </div>
                     {!showProgramForm && (
-                      <button 
+                      <button
                         type="button"
                         onClick={() => {
                           setEditingProgramId(null);
@@ -3593,9 +4161,11 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                           setProgSepInvPrint(false);
                           setProgSepPicklist(false);
                           setProgSepBatching(false);
+                          setProgHasSepExcludeCourier(false);
                           setProgTatHours(0);
                           setProgPrintGroup('');
                           setShowProgramForm(true);
+                          scrollToProgramForm();
                         }}
                         className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-sm transition-all duration-150 flex items-center gap-1 hover:scale-[1.02]"
                       >
@@ -3606,8 +4176,10 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
 
                   {/* Form card when active */}
                   {showProgramForm && (
-                    <div className="p-6 rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-lg space-y-6 animate-in fade-in duration-200">
-                      
+                    <div
+                      ref={programFormRef}
+                      className="scroll-mt-6 p-6 rounded-3xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-lg space-y-6 animate-in fade-in duration-200"
+                    >
                       {/* Header */}
                       <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-4">
                         <div className="flex items-center gap-3">
@@ -3616,10 +4188,13 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                           </div>
                           <div>
                             <h4 className="text-base font-bold text-slate-800 dark:text-white">
-                              {editingProgramId ? 'Edit Loyalty & Reward Program' : 'Add New Loyalty & Reward Program'}
+                              {editingProgramId
+                                ? 'Edit Loyalty & Reward Program'
+                                : 'Add New Loyalty & Reward Program'}
                             </h4>
                             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                              Configure program identifiers, turnaround times, and order processing flags
+                              Configure program identifiers, turnaround times, and order processing
+                              flags
                             </p>
                           </div>
                         </div>
@@ -3634,7 +4209,6 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                       </div>
 
                       <form onSubmit={handleSaveProgram} className="space-y-6">
-                        
                         {/* Section 1: General Program Info */}
                         <div className="bg-slate-50/50 dark:bg-slate-800/30 rounded-2xl p-5 border border-slate-200/70 dark:border-slate-800 space-y-4">
                           <h5 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 pb-1 border-b border-slate-200/60 dark:border-slate-800">
@@ -3646,11 +4220,11 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                               <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                                 Program Code <span className="text-red-500">*</span>
                               </label>
-                              <input 
-                                type="text" 
+                              <input
+                                type="text"
                                 required
-                                value={progCode} 
-                                onChange={e => setProgCode(e.target.value)}
+                                value={progCode}
+                                onChange={(e) => setProgCode(e.target.value)}
                                 placeholder="e.g. TEST001"
                                 className="w-full h-10 px-3.5 text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 text-slate-800 dark:text-slate-100 transition-all"
                               />
@@ -3660,11 +4234,11 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                               <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                                 Program Name <span className="text-red-500">*</span>
                               </label>
-                              <input 
-                                type="text" 
+                              <input
+                                type="text"
                                 required
-                                value={progName} 
-                                onChange={e => setProgName(e.target.value)}
+                                value={progName}
+                                onChange={(e) => setProgName(e.target.value)}
                                 placeholder="e.g. Test Program 001"
                                 className="w-full h-10 px-3.5 text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 text-slate-800 dark:text-slate-100 transition-all"
                               />
@@ -3674,10 +4248,10 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                               <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                                 Program Label
                               </label>
-                              <input 
-                                type="text" 
-                                value={progLabel} 
-                                onChange={e => setProgLabel(e.target.value)}
+                              <input
+                                type="text"
+                                value={progLabel}
+                                onChange={(e) => setProgLabel(e.target.value)}
                                 placeholder="e.g. Test Program Label"
                                 className="w-full h-10 px-3.5 text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 text-slate-800 dark:text-slate-100 transition-all"
                               />
@@ -3687,10 +4261,10 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                               <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                                 Powered By Description
                               </label>
-                              <input 
-                                type="text" 
-                                value={progPoweredBy} 
-                                onChange={e => setProgPoweredBy(e.target.value)}
+                              <input
+                                type="text"
+                                value={progPoweredBy}
+                                onChange={(e) => setProgPoweredBy(e.target.value)}
                                 placeholder="e.g. Test Power"
                                 className="w-full h-10 px-3.5 text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 text-slate-800 dark:text-slate-100 transition-all"
                               />
@@ -3700,10 +4274,14 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                               <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 whitespace-nowrap">
                                 TAT Hours
                               </label>
-                              <input 
-                                type="number" 
-                                value={progTatHours} 
-                                onChange={e => setProgTatHours(e.target.value === '' ? '' : Number(e.target.value))}
+                              <input
+                                type="number"
+                                value={progTatHours}
+                                onChange={(e) =>
+                                  setProgTatHours(
+                                    e.target.value === '' ? '' : Number(e.target.value)
+                                  )
+                                }
                                 placeholder="e.g. 10"
                                 min={0}
                                 className="w-full h-10 px-2.5 text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 text-slate-800 dark:text-slate-100 transition-all"
@@ -3714,10 +4292,10 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                               <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                                 Print Group
                               </label>
-                              <input 
-                                type="text" 
-                                value={progPrintGroup} 
-                                onChange={e => setProgPrintGroup(e.target.value)}
+                              <input
+                                type="text"
+                                value={progPrintGroup}
+                                onChange={(e) => setProgPrintGroup(e.target.value)}
                                 placeholder="e.g. TEST001"
                                 className="w-full h-10 px-3.5 text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 text-slate-800 dark:text-slate-100 transition-all"
                               />
@@ -3740,7 +4318,9 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                                   <p className="text-xs font-bold text-slate-800 dark:text-slate-100 leading-tight">
                                     Allow RPI
                                   </p>
-                                  <p className="text-[11px] text-slate-400 mt-0.5">Return pickup instruction</p>
+                                  <p className="text-[11px] text-slate-400 mt-0.5">
+                                    Return pickup instruction
+                                  </p>
                                 </div>
                                 <YesNoToggle value={progAllowRpi} onChange={setProgAllowRpi} />
                               </div>
@@ -3751,9 +4331,14 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                                   <p className="text-xs font-bold text-slate-800 dark:text-slate-100 leading-tight">
                                     Priority Procurement
                                   </p>
-                                  <p className="text-[11px] text-slate-400 mt-0.5">High priority stock allocation</p>
+                                  <p className="text-[11px] text-slate-400 mt-0.5">
+                                    High priority stock allocation
+                                  </p>
                                 </div>
-                                <YesNoToggle value={progPriorityProc} onChange={setProgPriorityProc} />
+                                <YesNoToggle
+                                  value={progPriorityProc}
+                                  onChange={setProgPriorityProc}
+                                />
                               </div>
 
                               {/* Toggle 3 */}
@@ -3762,9 +4347,14 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                                   <p className="text-xs font-bold text-slate-800 dark:text-slate-100 leading-tight">
                                     Special Packing
                                   </p>
-                                  <p className="text-[11px] text-slate-400 mt-0.5">Custom unboxing / gift wrap</p>
+                                  <p className="text-[11px] text-slate-400 mt-0.5">
+                                    Custom unboxing / gift wrap
+                                  </p>
                                 </div>
-                                <YesNoToggle value={progSpecialPack} onChange={setProgSpecialPack} />
+                                <YesNoToggle
+                                  value={progSpecialPack}
+                                  onChange={setProgSpecialPack}
+                                />
                               </div>
 
                               {/* Toggle 4 */}
@@ -3773,9 +4363,14 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                                   <p className="text-xs font-bold text-slate-800 dark:text-slate-100 leading-tight">
                                     Separate Invoice Print
                                   </p>
-                                  <p className="text-[11px] text-slate-400 mt-0.5">Individual invoice generation</p>
+                                  <p className="text-[11px] text-slate-400 mt-0.5">
+                                    Individual invoice generation
+                                  </p>
                                 </div>
-                                <YesNoToggle value={progSepInvPrint} onChange={setProgSepInvPrint} />
+                                <YesNoToggle
+                                  value={progSepInvPrint}
+                                  onChange={setProgSepInvPrint}
+                                />
                               </div>
                             </div>
 
@@ -3787,9 +4382,14 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                                   <p className="text-xs font-bold text-slate-800 dark:text-slate-100 leading-tight">
                                     Separate Picklist
                                   </p>
-                                  <p className="text-[11px] text-slate-400 mt-0.5">Dedicated warehouse pick sheet</p>
+                                  <p className="text-[11px] text-slate-400 mt-0.5">
+                                    Dedicated warehouse pick sheet
+                                  </p>
                                 </div>
-                                <YesNoToggle value={progSepPicklist} onChange={setProgSepPicklist} />
+                                <YesNoToggle
+                                  value={progSepPicklist}
+                                  onChange={setProgSepPicklist}
+                                />
                               </div>
 
                               {/* Toggle 6 */}
@@ -3798,9 +4398,14 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                                   <p className="text-xs font-bold text-slate-800 dark:text-slate-100 leading-tight">
                                     Separate Batching
                                   </p>
-                                  <p className="text-[11px] text-slate-400 mt-0.5">Separate order batch run</p>
+                                  <p className="text-[11px] text-slate-400 mt-0.5">
+                                    Separate order batch run
+                                  </p>
                                 </div>
-                                <YesNoToggle value={progSepBatching} onChange={setProgSepBatching} />
+                                <YesNoToggle
+                                  value={progSepBatching}
+                                  onChange={setProgSepBatching}
+                                />
                               </div>
 
                               {/* Toggle 7 */}
@@ -3809,9 +4414,14 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                                   <p className="text-xs font-bold text-slate-800 dark:text-slate-100 leading-tight">
                                     Separate Exclude Courier
                                   </p>
-                                  <p className="text-[11px] text-slate-400 mt-0.5">Custom courier blocklist</p>
+                                  <p className="text-[11px] text-slate-400 mt-0.5">
+                                    Custom courier blocklist
+                                  </p>
                                 </div>
-                                <YesNoToggle value={progHasSepExcludeCourier} onChange={setProgHasSepExcludeCourier} />
+                                <YesNoToggle
+                                  value={progHasSepExcludeCourier}
+                                  onChange={setProgHasSepExcludeCourier}
+                                />
                               </div>
                             </div>
                           </div>
@@ -3831,67 +4441,318 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                             disabled={savingProgram}
                             className="px-6 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-bold shadow-md transition-all flex items-center gap-2 disabled:opacity-50"
                           >
-                            {savingProgram ? <Loader2 size={14} className="animate-spin" /> : <ShieldCheck size={14} />}
-                            {savingProgram ? 'Saving...' : editingProgramId ? 'Update Program' : 'Create Program'}
+                            {savingProgram ? (
+                              <Loader2 size={14} className="animate-spin" />
+                            ) : (
+                              <ShieldCheck size={14} />
+                            )}
+                            {savingProgram
+                              ? 'Saving...'
+                              : editingProgramId
+                                ? 'Update Program'
+                                : 'Create Program'}
                           </button>
                         </div>
-
                       </form>
                     </div>
                   )}
 
                   {/* Table displaying programs */}
-                  <div className="border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-sm">
+                  <div className="border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden shadow-sm bg-white dark:bg-slate-900/40">
                     <div className="overflow-x-auto">
-                      <table className="w-full text-left border-collapse">
+                      <table className="w-full text-left border-collapse min-w-[1200px]">
                         <thead>
-                          <tr className="bg-slate-50 dark:bg-slate-900/50 border-b border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-500 dark:text-slate-400">
-                            <th className="p-3.5 pl-5 w-16">S.No</th>
-                            <th className="p-3.5">Program Code</th>
-                            <th className="p-3.5">Program Name</th>
-                            <th className="p-3.5">Program Label</th>
-                            <th className="p-3.5 pr-5 text-right w-28">Actions</th>
+                          <tr className="bg-slate-50 dark:bg-slate-900/60 border-b border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                            <th className="p-3.5 pl-4 text-center w-20 whitespace-nowrap">
+                              Actions
+                            </th>
+                            <th className="p-3.5 text-center w-14 whitespace-nowrap">S.No</th>
+                            <th
+                              className="p-3.5 cursor-pointer hover:text-slate-700 dark:hover:text-slate-200 select-none whitespace-nowrap"
+                              onClick={() => {
+                                if (programSortCol === 'programCode') {
+                                  setProgramSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+                                } else {
+                                  setProgramSortCol('programCode');
+                                  setProgramSortDir('asc');
+                                }
+                              }}
+                            >
+                              <span className="inline-flex items-center gap-1 font-semibold text-slate-700 dark:text-slate-200">
+                                Program Code
+                                <SortIcon
+                                  col="programCode"
+                                  sortCol={programSortCol}
+                                  sortDir={programSortDir}
+                                />
+                              </span>
+                            </th>
+                            <th
+                              className="p-3.5 cursor-pointer hover:text-slate-700 dark:hover:text-slate-200 select-none whitespace-nowrap"
+                              onClick={() => {
+                                if (programSortCol === 'programName') {
+                                  setProgramSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+                                } else {
+                                  setProgramSortCol('programName');
+                                  setProgramSortDir('asc');
+                                }
+                              }}
+                            >
+                              <span className="inline-flex items-center gap-1">
+                                Program Name
+                                <SortIcon
+                                  col="programName"
+                                  sortCol={programSortCol}
+                                  sortDir={programSortDir}
+                                />
+                              </span>
+                            </th>
+                            <th
+                              className="p-3.5 w-36 max-w-[145px] cursor-pointer hover:text-slate-700 dark:hover:text-slate-200 select-none whitespace-nowrap"
+                              onClick={() => {
+                                if (programSortCol === 'programLabel') {
+                                  setProgramSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+                                } else {
+                                  setProgramSortCol('programLabel');
+                                  setProgramSortDir('asc');
+                                }
+                              }}
+                            >
+                              <span className="inline-flex items-center gap-1">
+                                Program Label
+                                <SortIcon
+                                  col="programLabel"
+                                  sortCol={programSortCol}
+                                  sortDir={programSortDir}
+                                />
+                              </span>
+                            </th>
+                            <th className="p-3.5 text-center whitespace-nowrap font-semibold">
+                              Allow RPI
+                            </th>
+                            <th className="p-3.5 text-center whitespace-nowrap font-semibold">
+                              Priority Proc.
+                            </th>
+                            <th className="p-3.5 text-center whitespace-nowrap font-semibold">
+                              Special Packing
+                            </th>
+                            <th className="p-3.5 text-center whitespace-nowrap font-semibold">
+                              Sep. Invoice Print
+                            </th>
+                            <th className="p-3.5 text-center whitespace-nowrap font-semibold">
+                              Sep. Picklist
+                            </th>
+                            <th className="p-3.5 text-center whitespace-nowrap font-semibold">
+                              Sep. Batching
+                            </th>
+                            <th className="p-3.5 pr-4 text-center whitespace-nowrap font-semibold">
+                              Sep. Exclude Courier
+                            </th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800/50 text-xs text-slate-600 dark:text-slate-350">
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800/50 text-xs text-slate-600 dark:text-slate-300">
                           {loadingPrograms ? (
                             <tr>
-                              <td colSpan={5} className="p-8 text-center text-slate-400 font-medium">
+                              <td
+                                colSpan={12}
+                                className="p-8 text-center text-slate-400 font-medium"
+                              >
                                 Loading programs...
                               </td>
                             </tr>
-                          ) : clientPrograms.length === 0 ? (
+                          ) : sortedClientPrograms.length === 0 ? (
                             <tr>
-                              <td colSpan={5} className="p-8 text-center text-slate-400 font-medium">
+                              <td
+                                colSpan={12}
+                                className="p-8 text-center text-slate-400 font-medium"
+                              >
                                 No programs found. Click "Add Program" to create one.
                               </td>
                             </tr>
                           ) : (
-                            clientPrograms.map((prog, idx) => (
-                              <tr key={prog.id || idx} className="hover:bg-slate-50/50 dark:hover:bg-slate-900/30">
-                                <td className="p-3.5 pl-5 font-mono text-[11px] text-slate-400">{idx + 1}</td>
-                                <td className="p-3.5 font-mono text-slate-800 dark:text-white font-semibold">
+                            sortedClientPrograms.map((prog, idx) => (
+                              <tr
+                                key={prog.id || idx}
+                                className="hover:bg-slate-50/60 dark:hover:bg-slate-900/40 transition-colors"
+                              >
+                                <td className="p-3 pl-4 text-center whitespace-nowrap">
+                                  <div className="flex items-center justify-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleEditProgramClick(prog)}
+                                      className="p-1.5 text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/30 rounded-lg transition-colors"
+                                      title="Edit Program"
+                                    >
+                                      <Edit2 size={13} />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteProgram(prog.id)}
+                                      className="p-1.5 text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/30 rounded-lg transition-colors"
+                                      title="Delete Program"
+                                    >
+                                      <Trash2 size={13} />
+                                    </button>
+                                  </div>
+                                </td>
+                                <td className="p-3 text-center font-mono text-[11px] text-slate-400 whitespace-nowrap">
+                                  {idx + 1}
+                                </td>
+                                <td className="p-3 font-mono text-slate-800 dark:text-white font-semibold whitespace-nowrap">
                                   {prog.programCode || '-'}
                                 </td>
-                                <td className="p-3.5 text-slate-800 dark:text-slate-200">{prog.programName || '-'}</td>
-                                <td className="p-3.5 text-slate-850 dark:text-slate-350">{prog.programLabel || '-'}</td>
-                                <td className="p-3.5 pr-5 text-right space-x-1.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleEditProgramClick(prog)}
-                                    className="p-1 hover:text-blue-500 hover:bg-slate-100 dark:hover:bg-slate-850 rounded transition-colors"
-                                    title="Edit Program"
-                                  >
-                                    <Edit2 size={13} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDeleteProgram(prog.id)}
-                                    className="p-1 hover:text-red-500 hover:bg-slate-100 dark:hover:bg-slate-850 rounded transition-colors"
-                                    title="Delete Program"
-                                  >
-                                    <Trash2 size={13} />
-                                  </button>
+                                <td className="p-3 text-slate-800 dark:text-slate-200 font-medium whitespace-nowrap">
+                                  {prog.programName || '-'}
+                                </td>
+                                <td className="p-3 text-slate-600 dark:text-slate-300 w-36 max-w-[145px]">
+                                  {prog.programLabel ? (
+                                    <div className="relative group/label inline-flex items-center gap-1.5 max-w-full">
+                                      <span
+                                        className="truncate font-normal block max-w-[105px] text-xs text-slate-700 dark:text-slate-300"
+                                        title={prog.programLabel}
+                                      >
+                                        {prog.programLabel}
+                                      </span>
+                                      <div
+                                        className="shrink-0 p-0.5 rounded text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-help"
+                                        title={prog.programLabel}
+                                      >
+                                        <Info size={12} />
+                                      </div>
+
+                                      {/* Mouseover floating card */}
+                                      <div className="pointer-events-none absolute left-0 bottom-full mb-1.5 z-50 hidden group-hover/label:block w-max max-w-[260px] p-2.5 bg-slate-900 text-white text-xs rounded-xl shadow-xl border border-slate-700/80 whitespace-normal break-words leading-relaxed animate-in fade-in duration-150">
+                                        <div className="font-semibold text-slate-400 text-[10px] uppercase tracking-wider mb-0.5">
+                                          Program Label
+                                        </div>
+                                        <div className="text-slate-100 font-medium text-[11px]">
+                                          {prog.programLabel}
+                                        </div>
+                                        <div className="absolute top-full left-4 -mt-1 border-4 border-transparent border-t-slate-900" />
+                                      </div>
+                                    </div>
+                                  ) : (
+                                    <span className="text-slate-400">-</span>
+                                  )}
+                                </td>
+                                <td className="p-3 text-center whitespace-nowrap">
+                                  {prog.allowRpi ? (
+                                    <span
+                                      className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 border border-emerald-200/80 dark:border-emerald-800/80 shadow-2xs"
+                                      title="Allow RPI: Yes"
+                                    >
+                                      <Check size={12} className="stroke-[2.5]" />
+                                    </span>
+                                  ) : (
+                                    <span
+                                      className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-50 dark:bg-rose-950/60 text-rose-500 dark:text-rose-400 border border-rose-200/80 dark:border-rose-800/80 shadow-2xs"
+                                      title="Allow RPI: No"
+                                    >
+                                      <X size={12} className="stroke-[2.5]" />
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="p-3 text-center whitespace-nowrap">
+                                  {prog.isPriorityProcurement ? (
+                                    <span
+                                      className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 border border-emerald-200/80 dark:border-emerald-800/80 shadow-2xs"
+                                      title="Priority Procurement: Yes"
+                                    >
+                                      <Check size={12} className="stroke-[2.5]" />
+                                    </span>
+                                  ) : (
+                                    <span
+                                      className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-50 dark:bg-rose-950/60 text-rose-500 dark:text-rose-400 border border-rose-200/80 dark:border-rose-800/80 shadow-2xs"
+                                      title="Priority Procurement: No"
+                                    >
+                                      <X size={12} className="stroke-[2.5]" />
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="p-3 text-center whitespace-nowrap">
+                                  {prog.isSpecialPacking ? (
+                                    <span
+                                      className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 border border-emerald-200/80 dark:border-emerald-800/80 shadow-2xs"
+                                      title="Special Packing: Yes"
+                                    >
+                                      <Check size={12} className="stroke-[2.5]" />
+                                    </span>
+                                  ) : (
+                                    <span
+                                      className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-50 dark:bg-rose-950/60 text-rose-500 dark:text-rose-400 border border-rose-200/80 dark:border-rose-800/80 shadow-2xs"
+                                      title="Special Packing: No"
+                                    >
+                                      <X size={12} className="stroke-[2.5]" />
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="p-3 text-center whitespace-nowrap">
+                                  {prog.isSeparateInvoicePrint ? (
+                                    <span
+                                      className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 border border-emerald-200/80 dark:border-emerald-800/80 shadow-2xs"
+                                      title="Separate Invoice Print: Yes"
+                                    >
+                                      <Check size={12} className="stroke-[2.5]" />
+                                    </span>
+                                  ) : (
+                                    <span
+                                      className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-50 dark:bg-rose-950/60 text-rose-500 dark:text-rose-400 border border-rose-200/80 dark:border-rose-800/80 shadow-2xs"
+                                      title="Separate Invoice Print: No"
+                                    >
+                                      <X size={12} className="stroke-[2.5]" />
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="p-3 text-center whitespace-nowrap">
+                                  {prog.isSeparatePicklist ? (
+                                    <span
+                                      className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 border border-emerald-200/80 dark:border-emerald-800/80 shadow-2xs"
+                                      title="Separate Picklist: Yes"
+                                    >
+                                      <Check size={12} className="stroke-[2.5]" />
+                                    </span>
+                                  ) : (
+                                    <span
+                                      className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-50 dark:bg-rose-950/60 text-rose-500 dark:text-rose-400 border border-rose-200/80 dark:border-rose-800/80 shadow-2xs"
+                                      title="Separate Picklist: No"
+                                    >
+                                      <X size={12} className="stroke-[2.5]" />
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="p-3 text-center whitespace-nowrap">
+                                  {prog.isSeparateBatching ? (
+                                    <span
+                                      className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 border border-emerald-200/80 dark:border-emerald-800/80 shadow-2xs"
+                                      title="Separate Batching: Yes"
+                                    >
+                                      <Check size={12} className="stroke-[2.5]" />
+                                    </span>
+                                  ) : (
+                                    <span
+                                      className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-50 dark:bg-rose-950/60 text-rose-500 dark:text-rose-400 border border-rose-200/80 dark:border-rose-800/80 shadow-2xs"
+                                      title="Separate Batching: No"
+                                    >
+                                      <X size={12} className="stroke-[2.5]" />
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="p-3 pr-4 text-center whitespace-nowrap">
+                                  {prog.hasSeparateExcludeCourier ? (
+                                    <span
+                                      className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 border border-emerald-200/80 dark:border-emerald-800/80 shadow-2xs"
+                                      title="Separate Exclude Courier: Yes"
+                                    >
+                                      <Check size={12} className="stroke-[2.5]" />
+                                    </span>
+                                  ) : (
+                                    <span
+                                      className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-rose-50 dark:bg-rose-950/60 text-rose-500 dark:text-rose-400 border border-rose-200/80 dark:border-rose-800/80 shadow-2xs"
+                                      title="Separate Exclude Courier: No"
+                                    >
+                                      <X size={12} className="stroke-[2.5]" />
+                                    </span>
+                                  )}
                                 </td>
                               </tr>
                             ))
@@ -3903,12 +4764,16 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                 </div>
               ) : (
                 <div className="space-y-5">
-                  <div className="flex items-center justify-between pb-4 border-b border-slate-50 dark:border-slate-855">
+                  <div className="flex items-center justify-between pb-4 border-b border-slate-50 dark:border-slate-800">
                     <div>
-                      <h3 className="text-base font-semibold text-slate-850 dark:text-white">Loyalty & Reward Programs</h3>
-                      <p className="text-xs text-slate-400">Manage client reward schedules and special discount campaigns.</p>
+                      <h3 className="text-base font-semibold text-slate-800 dark:text-white">
+                        Loyalty & Reward Programs
+                      </h3>
+                      <p className="text-xs text-slate-400">
+                        Manage client reward schedules and special discount campaigns.
+                      </p>
                     </div>
-                    <button 
+                    <button
                       type="button"
                       onClick={() => {
                         const name = prompt('Enter Program Name:');
@@ -3916,7 +4781,14 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         if (name && discount) {
                           setBuPrograms([
                             ...buPrograms,
-                            { id: Date.now(), name, code: name.slice(0, 5).toUpperCase(), discount, status: true, validity: 'Unlimited' }
+                            {
+                              id: Date.now(),
+                              name,
+                              code: name.slice(0, 5).toUpperCase(),
+                              discount,
+                              status: true,
+                              validity: 'Unlimited',
+                            },
                           ]);
                           toast.success('Program added successfully!');
                         }
@@ -3940,29 +4812,42 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                             <th className="p-3.5 pr-5 text-right">Actions</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800/50 text-xs text-slate-600 dark:text-slate-350">
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800/50 text-xs text-slate-600 dark:text-slate-300">
                           {buPrograms.map((prog) => (
-                            <tr key={prog.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-900/30">
+                            <tr
+                              key={prog.id}
+                              className="hover:bg-slate-50/50 dark:hover:bg-slate-900/30"
+                            >
                               <td className="p-3.5 pl-5 font-semibold text-slate-800 dark:text-slate-200">
                                 {prog.name}
                               </td>
                               <td className="p-3.5">
-                                <span className="font-mono bg-slate-100 dark:bg-slate-850 px-1.5 py-0.5 rounded text-[10px]">
+                                <span className="font-mono bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded text-[10px]">
                                   {prog.code}
                                 </span>
                               </td>
-                              <td className="p-3.5 text-blue-600 dark:text-blue-400 font-bold">{prog.discount}</td>
+                              <td className="p-3.5 text-blue-600 dark:text-blue-400 font-bold">
+                                {prog.discount}
+                              </td>
                               <td className="p-3.5">{prog.validity}</td>
                               <td className="p-3.5 text-center">
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    setBuPrograms(buPrograms.map(p => p.id === prog.id ? { ...p, status: !p.status } : p));
-                                    toast.success(`Program ${prog.status ? 'disabled' : 'enabled'} successfully!`);
+                                    setBuPrograms(
+                                      buPrograms.map((p) =>
+                                        p.id === prog.id ? { ...p, status: !p.status } : p
+                                      )
+                                    );
+                                    toast.success(
+                                      `Program ${prog.status ? 'disabled' : 'enabled'} successfully!`
+                                    );
                                   }}
                                   className={`relative inline-flex h-5 w-9 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${prog.status ? 'bg-emerald-600' : 'bg-slate-200 dark:bg-slate-800'}`}
                                 >
-                                  <span className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${prog.status ? 'translate-x-4' : 'translate-x-0'}`} />
+                                  <span
+                                    className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${prog.status ? 'translate-x-4' : 'translate-x-0'}`}
+                                  />
                                 </button>
                               </td>
                               <td className="p-3.5 pr-5 text-right space-x-1.5">
@@ -3972,7 +4857,11 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                                     const name = prompt('Update Program Name:', prog.name);
                                     const discount = prompt('Update Discount %:', prog.discount);
                                     if (name && discount) {
-                                      setBuPrograms(buPrograms.map(p => p.id === prog.id ? { ...p, name, discount } : p));
+                                      setBuPrograms(
+                                        buPrograms.map((p) =>
+                                          p.id === prog.id ? { ...p, name, discount } : p
+                                        )
+                                      );
                                       toast.success('Program updated successfully!');
                                     }
                                   }}
@@ -3984,7 +4873,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                                   type="button"
                                   onClick={() => {
                                     if (confirm('Delete this program?')) {
-                                      setBuPrograms(buPrograms.filter(p => p.id !== prog.id));
+                                      setBuPrograms(buPrograms.filter((p) => p.id !== prog.id));
                                       toast.success('Program removed!');
                                     }
                                   }}
@@ -4000,20 +4889,23 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                     </div>
                   </div>
                 </div>
-              )
-            )}
+              ))}
 
-            {buSubTab === 'gst' && (
-              type === 'client' ? (
+            {buSubTab === 'gst' &&
+              (type === 'client' ? (
                 <div className="space-y-6">
                   {/* Header */}
                   <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800 gap-4">
                     <div>
-                      <h3 className="text-base font-semibold text-slate-800 dark:text-white">GST & Tax Registrations</h3>
-                      <p className="text-xs text-slate-400">Configure Goods and Services Tax credentials for this business unit.</p>
+                      <h3 className="text-base font-semibold text-slate-800 dark:text-white">
+                        GST & Tax Registrations
+                      </h3>
+                      <p className="text-xs text-slate-400">
+                        Configure Goods and Services Tax credentials for this business unit.
+                      </p>
                     </div>
                     {!showGstForm && (
-                      <button 
+                      <button
                         type="button"
                         onClick={() => {
                           setEditingGstId(null);
@@ -4022,6 +4914,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                           setGstAddressId('');
                           setGstIsPrimary(false);
                           setShowGstForm(true);
+                          scrollToGstForm();
                         }}
                         className="px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-sm transition-all duration-150 flex items-center gap-1 hover:scale-[1.02]"
                       >
@@ -4032,7 +4925,10 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
 
                   {/* Form card when active */}
                   {showGstForm && (
-                    <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/50 shadow-sm space-y-6">
+                    <div
+                      ref={gstFormRef}
+                      className="scroll-mt-6 p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/50 shadow-sm space-y-6"
+                    >
                       <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800/80 pb-3">
                         <h4 className="text-sm font-bold text-slate-800 dark:text-white">
                           {editingGstId ? 'Edit GST Registration' : 'Add New GST Registration'}
@@ -4040,7 +4936,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         <button
                           type="button"
                           onClick={() => setShowGstForm(false)}
-                          className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-350 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
+                          className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
                         >
                           <X size={16} />
                         </button>
@@ -4052,12 +4948,12 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                             <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                               GSTIN <span className="text-red-500">*</span>
                             </label>
-                            <input 
-                              type="text" 
+                            <input
+                              type="text"
                               required
                               maxLength={15}
-                              value={gstin} 
-                              onChange={e => setGstin(e.target.value.toUpperCase())}
+                              value={gstin}
+                              onChange={(e) => setGstin(e.target.value.toUpperCase())}
                               placeholder="e.g. 29RPFXV9716UNZV"
                               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors font-mono"
                             />
@@ -4067,11 +4963,15 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                             <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                               GST State & Code <span className="text-red-500">*</span>
                             </label>
-                            <select 
+                            <select
                               required
-                              value={selectedStateIndex} 
-                              onChange={e => setSelectedStateIndex(e.target.value === '' ? '' : Number(e.target.value))}
-                              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-850 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
+                              value={selectedStateIndex}
+                              onChange={(e) =>
+                                setSelectedStateIndex(
+                                  e.target.value === '' ? '' : Number(e.target.value)
+                                )
+                              }
+                              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                             >
                               <option value="">Select State</option>
                               {statesList.map((state, idx) => (
@@ -4086,11 +4986,13 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                             <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                               Address <span className="text-red-500">*</span>
                             </label>
-                            <select 
+                            <select
                               required
-                              value={gstAddressId} 
-                              onChange={e => setGstAddressId(e.target.value === '' ? '' : Number(e.target.value))}
-                              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-850 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
+                              value={gstAddressId}
+                              onChange={(e) =>
+                                setGstAddressId(e.target.value === '' ? '' : Number(e.target.value))
+                              }
+                              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                             >
                               <option value="">Select Address</option>
                               {clientAddresses.map((addr) => (
@@ -4102,11 +5004,13 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                           </div>
 
                           <div className="space-y-1">
-                            <label className="text-xs font-medium text-slate-500 dark:text-slate-400">Is Primary</label>
-                            <select 
-                              value={gstIsPrimary ? 'true' : 'false'} 
-                              onChange={e => setGstIsPrimary(e.target.value === 'true')}
-                              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-850 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
+                            <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                              Is Primary
+                            </label>
+                            <select
+                              value={gstIsPrimary ? 'true' : 'false'}
+                              onChange={(e) => setGstIsPrimary(e.target.value === 'true')}
+                              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                             >
                               <option value="false">No</option>
                               <option value="true">Yes</option>
@@ -4118,7 +5022,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                           <button
                             type="button"
                             onClick={() => setShowGstForm(false)}
-                            className="px-4 py-2 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-350 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-xl text-xs font-semibold transition-colors"
+                            className="px-4 py-2 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-xl text-xs font-semibold transition-colors"
                           >
                             Cancel
                           </button>
@@ -4150,40 +5054,60 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                             <th className="p-3.5 pr-5 text-right w-28">Actions</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800/50 text-xs text-slate-600 dark:text-slate-350">
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800/50 text-xs text-slate-600 dark:text-slate-300">
                           {loadingGsts ? (
                             <tr>
-                              <td colSpan={7} className="p-8 text-center text-slate-400 font-medium">
+                              <td
+                                colSpan={7}
+                                className="p-8 text-center text-slate-400 font-medium"
+                              >
                                 Loading GST registrations...
                               </td>
                             </tr>
                           ) : clientGsts.length === 0 ? (
                             <tr>
-                              <td colSpan={7} className="p-8 text-center text-slate-400 font-medium">
+                              <td
+                                colSpan={7}
+                                className="p-8 text-center text-slate-400 font-medium"
+                              >
                                 No GST registrations found. Click "Add GST" to create one.
                               </td>
                             </tr>
                           ) : (
                             clientGsts.map((gst, idx) => {
                               // Resolve address
-                              const addr = clientAddresses.find(a => a.id === gst.addressId);
-                              const addressStr = addr 
+                              const addr = clientAddresses.find((a) => a.id === gst.addressId);
+                              const addressStr = addr
                                 ? `${addr.addressLine1}, ${addr.addressLine2 ? addr.addressLine2 + ', ' : ''}${addr.city}, ${addr.state} - ${addr.pincode}`
                                 : `Address #${gst.addressId}`;
 
                               return (
-                                <tr key={gst.id || idx} className="hover:bg-slate-50/50 dark:hover:bg-slate-900/30">
-                                  <td className="p-3.5 pl-5 font-mono text-[11px] text-slate-400">{idx + 1}</td>
+                                <tr
+                                  key={gst.id || idx}
+                                  className="hover:bg-slate-50/50 dark:hover:bg-slate-900/30"
+                                >
+                                  <td className="p-3.5 pl-5 font-mono text-[11px] text-slate-400">
+                                    {idx + 1}
+                                  </td>
                                   <td className="p-3.5 font-mono text-slate-800 dark:text-white font-semibold">
                                     {gst.gstin || '-'}
                                   </td>
-                                  <td className="p-3.5 text-slate-800 dark:text-slate-200">{gst.gstState || '-'}</td>
-                                  <td className="p-3.5 font-mono text-[11px] text-slate-500">{gst.gstStateCode || '-'}</td>
-                                  <td className="p-3.5 text-slate-600 dark:text-slate-400 max-w-xs truncate" title={addressStr}>
+                                  <td className="p-3.5 text-slate-800 dark:text-slate-200">
+                                    {gst.gstState || '-'}
+                                  </td>
+                                  <td className="p-3.5 font-mono text-[11px] text-slate-500">
+                                    {gst.gstStateCode || '-'}
+                                  </td>
+                                  <td
+                                    className="p-3.5 text-slate-600 dark:text-slate-400 max-w-xs truncate"
+                                    title={addressStr}
+                                  >
                                     {addressStr}
                                   </td>
                                   <td className="p-3.5 text-center">
-                                    <span className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-semibold leading-5 ${gst.isPrimary ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-400' : 'bg-slate-100 text-slate-800 dark:bg-slate-800 dark:text-slate-400'}`}>
+                                    <span
+                                      className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-semibold leading-5 ${gst.isPrimary ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-400' : 'bg-slate-100 text-slate-800 dark:bg-slate-800 dark:text-slate-400'}`}
+                                    >
                                       {gst.isPrimary ? 'Yes' : 'No'}
                                     </span>
                                   </td>
@@ -4191,7 +5115,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                                     <button
                                       type="button"
                                       onClick={() => handleEditGstClick(gst)}
-                                      className="p-1 hover:text-blue-500 hover:bg-slate-100 dark:hover:bg-slate-850 rounded transition-colors"
+                                      className="p-1 hover:text-blue-500 hover:bg-slate-100 dark:hover:bg-slate-800 rounded transition-colors"
                                       title="Edit GST"
                                     >
                                       <Edit2 size={13} />
@@ -4199,7 +5123,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                                     <button
                                       type="button"
                                       onClick={() => handleDeleteGst(gst.id)}
-                                      className="p-1 hover:text-red-500 hover:bg-slate-100 dark:hover:bg-slate-850 rounded transition-colors"
+                                      className="p-1 hover:text-red-500 hover:bg-slate-100 dark:hover:bg-slate-800 rounded transition-colors"
                                       title="Delete GST"
                                     >
                                       <Trash2 size={13} />
@@ -4215,13 +5139,23 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                   </div>
                 </div>
               ) : (
-                <form onSubmit={(e) => { e.preventDefault(); toast.success('GST Configuration updated successfully!'); }} className="space-y-6">
-                  <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between pb-4 border-b border-slate-50 dark:border-slate-855 gap-4">
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    toast.success('GST Configuration updated successfully!');
+                  }}
+                  className="space-y-6"
+                >
+                  <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between pb-4 border-b border-slate-50 dark:border-slate-800 gap-4">
                     <div>
-                      <h3 className="text-base font-semibold text-slate-850 dark:text-white">GST & Tax Registrations</h3>
-                      <p className="text-xs text-slate-400">Configure Goods and Services Tax credentials for this business unit.</p>
+                      <h3 className="text-base font-semibold text-slate-800 dark:text-white">
+                        GST & Tax Registrations
+                      </h3>
+                      <p className="text-xs text-slate-400">
+                        Configure Goods and Services Tax credentials for this business unit.
+                      </p>
                     </div>
-                    <button 
+                    <button
                       type="submit"
                       className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-sm transition-all duration-150 flex items-center gap-1.5 hover:scale-[1.02]"
                     >
@@ -4235,12 +5169,12 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         GSTIN Registration Number <span className="text-red-500">*</span>
                       </label>
                       <div className="relative">
-                        <input 
-                          type="text" 
+                        <input
+                          type="text"
                           required
                           maxLength={15}
-                          value={buGstNo} 
-                          onChange={e => setBuGstNo(e.target.value.toUpperCase())}
+                          value={buGstNo}
+                          onChange={(e) => setBuGstNo(e.target.value.toUpperCase())}
                           className="w-full pl-3.5 pr-20 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors font-mono"
                         />
                         <span className="absolute right-2 top-1/2 -translate-y-1/2 px-2 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/30 text-emerald-600 dark:text-emerald-400 text-[10px] font-bold border border-emerald-500/20">
@@ -4253,21 +5187,23 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                       <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                         PAN Card Number <span className="text-red-500">*</span>
                       </label>
-                      <input 
-                        type="text" 
+                      <input
+                        type="text"
                         required
                         maxLength={10}
-                        value={buPanNo} 
-                        onChange={e => setBuPanNo(e.target.value.toUpperCase())}
+                        value={buPanNo}
+                        onChange={(e) => setBuPanNo(e.target.value.toUpperCase())}
                         className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors font-mono"
                       />
                     </div>
 
                     <div className="space-y-1">
-                      <label className="text-xs font-medium text-slate-500 dark:text-slate-400">Registered GST State</label>
-                      <select 
-                        value={buGstState} 
-                        onChange={e => setBuGstState(e.target.value)}
+                      <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                        Registered GST State
+                      </label>
+                      <select
+                        value={buGstState}
+                        onChange={(e) => setBuGstState(e.target.value)}
                         className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                       >
                         <option value="Maharashtra">Maharashtra</option>
@@ -4279,27 +5215,32 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                     </div>
 
                     <div className="space-y-1 md:col-span-2">
-                      <label className="text-xs font-medium text-slate-500 dark:text-slate-400">Registered GST Address</label>
-                      <textarea 
-                        value={buGstAddress} 
-                        onChange={e => setBuGstAddress(e.target.value)}
+                      <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                        Registered GST Address
+                      </label>
+                      <textarea
+                        value={buGstAddress}
+                        onChange={(e) => setBuGstAddress(e.target.value)}
                         rows={2}
                         className="w-full p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors resize-none"
                       />
                     </div>
                   </div>
                 </form>
-              )
-            )}
+              ))}
 
             {buSubTab === 'payment-modes' && (
               <form onSubmit={handleSavePaymentModes} className="space-y-6">
                 <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between pb-4 border-b border-slate-50 dark:border-slate-800 gap-4">
                   <div>
-                    <h3 className="text-base font-semibold text-slate-800 dark:text-white">Payment Options</h3>
-                    <p className="text-xs text-slate-400 dark:text-slate-550">Configure enabled payment methods for this business unit.</p>
+                    <h3 className="text-base font-semibold text-slate-800 dark:text-white">
+                      Payment Options
+                    </h3>
+                    <p className="text-xs text-slate-400 dark:text-slate-500">
+                      Configure enabled payment methods for this business unit.
+                    </p>
                   </div>
-                  <button 
+                  <button
                     type="submit"
                     disabled={savingBuPaymentModes || loadingBuPaymentModes}
                     className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-sm transition-all duration-150 flex items-center gap-1.5 hover:scale-[1.02] disabled:opacity-50 disabled:cursor-not-allowed"
@@ -4319,7 +5260,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                 </div>
 
                 {loadingBuPaymentModes ? (
-                  <div className="flex flex-col items-center justify-center py-12 gap-2 text-slate-550">
+                  <div className="flex flex-col items-center justify-center py-12 gap-2 text-slate-500">
                     <RefreshCw size={24} className="animate-spin text-blue-600" />
                     <span className="text-xs">Loading payment options...</span>
                   </div>
@@ -4328,15 +5269,22 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                     {masterPaymentModes.map((mode) => {
                       const isActive = selectedPaymentModeIds.includes(mode.id);
                       return (
-                        <div key={mode.id} className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-start gap-4 hover:border-slate-300 dark:hover:border-slate-700 transition-colors shadow-sm">
+                        <div
+                          key={mode.id}
+                          className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-start gap-4 hover:border-slate-300 dark:hover:border-slate-700 transition-colors shadow-sm"
+                        >
                           <div className="flex-1 space-y-1">
                             <div className="flex items-center gap-2">
-                              <h4 className="text-xs font-bold text-slate-850 dark:text-white">{mode.name}</h4>
+                              <h4 className="text-xs font-bold text-slate-800 dark:text-white">
+                                {mode.name}
+                              </h4>
                               <span className="px-1.5 py-0.25 rounded bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-400 text-[9px] font-bold">
                                 Code: {mode.code}
                               </span>
                             </div>
-                            <p className="text-[10px] text-slate-400 dark:text-slate-500">{mode.desc}</p>
+                            <p className="text-[10px] text-slate-400 dark:text-slate-500">
+                              {mode.desc}
+                            </p>
                           </div>
 
                           <button
@@ -4344,7 +5292,9 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                             onClick={() => togglePaymentMode(mode.id)}
                             className={`relative inline-flex h-5 w-9 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${isActive ? 'bg-blue-600' : 'bg-slate-200 dark:bg-slate-800'}`}
                           >
-                            <span className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${isActive ? 'translate-x-4' : 'translate-x-0'}`} />
+                            <span
+                              className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${isActive ? 'translate-x-4' : 'translate-x-0'}`}
+                            />
                           </button>
                         </div>
                       );
@@ -4358,10 +5308,15 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
               <form onSubmit={handleSaveCredentials} className="space-y-6">
                 <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between pb-4 border-b border-slate-50 dark:border-slate-800 gap-4">
                   <div>
-                    <h3 className="text-base font-semibold text-slate-800 dark:text-white">API & Technical Integrations</h3>
-                    <p className="text-xs text-slate-400 dark:text-slate-555">Configure merchant credentials, security keys, and environment for this business unit.</p>
+                    <h3 className="text-base font-semibold text-slate-800 dark:text-white">
+                      API & Technical Integrations
+                    </h3>
+                    <p className="text-xs text-slate-400 dark:text-slate-500">
+                      Configure merchant credentials, security keys, and environment for this
+                      business unit.
+                    </p>
                   </div>
-                  <button 
+                  <button
                     type="submit"
                     disabled={savingCredentials || loadingCredentials}
                     className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-sm transition-all duration-150 flex items-center gap-1.5 hover:scale-[1.02] disabled:opacity-50 disabled:cursor-not-allowed"
@@ -4381,7 +5336,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                 </div>
 
                 {loadingCredentials || loadingEnvironments ? (
-                  <div className="flex flex-col items-center justify-center py-12 gap-2 text-slate-550">
+                  <div className="flex flex-col items-center justify-center py-12 gap-2 text-slate-500">
                     <RefreshCw size={24} className="animate-spin text-blue-600" />
                     <span className="text-xs">Loading API configurations...</span>
                   </div>
@@ -4391,11 +5346,11 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                       <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                         Merchant ID <span className="text-red-500">*</span>
                       </label>
-                      <input 
-                        type="text" 
+                      <input
+                        type="text"
                         required
-                        value={merchantId} 
-                        onChange={e => setMerchantId(e.target.value)}
+                        value={merchantId}
+                        onChange={(e) => setMerchantId(e.target.value)}
                         placeholder="e.g. 0GZUTWABXK6Q2MP"
                         className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors font-mono"
                       />
@@ -4405,10 +5360,12 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                       <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                         API Environment <span className="text-red-500">*</span>
                       </label>
-                      <select 
+                      <select
                         required
-                        value={environmentId} 
-                        onChange={e => setEnvironmentId(e.target.value === '' ? '' : Number(e.target.value))}
+                        value={environmentId}
+                        onChange={(e) =>
+                          setEnvironmentId(e.target.value === '' ? '' : Number(e.target.value))
+                        }
                         className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                       >
                         <option value="">Select Environment</option>
@@ -4425,18 +5382,18 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         Merchant API Secret Key <span className="text-red-500">*</span>
                       </label>
                       <div className="relative">
-                        <input 
-                          type={showSecret ? 'text' : 'password'} 
+                        <input
+                          type={showSecret ? 'text' : 'password'}
                           required
-                          value={secretKey} 
-                          onChange={e => setSecretKey(e.target.value)}
+                          value={secretKey}
+                          onChange={(e) => setSecretKey(e.target.value)}
                           placeholder="Enter secret key token"
                           className="w-full pl-3.5 pr-10 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors font-mono"
                         />
-                        <button 
+                        <button
                           type="button"
                           onClick={() => setShowSecret(!showSecret)}
-                          className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-350 transition-colors"
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 transition-colors"
                         >
                           {showSecret ? <EyeOff size={14} /> : <Eye size={14} />}
                         </button>
@@ -4451,11 +5408,16 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
               <div className="space-y-6">
                 <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between pb-4 border-b border-slate-50 dark:border-slate-800 gap-4">
                   <div>
-                    <h3 className="text-base font-semibold text-slate-850 dark:text-white">Communication Alert Templates</h3>
-                    <p className="text-xs text-slate-400">Configure custom transactional text alerts triggered by package/order status updates.</p>
+                    <h3 className="text-base font-semibold text-slate-800 dark:text-white">
+                      Communication Alert Templates
+                    </h3>
+                    <p className="text-xs text-slate-400">
+                      Configure custom transactional text alerts triggered by package/order status
+                      updates.
+                    </p>
                   </div>
                   {!showCommForm && (
-                    <button 
+                    <button
                       type="button"
                       onClick={() => {
                         setEditingCommTemplateId(null);
@@ -4479,11 +5441,11 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                           Pack Status / Trigger Event <span className="text-red-500">*</span>
                         </label>
-                        <input 
-                          type="text" 
+                        <input
+                          type="text"
                           required
-                          value={packStatus} 
-                          onChange={e => setPackStatus(e.target.value)}
+                          value={packStatus}
+                          onChange={(e) => setPackStatus(e.target.value)}
                           placeholder="e.g. SHIPPED"
                           className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                         />
@@ -4493,10 +5455,10 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                           Channel Type <span className="text-red-500">*</span>
                         </label>
-                        <select 
+                        <select
                           required
-                          value={channelType} 
-                          onChange={e => setChannelType(e.target.value)}
+                          value={channelType}
+                          onChange={(e) => setChannelType(e.target.value)}
                           className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                         >
                           <option value="">Select Channel</option>
@@ -4512,10 +5474,10 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                           Subject
                         </label>
-                        <input 
-                          type="text" 
-                          value={subject} 
-                          onChange={e => setSubject(e.target.value)}
+                        <input
+                          type="text"
+                          value={subject}
+                          onChange={(e) => setSubject(e.target.value)}
                           placeholder="e.g. Order Shipped (Optional/Required for Email)"
                           className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                         />
@@ -4523,18 +5485,22 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
 
                       <div className="space-y-1 md:col-span-2">
                         <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                          Message Content (supports template variables) <span className="text-red-500">*</span>
+                          Message Content (supports template variables){' '}
+                          <span className="text-red-500">*</span>
                         </label>
-                        <textarea 
+                        <textarea
                           required
                           rows={3}
-                          value={messageText} 
-                          onChange={e => setMessageText(e.target.value)}
+                          value={messageText}
+                          onChange={(e) => setMessageText(e.target.value)}
                           placeholder="e.g. Order Confirmation - {{orderId}}"
                           className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors font-mono"
                         />
-                        <p className="text-[10px] text-slate-400 dark:text-slate-550">
-                          Available variables: <code className="font-mono text-blue-500">{"{{orderId}}"}</code>, <code className="font-mono text-blue-500">{"{{amount}}"}</code>, <code className="font-mono text-blue-500">{"{{clientName}}"}</code>
+                        <p className="text-[10px] text-slate-400 dark:text-slate-500">
+                          Available variables:{' '}
+                          <code className="font-mono text-blue-500">{'{{orderId}}'}</code>,{' '}
+                          <code className="font-mono text-blue-500">{'{{amount}}'}</code>,{' '}
+                          <code className="font-mono text-blue-500">{'{{clientName}}'}</code>
                         </p>
                       </div>
                     </div>
@@ -4550,7 +5516,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                           setChannelType('');
                           setSubject('');
                         }}
-                        className="px-4 py-2 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-355 hover:bg-slate-50 dark:hover:bg-slate-850 rounded-xl text-xs font-semibold transition-colors"
+                        className="px-4 py-2 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-xl text-xs font-semibold transition-colors"
                       >
                         Cancel
                       </button>
@@ -4587,7 +5553,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                             <th className="p-3.5 pr-5 text-right w-1/10">Actions</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800/50 text-xs text-slate-600 dark:text-slate-350">
+                        <tbody className="divide-y divide-slate-100 dark:divide-slate-800/50 text-xs text-slate-600 dark:text-slate-300">
                           {loadingCommTemplates ? (
                             <tr>
                               <td colSpan={6} className="p-8 text-center text-slate-400">
@@ -4605,7 +5571,10 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                             </tr>
                           ) : (
                             buCommTemplates.map((item) => (
-                              <tr key={item.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-900/30">
+                              <tr
+                                key={item.id}
+                                className="hover:bg-slate-50/50 dark:hover:bg-slate-900/30"
+                              >
                                 <td className="p-3.5 pl-5 font-semibold text-slate-800 dark:text-slate-200">
                                   {item.packStatus}
                                 </td>
@@ -4621,7 +5590,9 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                                   {item.messageText}
                                 </td>
                                 <td className="p-3.5 text-center">
-                                  <span className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-semibold leading-5 ${item.status === 1 ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-400' : 'bg-slate-100 text-slate-800 dark:bg-slate-800 dark:text-slate-400'}`}>
+                                  <span
+                                    className={`inline-flex px-2 py-0.5 rounded-full text-[10px] font-semibold leading-5 ${item.status === 1 ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-400' : 'bg-slate-100 text-slate-800 dark:bg-slate-800 dark:text-slate-400'}`}
+                                  >
                                     {item.status === 1 ? 'Active' : 'Inactive'}
                                   </span>
                                 </td>
@@ -4629,7 +5600,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                                   <button
                                     type="button"
                                     onClick={() => handleEditCommTemplateClick(item)}
-                                    className="p-1 hover:text-blue-500 hover:bg-slate-100 dark:hover:bg-slate-850 rounded transition-colors"
+                                    className="p-1 hover:text-blue-500 hover:bg-slate-100 dark:hover:bg-slate-800 rounded transition-colors"
                                     title="Edit Template"
                                   >
                                     <Edit2 size={13} />
@@ -4637,7 +5608,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                                   <button
                                     type="button"
                                     onClick={() => handleDeleteCommTemplate(item.id)}
-                                    className="p-1 hover:text-red-500 hover:bg-slate-100 dark:hover:bg-slate-850 rounded transition-colors"
+                                    className="p-1 hover:text-red-500 hover:bg-slate-100 dark:hover:bg-slate-800 rounded transition-colors"
                                     title="Delete Template"
                                   >
                                     <Trash2 size={13} />
@@ -4663,10 +5634,11 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                       Pricing Source Configuration
                     </h3>
                     <p className="text-xs text-slate-400">
-                      Configure the pricing source (Excel, System, Hybrid, etc.) for this business unit.
+                      Configure the pricing source (Excel, System, Hybrid, etc.) for this business
+                      unit.
                     </p>
                   </div>
-                  <button 
+                  <button
                     type="submit"
                     disabled={savingPricingSourceConfig || loadingPricingSourceConfig || !buId}
                     className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-sm transition-all duration-150 flex items-center gap-1.5 hover:scale-[1.02] disabled:opacity-50 disabled:cursor-not-allowed"
@@ -4688,7 +5660,9 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                 {!buId ? (
                   <div className="p-6 rounded-2xl bg-amber-50 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/30 text-amber-800 dark:text-amber-300 text-xs flex items-center gap-3">
                     <AlertTriangle size={18} className="flex-shrink-0" />
-                    <span>Please save the Business Unit Profile first to configure Pricing Source.</span>
+                    <span>
+                      Please save the Business Unit Profile first to configure Pricing Source.
+                    </span>
                   </div>
                 ) : loadingPricingSourceConfig || loadingPricingSourceOptions ? (
                   <div className="flex flex-col items-center justify-center py-12 gap-2 text-slate-500">
@@ -4701,10 +5675,10 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                       <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                         Config Key
                       </label>
-                      <input 
-                        type="text" 
+                      <input
+                        type="text"
                         disabled
-                        value="PRICING_SOURCE" 
+                        value="PRICING_SOURCE"
                         className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-800 text-sm font-semibold text-slate-700 dark:text-slate-300 font-mono cursor-not-allowed"
                       />
                     </div>
@@ -4713,12 +5687,13 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                       <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                         Config Value (Pricing Source) <span className="text-red-500">*</span>
                       </label>
-                      <select 
+                      <select
                         required
-                        value={pricingSourceValue} 
-                        onChange={e => setPricingSourceValue(e.target.value)}
+                        value={pricingSourceValue}
+                        onChange={(e) => setPricingSourceValue(e.target.value)}
                         className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors font-medium"
                       >
+                        <option value="">Select</option>
                         {pricingSourceOptions.map((opt: any, idx: number) => {
                           const val = opt.source || opt.value || opt.code || opt;
                           const label = opt.source || opt.name || opt.description || val;
@@ -4734,7 +5709,10 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                     {pricingSourceConfigId && (
                       <div className="md:col-span-2 pt-2 flex items-center gap-2 text-xs text-emerald-600 dark:text-emerald-400">
                         <CheckCircle2 size={14} />
-                        <span>Active configuration found (Config ID: {pricingSourceConfigId}). Changes will update existing record.</span>
+                        <span>
+                          Active configuration found (Config ID: {pricingSourceConfigId}). Changes
+                          will update existing record.
+                        </span>
                       </div>
                     )}
                   </div>
@@ -4752,11 +5730,13 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
               {/* Header */}
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800 gap-4">
                 <div>
-                  <h3 className="text-base font-semibold text-slate-800 dark:text-white">Registered Addresses</h3>
+                  <h3 className="text-base font-semibold text-slate-800 dark:text-white">
+                    Registered Addresses
+                  </h3>
                   <p className="text-xs text-slate-400">Billing, dispatch and shipping centers.</p>
                 </div>
                 {!showAddressForm && (
-                  <button 
+                  <button
                     type="button"
                     onClick={() => {
                       setEditingAddressId(null);
@@ -4791,7 +5771,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                     <button
                       type="button"
                       onClick={() => setShowAddressForm(false)}
-                      className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-350 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
+                      className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
                     >
                       <X size={16} />
                     </button>
@@ -4805,11 +5785,11 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                           Address Type <span className="text-red-500">*</span>
                         </label>
-                        <select 
+                        <select
                           required
-                          value={addrTypeId} 
-                          onChange={e => setAddrTypeId(Number(e.target.value))}
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-850 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
+                          value={addrTypeId}
+                          onChange={(e) => setAddrTypeId(Number(e.target.value))}
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                         >
                           {addressTypes.map((t: any) => (
                             <option key={t.id} value={t.id}>
@@ -4824,11 +5804,11 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                           Is Primary? <span className="text-red-500">*</span>
                         </label>
-                        <select 
+                        <select
                           required
-                          value={addrIsPrimary ? 'true' : 'false'} 
-                          onChange={e => setAddrIsPrimary(e.target.value === 'true')}
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-850 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
+                          value={addrIsPrimary ? 'true' : 'false'}
+                          onChange={(e) => setAddrIsPrimary(e.target.value === 'true')}
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                         >
                           <option value="true">Yes</option>
                           <option value="false">No</option>
@@ -4843,11 +5823,11 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                           Address Line 1 <span className="text-red-500">*</span>
                         </label>
-                        <input 
-                          type="text" 
+                        <input
+                          type="text"
                           required
-                          value={addrLine1} 
-                          onChange={e => setAddrLine1(e.target.value)}
+                          value={addrLine1}
+                          onChange={(e) => setAddrLine1(e.target.value)}
                           placeholder="e.g. 1021"
                           className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                         />
@@ -4858,10 +5838,10 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                           Address Line 2
                         </label>
-                        <input 
-                          type="text" 
-                          value={addrLine2} 
-                          onChange={e => setAddrLine2(e.target.value)}
+                        <input
+                          type="text"
+                          value={addrLine2}
+                          onChange={(e) => setAddrLine2(e.target.value)}
                           placeholder="e.g. Srinivasan Street"
                           className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                         />
@@ -4872,10 +5852,10 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                           Address Line 3
                         </label>
-                        <input 
-                          type="text" 
-                          value={addrLine3} 
-                          onChange={e => setAddrLine3(e.target.value)}
+                        <input
+                          type="text"
+                          value={addrLine3}
+                          onChange={(e) => setAddrLine3(e.target.value)}
                           placeholder="e.g. Mandaveli"
                           className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                         />
@@ -4889,10 +5869,10 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                           Address Line 4
                         </label>
-                        <input 
-                          type="text" 
-                          value={addrLine4} 
-                          onChange={e => setAddrLine4(e.target.value)}
+                        <input
+                          type="text"
+                          value={addrLine4}
+                          onChange={(e) => setAddrLine4(e.target.value)}
                           placeholder="e.g. test"
                           className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                         />
@@ -4903,11 +5883,11 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                           City <span className="text-red-500">*</span>
                         </label>
-                        <input 
-                          type="text" 
+                        <input
+                          type="text"
                           required
-                          value={addrCity} 
-                          onChange={e => setAddrCity(e.target.value)}
+                          value={addrCity}
+                          onChange={(e) => setAddrCity(e.target.value)}
                           placeholder="e.g. Chennai"
                           className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                         />
@@ -4918,11 +5898,11 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                           State <span className="text-red-500">*</span>
                         </label>
-                        <input 
-                          type="text" 
+                        <input
+                          type="text"
                           required
-                          value={addrState} 
-                          onChange={e => setAddrState(e.target.value)}
+                          value={addrState}
+                          onChange={(e) => setAddrState(e.target.value)}
                           placeholder="e.g. TN"
                           className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                         />
@@ -4933,11 +5913,11 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                           Pincode <span className="text-red-500">*</span>
                         </label>
-                        <input 
-                          type="text" 
+                        <input
+                          type="text"
                           required
-                          value={addrPincode} 
-                          onChange={e => setAddrPincode(e.target.value)}
+                          value={addrPincode}
+                          onChange={(e) => setAddrPincode(e.target.value)}
                           placeholder="e.g. 600028"
                           className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                         />
@@ -4948,11 +5928,11 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                           Country <span className="text-red-500">*</span>
                         </label>
-                        <input 
-                          type="text" 
+                        <input
+                          type="text"
                           required
-                          value={addrCountry} 
-                          onChange={e => setAddrCountry(e.target.value)}
+                          value={addrCountry}
+                          onChange={(e) => setAddrCountry(e.target.value)}
                           placeholder="e.g. India"
                           className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                         />
@@ -4963,7 +5943,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                       <button
                         type="button"
                         onClick={() => setShowAddressForm(false)}
-                        className="px-4 py-2 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-350 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-xl text-xs font-semibold transition-colors"
+                        className="px-4 py-2 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-xl text-xs font-semibold transition-colors"
                       >
                         Cancel
                       </button>
@@ -4973,7 +5953,11 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-sm transition-all flex items-center gap-1.5 disabled:opacity-50"
                       >
                         <ShieldCheck size={14} />
-                        {savingAddress ? 'Saving...' : editingAddressId ? 'Update Address' : 'Add Address'}
+                        {savingAddress
+                          ? 'Saving...'
+                          : editingAddressId
+                            ? 'Update Address'
+                            : 'Add Address'}
                       </button>
                     </div>
                   </form>
@@ -4988,42 +5972,54 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                     <span className="text-xs">Loading addresses...</span>
                   </div>
                 ) : clientAddresses.length === 0 ? (
-                  <div className="col-span-2 p-8 text-center text-slate-400 border border-dashed border-slate-250 dark:border-slate-800 rounded-2xl">
+                  <div className="col-span-2 p-8 text-center text-slate-400 border border-dashed border-slate-200 dark:border-slate-800 rounded-2xl">
                     No registered addresses found. Click "Add Address" to create one.
                   </div>
                 ) : (
                   clientAddresses.map((addr) => {
-                    const matchedType = addressTypes.find(t => t.id === addr.addressTypeId);
-                    const typeLabel = matchedType ? (matchedType.typeName || matchedType.name) : `Type ${addr.addressTypeId}`;
-                    const combinedLines = [addr.addressLine1, addr.addressLine2, addr.addressLine3, addr.addressLine4]
+                    const matchedType = addressTypes.find((t) => t.id === addr.addressTypeId);
+                    const typeLabel = matchedType
+                      ? matchedType.typeName || matchedType.name
+                      : `Type ${addr.addressTypeId}`;
+                    const combinedLines = [
+                      addr.addressLine1,
+                      addr.addressLine2,
+                      addr.addressLine3,
+                      addr.addressLine4,
+                    ]
                       .filter(Boolean)
                       .join(', ');
 
                     return (
-                      <div 
-                        key={addr.id} 
+                      <div
+                        key={addr.id}
                         className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-gradient-to-br from-slate-900 to-slate-950 dark:from-slate-900/40 dark:to-slate-950/60 shadow-lg text-white relative overflow-hidden flex flex-col justify-between min-h-[140px] group"
                       >
                         <div className="absolute right-0 top-0 w-32 h-32 bg-blue-500/10 rounded-full blur-3xl group-hover:bg-blue-500/20 transition-colors duration-300" />
                         <div className="flex justify-between items-start z-10">
                           <div>
-                            <h4 className="text-xs font-bold tracking-wide uppercase">{typeLabel}</h4>
+                            <h4 className="text-xs font-bold tracking-wide uppercase">
+                              {typeLabel}
+                            </h4>
                           </div>
-                          <span className={`px-2 py-0.5 rounded-full text-[9px] font-bold border ${addr.isPrimary ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/20' : 'bg-slate-500/20 text-slate-400 border-slate-500/20'}`}>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[9px] font-bold border ${addr.isPrimary ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/20' : 'bg-slate-500/20 text-slate-400 border-slate-500/20'}`}
+                          >
                             {addr.isPrimary ? 'Primary' : 'Alternative'}
                           </span>
                         </div>
 
                         <div className="space-y-1 mt-3 z-10 text-xs">
-                          <p className="text-slate-200 line-clamp-2 leading-relaxed" title={combinedLines}>
+                          <p
+                            className="text-slate-200 line-clamp-2 leading-relaxed"
+                            title={combinedLines}
+                          >
                             {combinedLines || '-'}
                           </p>
                           <p className="text-slate-400">
                             {addr.city}, {addr.state} - {addr.pincode}
                           </p>
-                          <p className="text-slate-550 text-[10px]">
-                            {addr.country}
-                          </p>
+                          <p className="text-slate-500 text-[10px]">{addr.country}</p>
                         </div>
 
                         {/* Hover Overlay Actions matching Bank Card design */}
@@ -5059,11 +6055,13 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
             <div className="space-y-5">
               <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800">
                 <div>
-                  <h3 className="text-base font-semibold text-slate-800 dark:text-white">Registered Addresses</h3>
+                  <h3 className="text-base font-semibold text-slate-800 dark:text-white">
+                    Registered Addresses
+                  </h3>
                   <p className="text-xs text-slate-400">Billing, dispatch and shipping centers.</p>
                 </div>
                 {!showAddressForm && (
-                  <button 
+                  <button
                     type="button"
                     onClick={() => {
                       setEditingAddressId(null);
@@ -5079,6 +6077,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                       setAddrGstin('');
                       setAddrStateCode('');
                       setAddrGstType('IGST');
+                      setAddrGstTypeManuallyEdited(false);
                       if (addressTypes.length > 0) {
                         setAddrTypeId(addressTypes[0].id);
                       }
@@ -5101,7 +6100,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                     <button
                       type="button"
                       onClick={() => setShowAddressForm(false)}
-                      className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-355 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
+                      className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
                     >
                       <X size={16} />
                     </button>
@@ -5116,11 +6115,11 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                           Address Type <span className="text-red-500">*</span>
                         </label>
                         <div className="flex gap-2">
-                          <select 
+                          <select
                             required
-                            value={addrTypeId} 
-                            onChange={e => setAddrTypeId(Number(e.target.value))}
-                            className="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-850 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
+                            value={addrTypeId}
+                            onChange={(e) => setAddrTypeId(Number(e.target.value))}
+                            className="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                           >
                             {addressTypes.map((t: any) => (
                               <option key={t.id} value={t.id}>
@@ -5144,13 +6143,13 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                           Label <span className="text-red-500">*</span>
                         </label>
-                        <input 
-                          type="text" 
+                        <input
+                          type="text"
                           required
-                          value={addrLabel} 
-                          onChange={e => setAddrLabel(e.target.value)}
+                          value={addrLabel}
+                          onChange={(e) => setAddrLabel(e.target.value)}
                           placeholder="e.g. Branch Office, Head Office"
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-805 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                         />
                       </div>
 
@@ -5172,13 +6171,13 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                           Address Line 1 <span className="text-red-500">*</span>
                         </label>
-                        <input 
-                          type="text" 
+                        <input
+                          type="text"
                           required
-                          value={addrLine1} 
-                          onChange={e => setAddrLine1(e.target.value)}
+                          value={addrLine1}
+                          onChange={(e) => setAddrLine1(e.target.value)}
                           placeholder="e.g. Door No / Plot No"
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-805 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                         />
                       </div>
 
@@ -5187,12 +6186,12 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                           Address Line 2
                         </label>
-                        <input 
-                          type="text" 
-                          value={addrLine2} 
-                          onChange={e => setAddrLine2(e.target.value)}
+                        <input
+                          type="text"
+                          value={addrLine2}
+                          onChange={(e) => setAddrLine2(e.target.value)}
                           placeholder="e.g. Street / Locality"
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-805 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                         />
                       </div>
 
@@ -5201,12 +6200,12 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                           Address Line 3
                         </label>
-                        <input 
-                          type="text" 
-                          value={addrLine3} 
-                          onChange={e => setAddrLine3(e.target.value)}
+                        <input
+                          type="text"
+                          value={addrLine3}
+                          onChange={(e) => setAddrLine3(e.target.value)}
                           placeholder="e.g. Landmark / Area"
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-805 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                         />
                       </div>
                     </div>
@@ -5218,12 +6217,12 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                           Address Line 4
                         </label>
-                        <input 
-                          type="text" 
-                          value={addrLine4} 
-                          onChange={e => setAddrLine4(e.target.value)}
+                        <input
+                          type="text"
+                          value={addrLine4}
+                          onChange={(e) => setAddrLine4(e.target.value)}
                           placeholder="e.g. Extra detail"
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-805 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                         />
                       </div>
 
@@ -5232,13 +6231,13 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                           City <span className="text-red-500">*</span>
                         </label>
-                        <input 
-                          type="text" 
+                        <input
+                          type="text"
                           required
-                          value={addrCity} 
-                          onChange={e => setAddrCity(e.target.value)}
+                          value={addrCity}
+                          onChange={(e) => setAddrCity(e.target.value)}
                           placeholder="e.g. Chennai"
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-805 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                         />
                       </div>
 
@@ -5247,13 +6246,13 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                           State <span className="text-red-500">*</span>
                         </label>
-                        <input 
-                          type="text" 
+                        <input
+                          type="text"
                           required
-                          value={addrState} 
-                          onChange={e => setAddrState(e.target.value)}
+                          value={addrState}
+                          onChange={(e) => setAddrState(e.target.value)}
                           placeholder="e.g. TN"
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-805 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                         />
                       </div>
 
@@ -5262,13 +6261,13 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                           Pincode <span className="text-red-500">*</span>
                         </label>
-                        <input 
-                          type="text" 
+                        <input
+                          type="text"
                           required
-                          value={addrPincode} 
-                          onChange={e => setAddrPincode(e.target.value)}
+                          value={addrPincode}
+                          onChange={(e) => setAddrPincode(e.target.value)}
                           placeholder="e.g. 600004"
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-805 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                         />
                       </div>
 
@@ -5277,30 +6276,31 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                           Country <span className="text-red-500">*</span>
                         </label>
-                        <input 
-                          type="text" 
+                        <input
+                          type="text"
                           required
-                          value={addrCountry} 
-                          onChange={e => setAddrCountry(e.target.value)}
+                          value={addrCountry}
+                          onChange={(e) => setAddrCountry(e.target.value)}
                           placeholder="e.g. India"
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-805 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                         />
                       </div>
                     </div>
 
-                    {/* Row 4: GSTIN, State Code, GST Type, Is Default Address */}
+                    {/* Row 4: Mandatory GSTIN *, State Code, GST Type, Is Default Address */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-end pt-2">
                       <div className="space-y-1">
-                        <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                          GSTIN
+                        <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                          GSTIN <span className="text-red-500">*</span>
                         </label>
-                        <input 
-                          type="text" 
-                          value={addrGstin} 
-                          onChange={e => setAddrGstin(e.target.value.toUpperCase())}
+                        <input
+                          type="text"
+                          required
+                          value={addrGstin}
+                          onChange={(e) => handleAddrGstinChange(e.target.value)}
                           placeholder="e.g. 33ABCDE1234F1Z5"
                           maxLength={15}
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-805 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
+                          className="w-full px-3.5 py-2.5 rounded-xl border-2 border-indigo-200 dark:border-indigo-900/60 bg-white dark:bg-slate-900 text-sm font-mono font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-colors"
                         />
                       </div>
 
@@ -5308,13 +6308,13 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                           State Code
                         </label>
-                        <input 
-                          type="text" 
-                          value={addrStateCode} 
-                          onChange={e => setAddrStateCode(e.target.value)}
+                        <input
+                          type="text"
+                          value={addrStateCode}
+                          onChange={(e) => handleAddrStateCodeChange(e.target.value)}
                           placeholder="e.g. 33"
                           maxLength={2}
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-805 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm font-mono text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                         />
                       </div>
 
@@ -5322,10 +6322,13 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                           GST Type
                         </label>
-                        <select 
-                          value={addrGstType} 
-                          onChange={e => setAddrGstType(e.target.value)}
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-850 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors cursor-pointer"
+                        <select
+                          value={addrGstType}
+                          onChange={(e) => {
+                            setAddrGstType(e.target.value);
+                            setAddrGstTypeManuallyEdited(true);
+                          }}
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors cursor-pointer"
                         >
                           <option value="IGST">IGST (Inter-State)</option>
                           <option value="CGST_SGST">LOCAL (CGST_SGST)</option>
@@ -5338,8 +6341,8 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         </label>
                         <div className="flex items-center gap-6 pt-1">
                           <label className="flex items-center gap-2 cursor-pointer select-none">
-                            <input 
-                              type="radio" 
+                            <input
+                              type="radio"
                               name="addrIsDefault"
                               checked={addrIsDefault === true}
                               onChange={() => setAddrIsDefault(true)}
@@ -5348,8 +6351,8 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                             <span className="text-xs text-slate-700 dark:text-slate-300">Yes</span>
                           </label>
                           <label className="flex items-center gap-2 cursor-pointer select-none">
-                            <input 
-                              type="radio" 
+                            <input
+                              type="radio"
                               name="addrIsDefault"
                               checked={addrIsDefault === false}
                               onChange={() => setAddrIsDefault(false)}
@@ -5368,24 +6371,28 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                           </label>
                           <div className="flex items-center gap-6 pt-1">
                             <label className="flex items-center gap-2 cursor-pointer select-none">
-                              <input 
-                                type="radio" 
+                              <input
+                                type="radio"
                                 name="addrStatus"
                                 checked={addrStatus === 1}
                                 onChange={() => setAddrStatus(1)}
                                 className="w-4 h-4 text-blue-600 border-slate-300 focus:ring-blue-500 dark:bg-slate-900 dark:border-slate-800"
                               />
-                              <span className="text-xs text-slate-700 dark:text-slate-300">Active</span>
+                              <span className="text-xs text-slate-700 dark:text-slate-300">
+                                Active
+                              </span>
                             </label>
                             <label className="flex items-center gap-2 cursor-pointer select-none">
-                              <input 
-                                type="radio" 
+                              <input
+                                type="radio"
                                 name="addrStatus"
                                 checked={addrStatus === 0}
                                 onChange={() => setAddrStatus(0)}
                                 className="w-4 h-4 text-blue-600 border-slate-300 focus:ring-blue-500 dark:bg-slate-900 dark:border-slate-800"
                               />
-                              <span className="text-xs text-slate-700 dark:text-slate-300">Inactive</span>
+                              <span className="text-xs text-slate-700 dark:text-slate-300">
+                                Inactive
+                              </span>
                             </label>
                           </div>
                         </div>
@@ -5396,7 +6403,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                       <button
                         type="button"
                         onClick={() => setShowAddressForm(false)}
-                        className="px-4 py-2 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-350 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-xl text-xs font-semibold transition-colors"
+                        className="px-4 py-2 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-xl text-xs font-semibold transition-colors"
                       >
                         Cancel
                       </button>
@@ -5406,7 +6413,11 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold shadow-sm transition-all flex items-center gap-1.5 disabled:opacity-50"
                       >
                         <ShieldCheck size={14} />
-                        {savingAddress ? 'Saving...' : editingAddressId ? 'Update Address' : 'Add Address'}
+                        {savingAddress
+                          ? 'Saving...'
+                          : editingAddressId
+                            ? 'Update Address'
+                            : 'Add Address'}
                       </button>
                     </div>
                   </form>
@@ -5421,43 +6432,53 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                     <span className="text-xs">Loading addresses...</span>
                   </div>
                 ) : supplierAddresses.length === 0 ? (
-                  <div className="col-span-2 p-8 text-center text-slate-400 border border-dashed border-slate-250 dark:border-slate-800 rounded-2xl">
-                    No registered addresses found for this supplier. Click "Add Address" to create one.
+                  <div className="col-span-2 p-8 text-center text-slate-400 border border-dashed border-slate-200 dark:border-slate-800 rounded-2xl">
+                    No registered addresses found for this supplier. Click "Add Address" to create
+                    one.
                   </div>
                 ) : (
                   supplierAddresses.map((addr) => {
-                    const matchedType = addressTypes.find(t => t.id === addr.addressTypeId);
-                    const typeLabel = matchedType ? (matchedType.typeName || matchedType.name) : `Type ${addr.addressTypeId}`;
+                    const matchedType = addressTypes.find((t) => t.id === addr.addressTypeId);
+                    const typeLabel = matchedType
+                      ? matchedType.typeName || matchedType.name
+                      : `Type ${addr.addressTypeId}`;
                     const combinedLines = [addr.addressLine1, addr.addressLine2, addr.addressLine3]
                       .filter(Boolean)
                       .join(', ');
 
                     return (
-                      <div 
-                        key={addr.id} 
+                      <div
+                        key={addr.id}
                         className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-gradient-to-br from-slate-900 to-slate-950 dark:from-slate-900/40 dark:to-slate-950/60 shadow-lg text-white relative overflow-hidden flex flex-col justify-between min-h-[140px] group"
                       >
                         <div className="absolute right-0 top-0 w-32 h-32 bg-blue-500/10 rounded-full blur-3xl group-hover:bg-blue-500/20 transition-colors duration-300" />
                         <div className="flex justify-between items-start z-10">
                           <div>
-                            <h4 className="text-xs font-bold tracking-wide uppercase">{typeLabel}</h4>
-                            <p className="text-[10px] text-slate-400 mt-0.5">{addr.label || 'No Label'}</p>
+                            <h4 className="text-xs font-bold tracking-wide uppercase">
+                              {typeLabel}
+                            </h4>
+                            <p className="text-[10px] text-slate-400 mt-0.5">
+                              {addr.label || 'No Label'}
+                            </p>
                           </div>
-                          <span className={`px-2 py-0.5 rounded-full text-[9px] font-bold border ${addr.isDefault ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/20' : 'bg-slate-500/20 text-slate-400 border-slate-500/20'}`}>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[9px] font-bold border ${addr.isDefault ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/20' : 'bg-slate-500/20 text-slate-400 border-slate-500/20'}`}
+                          >
                             {addr.isDefault ? 'Default' : 'Alternative'}
                           </span>
                         </div>
 
                         <div className="space-y-1 mt-3 z-10 text-xs">
-                          <p className="text-slate-200 line-clamp-2 leading-relaxed" title={combinedLines}>
+                          <p
+                            className="text-slate-200 line-clamp-2 leading-relaxed"
+                            title={combinedLines}
+                          >
                             {combinedLines || '-'}
                           </p>
                           <p className="text-slate-400">
                             {addr.city}, {addr.state} - {addr.pincode}
                           </p>
-                          <p className="text-slate-550 text-[10px]">
-                            {addr.country}
-                          </p>
+                          <p className="text-slate-500 text-[10px]">{addr.country}</p>
                           {(addr.gstin || addr.stateCode || addr.gstType) && (
                             <div className="mt-2 pt-2 border-t border-white/10 text-[10px] text-slate-300 flex flex-wrap gap-x-3 gap-y-1">
                               {addr.gstin && (
@@ -5509,50 +6530,59 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
               {/* Inline Address Type Creation Modal */}
               {showAddAddrTypeModal && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-                  <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setShowAddAddrTypeModal(false)} />
+                  <div
+                    className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+                    onClick={() => setShowAddAddrTypeModal(false)}
+                  />
                   <div className="relative bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-md flex flex-col border border-slate-200 dark:border-slate-800 p-6 animate-in fade-in zoom-in-95 duration-200 z-50">
                     <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">
-                      <h4 className="text-sm font-bold text-slate-800 dark:text-white">Add Address Type</h4>
-                      <button 
-                        type="button" 
+                      <h4 className="text-sm font-bold text-slate-800 dark:text-white">
+                        Add Address Type
+                      </h4>
+                      <button
+                        type="button"
                         onClick={() => setShowAddAddrTypeModal(false)}
-                        className="p-1 text-slate-400 hover:text-slate-655 dark:hover:text-slate-350 rounded-lg"
+                        className="p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 rounded-lg"
                       >
                         <X size={16} />
                       </button>
                     </div>
                     <form onSubmit={handleSaveAddressType} className="space-y-4 mt-4">
                       <div className="space-y-1">
-                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Code</label>
-                        <input 
+                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                          Code
+                        </label>
+                        <input
                           type="text"
                           required
                           placeholder="e.g. WAREHOUSE"
                           value={newAddrTypeCode}
-                          onChange={e => setNewAddrTypeCode(e.target.value)}
-                          className="w-full h-10 px-3 text-sm bg-slate-50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-350 hover:border-slate-400 focus:border-blue-500 dark:border-slate-700/80 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-800 dark:text-white transition-all"
+                          onChange={(e) => setNewAddrTypeCode(e.target.value)}
+                          className="w-full h-10 px-3 text-sm bg-slate-50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 focus:border-blue-500 dark:border-slate-700/80 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-800 dark:text-white transition-all"
                         />
                       </div>
                       <div className="space-y-1">
-                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Name</label>
-                        <input 
+                        <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                          Name
+                        </label>
+                        <input
                           type="text"
                           required
                           placeholder="e.g. Warehouse Address"
                           value={newAddrTypeName}
-                          onChange={e => setNewAddrTypeName(e.target.value)}
-                          className="w-full h-10 px-3 text-sm bg-slate-50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-355 hover:border-slate-400 focus:border-blue-500 dark:border-slate-700/80 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-800 dark:text-white transition-all"
+                          onChange={(e) => setNewAddrTypeName(e.target.value)}
+                          className="w-full h-10 px-3 text-sm bg-slate-50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 focus:border-blue-500 dark:border-slate-700/80 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-800 dark:text-white transition-all"
                         />
                       </div>
                       <div className="flex justify-end gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
-                        <button 
+                        <button
                           type="button"
                           onClick={() => setShowAddAddrTypeModal(false)}
                           className="px-4 py-2 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-300"
                         >
                           Cancel
                         </button>
-                        <button 
+                        <button
                           type="submit"
                           disabled={savingAddrType}
                           className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-xs font-semibold"
@@ -5573,11 +6603,15 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
           <div className="space-y-6">
             <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800">
               <div>
-                <h3 className="text-base font-semibold text-slate-800 dark:text-white">Contacts & Representatives</h3>
-                <p className="text-xs text-slate-400">Point of contacts for billing and logistics.</p>
+                <h3 className="text-base font-semibold text-slate-800 dark:text-white">
+                  Contacts & Representatives
+                </h3>
+                <p className="text-xs text-slate-400">
+                  Point of contacts for billing and logistics.
+                </p>
               </div>
               {!showContactForm && (
-                <button 
+                <button
                   type="button"
                   onClick={() => {
                     setEditingContactId(null);
@@ -5598,7 +6632,10 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
             </div>
 
             {showContactForm ? (
-              <form onSubmit={handleSaveContact} className="p-5 border border-slate-200 dark:border-slate-800 rounded-2xl bg-slate-50/50 dark:bg-slate-900/30 space-y-4">
+              <form
+                onSubmit={handleSaveContact}
+                className="p-5 border border-slate-200 dark:border-slate-800 rounded-2xl bg-slate-50/50 dark:bg-slate-900/30 space-y-4"
+              >
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800 gap-3">
                   <h4 className="text-xs font-bold text-slate-800 dark:text-white uppercase tracking-wider">
                     {editingContactId ? 'Edit Contact Person' : 'Register New Contact'}
@@ -5611,8 +6648,8 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                     </span>
                     <div className="flex items-center gap-3 px-3 py-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
                       <label className="flex items-center gap-1.5 cursor-pointer text-xs font-semibold text-slate-700 dark:text-slate-300">
-                        <input 
-                          type="radio" 
+                        <input
+                          type="radio"
                           name="isPrimaryContact"
                           checked={isPrimaryContact === true}
                           onChange={() => setIsPrimaryContact(true)}
@@ -5621,8 +6658,8 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         Yes
                       </label>
                       <label className="flex items-center gap-1.5 cursor-pointer text-xs font-semibold text-slate-700 dark:text-slate-300">
-                        <input 
-                          type="radio" 
+                        <input
+                          type="radio"
                           name="isPrimaryContact"
                           checked={isPrimaryContact === false}
                           onChange={() => setIsPrimaryContact(false)}
@@ -5633,7 +6670,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                     </div>
                   </div>
                 </div>
-                
+
                 {/* Single line form controls for input fields */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 pt-1">
                   {/* Contact Type with Add + Button */}
@@ -5642,10 +6679,12 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                       Contact Type <span className="text-red-500">*</span>
                     </label>
                     <div className="flex gap-2">
-                      <select 
+                      <select
                         required
-                        value={contactTypeId} 
-                        onChange={e => setContactTypeId(e.target.value === '' ? '' : Number(e.target.value))}
+                        value={contactTypeId}
+                        onChange={(e) =>
+                          setContactTypeId(e.target.value === '' ? '' : Number(e.target.value))
+                        }
                         className="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                       >
                         <option value="">Select Contact Type</option>
@@ -5655,7 +6694,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                           </option>
                         ))}
                       </select>
-                      <button 
+                      <button
                         type="button"
                         onClick={() => setShowAddContactTypeModal(true)}
                         className="px-3 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-xl border border-slate-200 dark:border-slate-700 transition-all flex items-center justify-center text-xs font-semibold gap-1 shrink-0"
@@ -5671,11 +6710,11 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                     <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                       Contact Name <span className="text-red-500">*</span>
                     </label>
-                    <input 
-                      type="text" 
+                    <input
+                      type="text"
                       required
-                      value={contactName} 
-                      onChange={e => setContactName(e.target.value)}
+                      value={contactName}
+                      onChange={(e) => setContactName(e.target.value)}
                       placeholder="e.g. Yuvaraj"
                       className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                     />
@@ -5686,11 +6725,11 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                     <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                       Email ID <span className="text-red-500">*</span>
                     </label>
-                    <input 
-                      type="email" 
+                    <input
+                      type="email"
                       required
-                      value={contactEmail} 
-                      onChange={e => setContactEmail(e.target.value)}
+                      value={contactEmail}
+                      onChange={(e) => setContactEmail(e.target.value)}
                       placeholder="e.g. yuvayr@gmail.com"
                       className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                     />
@@ -5701,11 +6740,11 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                     <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                       Phone No <span className="text-red-500">*</span>
                     </label>
-                    <input 
-                      type="tel" 
+                    <input
+                      type="tel"
                       required
-                      value={contactMobile} 
-                      onChange={e => setContactMobile(e.target.value)}
+                      value={contactMobile}
+                      onChange={(e) => setContactMobile(e.target.value)}
                       placeholder="e.g. 8667757668"
                       className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                     />
@@ -5719,8 +6758,8 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                       </span>
                       <div className="flex items-center gap-3 h-10 px-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
                         <label className="flex items-center gap-1.5 cursor-pointer text-xs font-semibold text-slate-700 dark:text-slate-300">
-                          <input 
-                            type="radio" 
+                          <input
+                            type="radio"
                             name="contactStatus"
                             checked={contactStatus === 1}
                             onChange={() => setContactStatus(1)}
@@ -5729,8 +6768,8 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                           Active
                         </label>
                         <label className="flex items-center gap-1.5 cursor-pointer text-xs font-semibold text-slate-700 dark:text-slate-300">
-                          <input 
-                            type="radio" 
+                          <input
+                            type="radio"
                             name="contactStatus"
                             checked={contactStatus === 2}
                             onChange={() => setContactStatus(2)}
@@ -5758,7 +6797,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                       setIsPrimaryContact(false);
                       setContactStatus(1);
                     }}
-                    className="px-4 py-2 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-355 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl text-xs font-semibold transition-colors"
+                    className="px-4 py-2 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl text-xs font-semibold transition-colors"
                   >
                     Cancel
                   </button>
@@ -5790,40 +6829,63 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                   </div>
                 ) : (type === 'client' ? buContacts : supplierContacts).length === 0 ? (
                   <div className="col-span-2 p-8 border border-dashed border-slate-200 dark:border-slate-800 rounded-2xl text-center text-slate-400 text-xs">
-                    {type === 'client' ? 'No contact persons registered for this client.' : 'No contact persons registered for this supplier.'}
+                    {type === 'client'
+                      ? 'No contact persons registered for this client.'
+                      : 'No contact persons registered for this supplier.'}
                   </div>
                 ) : (
                   (type === 'client' ? buContacts : supplierContacts).map((contact) => {
-                    const typeName = type === 'client'
-                      ? (contactTypes.find(t => t.id === contact.contactTypeId)?.typeName || contact.contactTypeName || 'Contact')
-                      : null;
+                    const typeName =
+                      type === 'client'
+                        ? contactTypes.find((t) => t.id === contact.contactTypeId)?.typeName ||
+                          contact.contactTypeName ||
+                          'Contact'
+                        : null;
                     const cName = type === 'client' ? contact.contactName : contact.name;
                     const cEmail = contact.email;
                     const cPhone = type === 'client' ? contact.mobile : contact.phone;
 
                     return (
-                      <div key={contact.id} className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm flex items-start gap-4 relative group">
+                      <div
+                        key={contact.id}
+                        className="p-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm flex items-start gap-4 relative group"
+                      >
                         <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 font-bold text-sm flex items-center justify-center flex-shrink-0">
-                          {cName ? cName.split(' ').map((n: string) => n[0]).slice(0, 2).join('').toUpperCase() : 'C'}
+                          {cName
+                            ? cName
+                                .split(' ')
+                                .map((n: string) => n[0])
+                                .slice(0, 2)
+                                .join('')
+                                .toUpperCase()
+                            : 'C'}
                         </div>
                         <div className="space-y-1.5 flex-1 min-w-0">
                           <div className="pr-12">
                             <div className="flex items-center gap-1.5 flex-wrap">
-                              <h4 className="text-xs font-bold text-slate-800 dark:text-white truncate">{cName}</h4>
+                              <h4 className="text-xs font-bold text-slate-800 dark:text-white truncate">
+                                {cName}
+                              </h4>
                               {contact.isPrimary && (
                                 <span className="inline-flex px-1.5 py-0.5 rounded-full text-[8px] font-bold bg-amber-100 text-amber-800 dark:bg-amber-950/40 dark:text-amber-400">
                                   Primary
                                 </span>
                               )}
                               {type === 'supplier' && (
-                                <span className={`inline-flex px-1.5 py-0.5 rounded-full text-[8px] font-bold ${contact.status === 1 ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-400' : 'bg-rose-100 text-rose-800 dark:bg-rose-950/40 dark:text-rose-400'}`}>
+                                <span
+                                  className={`inline-flex px-1.5 py-0.5 rounded-full text-[8px] font-bold ${contact.status === 1 ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-400' : 'bg-rose-100 text-rose-800 dark:bg-rose-950/40 dark:text-rose-400'}`}
+                                >
                                   {contact.status === 1 ? 'Active' : 'Inactive'}
                                 </span>
                               )}
                             </div>
                             <p className="text-[10px] text-slate-400">
                               {contact.designation || 'Representative'} {typeName ? `• ` : ''}
-                              {typeName && <span className="font-semibold text-blue-600 dark:text-blue-400">{typeName}</span>}
+                              {typeName && (
+                                <span className="font-semibold text-blue-600 dark:text-blue-400">
+                                  {typeName}
+                                </span>
+                              )}
                             </p>
                           </div>
                           <div className="space-y-0.5 text-xs text-slate-500 dark:text-slate-400">
@@ -5856,7 +6918,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                               setIsPrimaryContact(!!contact.isPrimary);
                               setShowContactForm(true);
                             }}
-                            className="p-1 hover:text-blue-500 hover:bg-slate-100 dark:hover:bg-slate-850 rounded transition-colors"
+                            className="p-1 hover:text-blue-500 hover:bg-slate-100 dark:hover:bg-slate-800 rounded transition-colors"
                             title="Edit Contact"
                           >
                             <Edit2 size={13} />
@@ -5864,7 +6926,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                           <button
                             type="button"
                             onClick={() => handleDeleteContact(contact.id)}
-                            className="p-1 hover:text-red-500 hover:bg-slate-100 dark:hover:bg-slate-850 rounded transition-colors"
+                            className="p-1 hover:text-red-500 hover:bg-slate-100 dark:hover:bg-slate-800 rounded transition-colors"
                             title="Delete Contact"
                           >
                             <Trash2 size={13} />
@@ -5884,11 +6946,15 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
           <div className="space-y-5">
             <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800">
               <div>
-                <h3 className="text-base font-semibold text-slate-800 dark:text-white">Bank Accounts</h3>
-                <p className="text-xs text-slate-400">Remittance credentials and banking information.</p>
+                <h3 className="text-base font-semibold text-slate-800 dark:text-white">
+                  Bank Accounts
+                </h3>
+                <p className="text-xs text-slate-400">
+                  Remittance credentials and banking information.
+                </p>
               </div>
               {!showBankForm && (
-                <button 
+                <button
                   type="button"
                   onClick={() => {
                     setEditingBankId(null);
@@ -5910,7 +6976,10 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
             </div>
 
             {showBankForm ? (
-              <form onSubmit={handleSaveBank} className="p-5 border border-slate-200 dark:border-slate-800 rounded-2xl bg-slate-50/50 dark:bg-slate-900/30 space-y-6">
+              <form
+                onSubmit={handleSaveBank}
+                className="p-5 border border-slate-200 dark:border-slate-800 rounded-2xl bg-slate-50/50 dark:bg-slate-900/30 space-y-6"
+              >
                 <div className="space-y-4">
                   {/* Row 1: Account Holder Name *, Account Number *, Bank Name * */}
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -5919,11 +6988,11 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                       <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                         Account Holder Name <span className="text-red-500">*</span>
                       </label>
-                      <input 
-                        type="text" 
+                      <input
+                        type="text"
                         required
-                        value={accountHolderName} 
-                        onChange={e => setAccountHolderName(e.target.value)}
+                        value={accountHolderName}
+                        onChange={(e) => setAccountHolderName(e.target.value)}
                         placeholder="Enter account holder name"
                         className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                       />
@@ -5934,11 +7003,11 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                       <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                         Account Number <span className="text-red-500">*</span>
                       </label>
-                      <input 
-                        type="text" 
+                      <input
+                        type="text"
                         required
-                        value={accountNumber} 
-                        onChange={e => setAccountNumber(e.target.value)}
+                        value={accountNumber}
+                        onChange={(e) => setAccountNumber(e.target.value)}
                         placeholder="Enter bank account number"
                         className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors font-mono"
                       />
@@ -5949,11 +7018,11 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                       <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                         Bank Name <span className="text-red-500">*</span>
                       </label>
-                      <input 
-                        type="text" 
+                      <input
+                        type="text"
                         required
-                        value={bankName} 
-                        onChange={e => setBankName(e.target.value)}
+                        value={bankName}
+                        onChange={(e) => setBankName(e.target.value)}
                         placeholder="e.g. ICICI Bank"
                         className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                       />
@@ -5961,17 +7030,19 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                   </div>
 
                   {/* Row 2: Branch Name *, IFSC Code *, (Account Type for supplier), Is Primary Bank Account? * */}
-                  <div className={`grid grid-cols-1 md:grid-cols-3 ${type === 'supplier' ? 'lg:grid-cols-4' : ''} gap-4 items-end`}>
+                  <div
+                    className={`grid grid-cols-1 md:grid-cols-3 ${type === 'supplier' ? 'lg:grid-cols-4' : ''} gap-4 items-end`}
+                  >
                     {/* Branch Name */}
                     <div className="space-y-1">
                       <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                         Branch Name <span className="text-red-500">*</span>
                       </label>
-                      <input 
-                        type="text" 
+                      <input
+                        type="text"
                         required
-                        value={branchName} 
-                        onChange={e => setBranchName(e.target.value)}
+                        value={branchName}
+                        onChange={(e) => setBranchName(e.target.value)}
                         placeholder="e.g. Parrys Branch"
                         className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                       />
@@ -5982,11 +7053,11 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                       <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                         IFSC Code <span className="text-red-500">*</span>
                       </label>
-                      <input 
-                        type="text" 
+                      <input
+                        type="text"
                         required
-                        value={ifscCode} 
-                        onChange={e => setIfscCode(e.target.value.toUpperCase())}
+                        value={ifscCode}
+                        onChange={(e) => setIfscCode(e.target.value.toUpperCase())}
                         placeholder="e.g. ICIC0006020"
                         className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors font-mono"
                       />
@@ -5998,10 +7069,10 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         <label className="text-xs font-medium text-slate-500 dark:text-slate-400 block">
                           Account Type <span className="text-red-500">*</span>
                         </label>
-                        <select 
+                        <select
                           required
-                          value={accountType} 
-                          onChange={e => setAccountType(e.target.value)}
+                          value={accountType}
+                          onChange={(e) => setAccountType(e.target.value)}
                           className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                         >
                           <option value="SAVINGS">SAVINGS</option>
@@ -6012,13 +7083,13 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
 
                     {/* Is Primary Bank Account? */}
                     <div className="space-y-1">
-                      <label className="text-xs font-medium text-slate-550 dark:text-slate-400 block">
+                      <label className="text-xs font-medium text-slate-500 dark:text-slate-400 block">
                         Is Primary Bank Account? <span className="text-red-500">*</span>
                       </label>
                       <div className="flex items-center gap-6 h-10 px-3.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
                         <label className="flex items-center gap-2 cursor-pointer select-none">
-                          <input 
-                            type="radio" 
+                          <input
+                            type="radio"
                             name="isPrimaryBank"
                             checked={isPrimaryBank === true}
                             onChange={() => setIsPrimaryBank(true)}
@@ -6027,8 +7098,8 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                           <span className="text-xs text-slate-700 dark:text-slate-300">Yes</span>
                         </label>
                         <label className="flex items-center gap-2 cursor-pointer select-none">
-                          <input 
-                            type="radio" 
+                          <input
+                            type="radio"
                             name="isPrimaryBank"
                             checked={isPrimaryBank === false}
                             onChange={() => setIsPrimaryBank(false)}
@@ -6043,13 +7114,13 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                   {/* Status Radio Field (Only for supplier bank in edit mode) */}
                   {type === 'supplier' && editingBankId && (
                     <div className="space-y-1.5 pt-1">
-                      <span className="text-xs font-medium text-slate-550 dark:text-slate-400 block">
+                      <span className="text-xs font-medium text-slate-500 dark:text-slate-400 block">
                         Bank Account Status <span className="text-red-500">*</span>
                       </span>
                       <div className="flex items-center gap-6 h-10 px-3.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl max-w-xs">
                         <label className="flex items-center gap-2 cursor-pointer select-none">
-                          <input 
-                            type="radio" 
+                          <input
+                            type="radio"
                             name="bankStatus"
                             checked={bankStatus === 1}
                             onChange={() => setBankStatus(1)}
@@ -6058,14 +7129,16 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                           <span className="text-xs text-slate-700 dark:text-slate-300">Active</span>
                         </label>
                         <label className="flex items-center gap-2 cursor-pointer select-none">
-                          <input 
-                            type="radio" 
+                          <input
+                            type="radio"
                             name="bankStatus"
                             checked={bankStatus === 2}
                             onChange={() => setBankStatus(2)}
                             className="w-4 h-4 text-blue-600 border-slate-300 focus:ring-blue-500 dark:bg-slate-900 dark:border-slate-800"
                           />
-                          <span className="text-xs text-slate-700 dark:text-slate-300">Inactive</span>
+                          <span className="text-xs text-slate-700 dark:text-slate-300">
+                            Inactive
+                          </span>
                         </label>
                       </div>
                     </div>
@@ -6113,13 +7186,15 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                 {loadingBanks ? (
-                  <div className="col-span-2 flex flex-col items-center justify-center py-12 gap-2 text-slate-550">
+                  <div className="col-span-2 flex flex-col items-center justify-center py-12 gap-2 text-slate-500">
                     <RefreshCw size={24} className="animate-spin text-blue-600" />
                     <span className="text-xs">Loading bank accounts...</span>
                   </div>
                 ) : (type === 'client' ? buBanks : supplierBanks).length === 0 ? (
-                  <div className="col-span-2 p-8 text-center text-slate-400 border border-dashed border-slate-250 dark:border-slate-800 rounded-2xl">
-                    {type === 'client' ? 'No bank accounts registered for this client.' : 'No bank accounts registered for this supplier.'}
+                  <div className="col-span-2 p-8 text-center text-slate-400 border border-dashed border-slate-200 dark:border-slate-800 rounded-2xl">
+                    {type === 'client'
+                      ? 'No bank accounts registered for this client.'
+                      : 'No bank accounts registered for this supplier.'}
                   </div>
                 ) : (
                   (type === 'client' ? buBanks : supplierBanks).map((bank) => {
@@ -6131,7 +7206,10 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                     const bType = type === 'supplier' ? bank.accountType : null;
 
                     return (
-                      <div key={bank.id} className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-gradient-to-br from-slate-900 to-slate-950 dark:from-slate-900/40 dark:to-slate-950/60 shadow-lg text-white relative overflow-hidden flex flex-col justify-between min-h-[140px] group">
+                      <div
+                        key={bank.id}
+                        className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-gradient-to-br from-slate-900 to-slate-950 dark:from-slate-900/40 dark:to-slate-950/60 shadow-lg text-white relative overflow-hidden flex flex-col justify-between min-h-[140px] group"
+                      >
                         <div className="absolute right-0 top-0 w-32 h-32 bg-blue-500/10 rounded-full blur-3xl group-hover:bg-blue-500/20 transition-colors duration-300" />
                         <div className="flex justify-between items-start z-10">
                           <div>
@@ -6141,11 +7219,15 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                             </p>
                           </div>
                           <div className="flex flex-col gap-1 items-end">
-                            <span className={`px-2 py-0.5 rounded-full text-[9px] font-bold border ${bank.isPrimary ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/20' : 'bg-slate-500/20 text-slate-400 border-slate-500/20'}`}>
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[9px] font-bold border ${bank.isPrimary ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/20' : 'bg-slate-500/20 text-slate-400 border-slate-500/20'}`}
+                            >
                               {bank.isPrimary ? 'Primary' : 'Secondary'}
                             </span>
                             {type === 'supplier' && (
-                              <span className={`px-1.5 py-0.5 rounded-full text-[8px] font-bold border ${bank.status === 1 ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/20' : 'bg-rose-500/20 text-rose-400 border-rose-500/20'}`}>
+                              <span
+                                className={`px-1.5 py-0.5 rounded-full text-[8px] font-bold border ${bank.status === 1 ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/20' : 'bg-rose-500/20 text-rose-400 border-rose-500/20'}`}
+                              >
                                 {bank.status === 1 ? 'Active' : 'Inactive'}
                               </span>
                             )}
@@ -6157,11 +7239,15 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                           <div className="flex justify-between text-[10px] text-slate-400">
                             <div>
                               <span>IFSC CODE</span>
-                              <p className="font-semibold text-white tracking-wider font-mono">{bIfsc}</p>
+                              <p className="font-semibold text-white tracking-wider font-mono">
+                                {bIfsc}
+                              </p>
                             </div>
                             <div className="text-right">
                               <span>HOLDER NAME</span>
-                              <p className="font-semibold text-white truncate max-w-[120px]">{bHolder}</p>
+                              <p className="font-semibold text-white truncate max-w-[120px]">
+                                {bHolder}
+                              </p>
                             </div>
                           </div>
                         </div>
@@ -6202,11 +7288,15 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
             <div className="space-y-5">
               <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800">
                 <div>
-                  <h3 className="text-base font-semibold text-slate-800 dark:text-white">Uploaded Documents</h3>
-                  <p className="text-xs text-slate-400">Agreements, tax registrations, certificates and compliance files.</p>
+                  <h3 className="text-base font-semibold text-slate-800 dark:text-white">
+                    Uploaded Documents
+                  </h3>
+                  <p className="text-xs text-slate-400">
+                    Agreements, tax registrations, certificates and compliance files.
+                  </p>
                 </div>
                 {!showSupplierDocForm && (
-                  <button 
+                  <button
                     type="button"
                     onClick={() => {
                       setEditingSupplierDocId(null);
@@ -6226,10 +7316,15 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
               </div>
 
               {showSupplierDocForm ? (
-                <form onSubmit={handleSaveSupplierDocument} className="p-5 border border-slate-200 dark:border-slate-800 rounded-2xl bg-slate-50/50 dark:bg-slate-900/30 space-y-6 animate-in fade-in slide-in-from-top-4 duration-200">
+                <form
+                  onSubmit={handleSaveSupplierDocument}
+                  className="p-5 border border-slate-200 dark:border-slate-800 rounded-2xl bg-slate-50/50 dark:bg-slate-900/30 space-y-6 animate-in fade-in slide-in-from-top-4 duration-200"
+                >
                   <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
                     <h4 className="text-xs font-bold text-slate-800 dark:text-white uppercase tracking-wider">
-                      {editingSupplierDocId ? 'Edit Supplier Document' : 'Register Supplier Document'}
+                      {editingSupplierDocId
+                        ? 'Edit Supplier Document'
+                        : 'Register Supplier Document'}
                     </h4>
                   </div>
 
@@ -6238,11 +7333,11 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                       <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                         Document Type <span className="text-red-500">*</span>
                       </label>
-                      <input 
-                        type="text" 
+                      <input
+                        type="text"
                         required
-                        value={supDocType} 
-                        onChange={e => setSupDocType(e.target.value)}
+                        value={supDocType}
+                        onChange={(e) => setSupDocType(e.target.value)}
                         placeholder="e.g. PAN, GST, AADHAR, LICENCE"
                         className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                       />
@@ -6252,23 +7347,23 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                       <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                         Document Number <span className="text-red-500">*</span>
                       </label>
-                      <input 
-                        type="text" 
+                      <input
+                        type="text"
                         required
-                        value={supDocNumber} 
-                        onChange={e => setSupDocNumber(e.target.value)}
+                        value={supDocNumber}
+                        onChange={(e) => setSupDocNumber(e.target.value)}
                         placeholder="e.g. ASDIOIO112"
                         className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                       />
                     </div>
 
                     <div className="space-y-2 md:col-span-2">
-                      <label className="text-xs font-medium text-slate-555 dark:text-slate-400">
+                      <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                         Remarks
                       </label>
                       <textarea
                         value={supDocRemarks}
-                        onChange={e => setSupDocRemarks(e.target.value)}
+                        onChange={(e) => setSupDocRemarks(e.target.value)}
                         placeholder="Enter any reference notes or remarks"
                         rows={2}
                         className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors resize-none"
@@ -6282,36 +7377,40 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         </span>
                         <div className="flex items-center gap-6">
                           <label className="flex items-center gap-2 cursor-pointer select-none">
-                            <input 
-                              type="radio" 
+                            <input
+                              type="radio"
                               name="supDocStatus"
                               checked={supDocStatus === 1}
                               onChange={() => setSupDocStatus(1)}
                               className="w-4 h-4 text-blue-600 border-slate-300 focus:ring-blue-500 dark:bg-slate-900 dark:border-slate-800"
                             />
-                            <span className="text-xs text-slate-700 dark:text-slate-300 font-semibold">Active</span>
+                            <span className="text-xs text-slate-700 dark:text-slate-300 font-semibold">
+                              Active
+                            </span>
                           </label>
                           <label className="flex items-center gap-2 cursor-pointer select-none">
-                            <input 
-                              type="radio" 
+                            <input
+                              type="radio"
                               name="supDocStatus"
                               checked={supDocStatus === 2 || supDocStatus === 0}
                               onChange={() => setSupDocStatus(2)}
                               className="w-4 h-4 text-blue-600 border-slate-300 focus:ring-blue-500 dark:bg-slate-900 dark:border-slate-800"
                             />
-                            <span className="text-xs text-slate-700 dark:text-slate-300 font-semibold">Inactive</span>
+                            <span className="text-xs text-slate-700 dark:text-slate-300 font-semibold">
+                              Inactive
+                            </span>
                           </label>
                         </div>
                       </div>
                     )}
 
                     <div className="space-y-2 md:col-span-2">
-                      <label className="text-xs font-medium text-slate-550 dark:text-slate-400">
+                      <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                         Upload File <span className="text-red-500">*</span>
                       </label>
                       <div className="flex flex-col items-center justify-center border-2 border-dashed border-slate-200 dark:border-slate-800 rounded-2xl p-6 bg-white dark:bg-slate-900/40 hover:bg-slate-50 dark:hover:bg-slate-900/60 transition-colors relative group min-h-[140px]">
-                        <input 
-                          type="file" 
+                        <input
+                          type="file"
                           required={!uploadedFileInfo}
                           onChange={handleFileChangeAndUpload}
                           className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
@@ -6320,21 +7419,32 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                           {uploadingFile ? (
                             <>
                               <RefreshCw size={24} className="animate-spin text-blue-600 mx-auto" />
-                              <p className="text-xs font-medium text-slate-505 dark:text-slate-400">Uploading file to secure vault...</p>
+                              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                                Uploading file to secure vault...
+                              </p>
                             </>
                           ) : uploadedFileInfo ? (
                             <>
                               <CheckCircle2 size={24} className="text-emerald-500 mx-auto" />
-                              <p className="text-xs font-medium text-emerald-600 dark:text-emerald-450">File uploaded: {uploadedFileInfo.originalName}</p>
-                              <p className="text-[10px] text-slate-400">{formatFileSize(uploadedFileInfo.size)}</p>
+                              <p className="text-xs font-medium text-emerald-600 dark:text-emerald-450">
+                                File uploaded: {uploadedFileInfo.originalName}
+                              </p>
+                              <p className="text-[10px] text-slate-400">
+                                {formatFileSize(uploadedFileInfo.size)}
+                              </p>
                             </>
                           ) : (
                             <>
-                              <Upload size={24} className="text-slate-400 mx-auto group-hover:text-blue-500 transition-colors" />
+                              <Upload
+                                size={24}
+                                className="text-slate-400 mx-auto group-hover:text-blue-500 transition-colors"
+                              />
                               <p className="text-xs font-medium text-slate-600 dark:text-slate-400">
                                 Click or drag file here to upload
                               </p>
-                              <p className="text-[10px] text-slate-400">PDF, PNG, JPG, or DOCX (max. 10MB)</p>
+                              <p className="text-[10px] text-slate-400">
+                                PDF, PNG, JPG, or DOCX (max. 10MB)
+                              </p>
                             </>
                           )}
                         </div>
@@ -6394,10 +7504,10 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                           <th className="p-3.5 pr-5 text-right">Actions</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800/50 text-xs text-slate-650 dark:text-slate-350">
+                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800/50 text-xs text-slate-600 dark:text-slate-300">
                         {loadingSupplierDocs ? (
                           <tr>
-                            <td colSpan={8} className="p-8 text-center text-slate-450">
+                            <td colSpan={8} className="p-8 text-center text-slate-400">
                               <div className="flex items-center justify-center gap-2">
                                 <RefreshCw size={14} className="animate-spin text-blue-600" />
                                 <span>Loading documents...</span>
@@ -6413,16 +7523,21 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         ) : (
                           supplierDocuments.map((doc) => {
                             return (
-                              <tr key={doc.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-900/30">
-                                <td className="p-3.5 pl-5 font-semibold text-slate-850 dark:text-slate-200 flex items-center gap-2">
+                              <tr
+                                key={doc.id}
+                                className="hover:bg-slate-50/50 dark:hover:bg-slate-900/30"
+                              >
+                                <td className="p-3.5 pl-5 font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-2">
                                   <FileText size={14} className="text-red-500" />
                                   <span className="truncate max-w-[200px]" title={doc.originalName}>
                                     {doc.originalName}
                                   </span>
                                 </td>
-                                <td className="p-3.5 font-mono text-[11px]">{doc.documentNumber}</td>
+                                <td className="p-3.5 font-mono text-[11px]">
+                                  {doc.documentNumber}
+                                </td>
                                 <td className="p-3.5">
-                                  <span className="px-1.5 py-0.5 rounded bg-slate-105 dark:bg-slate-800 font-medium text-[10px] uppercase">
+                                  <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-medium text-[10px] uppercase">
                                     {doc.documentType}
                                   </span>
                                 </td>
@@ -6430,31 +7545,41 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                                   {doc.remarks || '-'}
                                 </td>
                                 <td className="p-3.5">{formatFileSize(doc.fileSize)}</td>
-                                <td className="p-3.5">{doc.createdAt ? new Date(doc.createdAt).toLocaleDateString() : 'N/A'}</td>
                                 <td className="p-3.5">
-                                  <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                    doc.status === 1 ? 'bg-emerald-50 dark:bg-emerald-950/20 text-emerald-600' : 'bg-slate-50 dark:bg-slate-950/20 text-slate-500'
-                                  }`}>
+                                  {doc.createdAt
+                                    ? new Date(doc.createdAt).toLocaleDateString()
+                                    : 'N/A'}
+                                </td>
+                                <td className="p-3.5">
+                                  <span
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                      doc.status === 1
+                                        ? 'bg-emerald-50 dark:bg-emerald-950/20 text-emerald-600'
+                                        : 'bg-slate-50 dark:bg-slate-950/20 text-slate-500'
+                                    }`}
+                                  >
                                     <CheckCircle2 size={10} />
                                     {doc.status === 1 ? 'Active' : 'Inactive'}
                                   </span>
                                 </td>
                                 <td className="p-3.5 pr-5 text-right space-x-1.5">
-                                  <button 
+                                  <button
                                     onClick={() => handleEditSupplierDocClick(doc)}
                                     className="p-1 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 hover:text-slate-700 dark:hover:text-white rounded transition-colors"
                                     title="Edit Document"
                                   >
                                     <Edit2 size={13} />
                                   </button>
-                                  <button 
-                                    onClick={() => handleDownloadSupplierDocument(doc.filePath, doc.originalName)}
+                                  <button
+                                    onClick={() =>
+                                      handleDownloadSupplierDocument(doc.filePath, doc.originalName)
+                                    }
                                     className="p-1 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 hover:text-slate-700 dark:hover:text-white rounded transition-colors"
                                     title="Download Document"
                                   >
                                     <Download size={13} />
                                   </button>
-                                  <button 
+                                  <button
                                     onClick={() => handleDeleteSupplierDocument(doc.id)}
                                     className="p-1 hover:bg-slate-100 dark:hover:bg-slate-800 text-red-500 rounded transition-colors"
                                     title="Delete Document"
@@ -6479,11 +7604,15 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
           <div className="space-y-5">
             <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800">
               <div>
-                <h3 className="text-base font-semibold text-slate-800 dark:text-white">Uploaded Documents</h3>
-                <p className="text-xs text-slate-400">Compliance documentation, licenses, and contracts.</p>
+                <h3 className="text-base font-semibold text-slate-800 dark:text-white">
+                  Uploaded Documents
+                </h3>
+                <p className="text-xs text-slate-400">
+                  Compliance documentation, licenses, and contracts.
+                </p>
               </div>
               {!showDocumentForm && (
-                <button 
+                <button
                   type="button"
                   onClick={() => {
                     setDocTypeId('');
@@ -6500,7 +7629,10 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
             </div>
 
             {showDocumentForm ? (
-              <form onSubmit={handleSaveDocument} className="p-5 border border-slate-200 dark:border-slate-800 rounded-2xl bg-slate-50/50 dark:bg-slate-900/30 space-y-6 animate-in fade-in slide-in-from-top-4 duration-200">
+              <form
+                onSubmit={handleSaveDocument}
+                className="p-5 border border-slate-200 dark:border-slate-800 rounded-2xl bg-slate-50/50 dark:bg-slate-900/30 space-y-6 animate-in fade-in slide-in-from-top-4 duration-200"
+              >
                 <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
                   <h4 className="text-xs font-bold text-slate-800 dark:text-white uppercase tracking-wider">
                     Register New Document
@@ -6513,10 +7645,12 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                       Document Type <span className="text-red-500">*</span>
                     </label>
                     <div className="flex gap-2">
-                      <select 
+                      <select
                         required
-                        value={docTypeId} 
-                        onChange={e => setDocTypeId(e.target.value === '' ? '' : Number(e.target.value))}
+                        value={docTypeId}
+                        onChange={(e) =>
+                          setDocTypeId(e.target.value === '' ? '' : Number(e.target.value))
+                        }
                         className="flex-1 px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                       >
                         <option value="">Select Document Type</option>
@@ -6526,7 +7660,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                           </option>
                         ))}
                       </select>
-                      <button 
+                      <button
                         type="button"
                         onClick={() => {
                           setEditingDocumentTypeId(null);
@@ -6547,23 +7681,23 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                     <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                       Document Number / Reference <span className="text-red-500">*</span>
                     </label>
-                    <input 
-                      type="text" 
+                    <input
+                      type="text"
                       required
-                      value={docNumber} 
-                      onChange={e => setDocNumber(e.target.value)}
+                      value={docNumber}
+                      onChange={(e) => setDocNumber(e.target.value)}
                       placeholder="e.g. DOC001"
                       className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                     />
                   </div>
 
                   <div className="space-y-2 md:col-span-2">
-                    <label className="text-xs font-medium text-slate-550 dark:text-slate-400">
+                    <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                       Upload File <span className="text-red-500">*</span>
                     </label>
                     <div className="flex flex-col items-center justify-center border-2 border-dashed border-slate-200 dark:border-slate-800 rounded-2xl p-6 bg-white dark:bg-slate-900/40 hover:bg-slate-50 dark:hover:bg-slate-900/60 transition-colors relative group min-h-[140px]">
-                      <input 
-                        type="file" 
+                      <input
+                        type="file"
                         required={!uploadedFileInfo}
                         onChange={handleFileChangeAndUpload}
                         className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
@@ -6572,21 +7706,32 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         {uploadingFile ? (
                           <>
                             <RefreshCw size={24} className="animate-spin text-blue-600 mx-auto" />
-                            <p className="text-xs font-medium text-slate-505 dark:text-slate-400">Uploading file to secure vault...</p>
+                            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                              Uploading file to secure vault...
+                            </p>
                           </>
                         ) : uploadedFileInfo ? (
                           <>
                             <CheckCircle2 size={24} className="text-emerald-500 mx-auto" />
-                            <p className="text-xs font-medium text-emerald-600 dark:text-emerald-450">File uploaded: {uploadedFileInfo.originalName}</p>
-                            <p className="text-[10px] text-slate-400">{formatFileSize(uploadedFileInfo.size)}</p>
+                            <p className="text-xs font-medium text-emerald-600 dark:text-emerald-450">
+                              File uploaded: {uploadedFileInfo.originalName}
+                            </p>
+                            <p className="text-[10px] text-slate-400">
+                              {formatFileSize(uploadedFileInfo.size)}
+                            </p>
                           </>
                         ) : (
                           <>
-                            <Upload size={24} className="text-slate-400 mx-auto group-hover:text-blue-500 transition-colors" />
+                            <Upload
+                              size={24}
+                              className="text-slate-400 mx-auto group-hover:text-blue-500 transition-colors"
+                            />
                             <p className="text-xs font-medium text-slate-600 dark:text-slate-400">
                               Click or drag file here to upload
                             </p>
-                            <p className="text-[10px] text-slate-400">PDF, PNG, JPG, or DOCX (max. 10MB)</p>
+                            <p className="text-[10px] text-slate-400">
+                              PDF, PNG, JPG, or DOCX (max. 10MB)
+                            </p>
                           </>
                         )}
                       </div>
@@ -6642,10 +7787,10 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         <th className="p-3.5 pr-5 text-right">Actions</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800/50 text-xs text-slate-600 dark:text-slate-350">
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800/50 text-xs text-slate-600 dark:text-slate-300">
                       {loadingDocuments ? (
                         <tr>
-                          <td colSpan={7} className="p-8 text-center text-slate-450">
+                          <td colSpan={7} className="p-8 text-center text-slate-400">
                             <div className="flex items-center justify-center gap-2">
                               <RefreshCw size={14} className="animate-spin text-blue-600" />
                               <span>Loading documents...</span>
@@ -6660,10 +7805,16 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         </tr>
                       ) : (
                         clientDocuments.map((doc) => {
-                          const typeName = documentTypes.find(t => t.id === doc.documentTypeId)?.typeName || doc.documentTypeName || 'Document';
+                          const typeName =
+                            documentTypes.find((t) => t.id === doc.documentTypeId)?.typeName ||
+                            doc.documentTypeName ||
+                            'Document';
                           return (
-                            <tr key={doc.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-900/30">
-                              <td className="p-3.5 pl-5 font-semibold text-slate-850 dark:text-slate-200 flex items-center gap-2">
+                            <tr
+                              key={doc.id}
+                              className="hover:bg-slate-50/50 dark:hover:bg-slate-900/30"
+                            >
+                              <td className="p-3.5 pl-5 font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-2">
                                 <FileText size={14} className="text-red-500" />
                                 <span className="truncate max-w-[200px]" title={doc.originalName}>
                                   {doc.originalName}
@@ -6676,26 +7827,36 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                                 </span>
                               </td>
                               <td className="p-3.5">{formatFileSize(doc.fileSize)}</td>
-                              <td className="p-3.5">{doc.createdAt ? new Date(doc.createdAt).toLocaleDateString() : 'N/A'}</td>
                               <td className="p-3.5">
-                                <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                  doc.status === 1 ? 'bg-emerald-50 dark:bg-emerald-950/20 text-emerald-600' : 'bg-slate-50 dark:bg-slate-950/20 text-slate-500'
-                                }`}>
+                                {doc.createdAt
+                                  ? new Date(doc.createdAt).toLocaleDateString()
+                                  : 'N/A'}
+                              </td>
+                              <td className="p-3.5">
+                                <span
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                    doc.status === 1
+                                      ? 'bg-emerald-50 dark:bg-emerald-950/20 text-emerald-600'
+                                      : 'bg-slate-50 dark:bg-slate-950/20 text-slate-500'
+                                  }`}
+                                >
                                   <CheckCircle2 size={10} />
                                   {doc.status === 1 ? 'Active' : 'Inactive'}
                                 </span>
                               </td>
                               <td className="p-3.5 pr-5 text-right space-x-1.5">
-                                <button 
-                                  onClick={() => handleDownloadDocument(doc.documentUrl, doc.originalName)}
+                                <button
+                                  onClick={() =>
+                                    handleDownloadDocument(doc.documentUrl, doc.originalName)
+                                  }
                                   className="p-1 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 hover:text-slate-700 dark:hover:text-white rounded transition-colors"
                                   title="Download file"
                                 >
                                   <Download size={13} />
                                 </button>
-                                <button 
+                                <button
                                   onClick={() => handleDeleteDocument(doc.id)}
-                                  className="p-1 hover:bg-slate-100 dark:hover:bg-slate-850 text-red-500 rounded transition-colors"
+                                  className="p-1 hover:bg-slate-100 dark:hover:bg-slate-800 text-red-500 rounded transition-colors"
                                   title="Delete document"
                                 >
                                   <Trash2 size={13} />
@@ -6718,11 +7879,15 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
           <div className="space-y-5">
             <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800">
               <div>
-                <h3 className="text-base font-semibold text-slate-800 dark:text-white">Tags Configuration</h3>
-                <p className="text-xs text-slate-400">Configure global classification tags to organize and categorize clients/suppliers.</p>
+                <h3 className="text-base font-semibold text-slate-800 dark:text-white">
+                  Tags Configuration
+                </h3>
+                <p className="text-xs text-slate-400">
+                  Configure global classification tags to organize and categorize clients/suppliers.
+                </p>
               </div>
               {!showTagForm && (
-                <button 
+                <button
                   type="button"
                   onClick={() => {
                     setEditingTagId(null);
@@ -6738,16 +7903,19 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
             </div>
 
             {showTagForm ? (
-              <form onSubmit={handleSaveTag} className="p-5 border border-slate-200 dark:border-slate-800 rounded-2xl bg-slate-50/50 dark:bg-slate-900/30 space-y-6">
+              <form
+                onSubmit={handleSaveTag}
+                className="p-5 border border-slate-200 dark:border-slate-800 rounded-2xl bg-slate-50/50 dark:bg-slate-900/30 space-y-6"
+              >
                 <div className="space-y-1">
                   <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                     Tag Name <span className="text-red-500">*</span>
                   </label>
-                  <input 
-                    type="text" 
+                  <input
+                    type="text"
                     required
-                    value={tagName} 
-                    onChange={e => setTagName(e.target.value)}
+                    value={tagName}
+                    onChange={(e) => setTagName(e.target.value)}
                     placeholder="e.g. VIP Customer"
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                   />
@@ -6760,24 +7928,28 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                     </span>
                     <div className="flex items-center gap-6">
                       <label className="flex items-center gap-2 cursor-pointer select-none">
-                        <input 
-                          type="radio" 
+                        <input
+                          type="radio"
                           name="tagStatus"
                           checked={tagStatus === 1}
                           onChange={() => setTagStatus(1)}
                           className="w-4 h-4 text-blue-600 border-slate-300 focus:ring-blue-500 dark:bg-slate-900 dark:border-slate-800"
                         />
-                        <span className="text-xs text-slate-700 dark:text-slate-300 font-semibold">Active</span>
+                        <span className="text-xs text-slate-700 dark:text-slate-300 font-semibold">
+                          Active
+                        </span>
                       </label>
                       <label className="flex items-center gap-2 cursor-pointer select-none">
-                        <input 
-                          type="radio" 
+                        <input
+                          type="radio"
                           name="tagStatus"
                           checked={tagStatus === 2}
                           onChange={() => setTagStatus(2)}
                           className="w-4 h-4 text-blue-600 border-slate-300 focus:ring-blue-500 dark:bg-slate-900 dark:border-slate-800"
                         />
-                        <span className="text-xs text-slate-700 dark:text-slate-300 font-semibold">Inactive</span>
+                        <span className="text-xs text-slate-700 dark:text-slate-300 font-semibold">
+                          Inactive
+                        </span>
                       </label>
                     </div>
                   </div>
@@ -6816,14 +7988,14 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                 </div>
               </form>
             ) : (
-              <div className="bg-white dark:bg-slate-955 border border-slate-200 dark:border-slate-800 rounded-2xl p-6">
+              <div className="bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-2xl p-6">
                 {loadingTags ? (
-                  <div className="flex flex-col items-center justify-center py-12 gap-2 text-slate-550">
+                  <div className="flex flex-col items-center justify-center py-12 gap-2 text-slate-500">
                     <RefreshCw size={24} className="animate-spin text-blue-600" />
                     <span className="text-xs">Loading tags...</span>
                   </div>
                 ) : globalTags.length === 0 ? (
-                  <div className="p-8 text-center text-slate-400 border border-dashed border-slate-250 dark:border-slate-800 rounded-2xl">
+                  <div className="p-8 text-center text-slate-400 border border-dashed border-slate-200 dark:border-slate-800 rounded-2xl">
                     No classification tags found. Create one to get started!
                   </div>
                 ) : (
@@ -6832,11 +8004,11 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                       const name = type === 'client' ? tag.tagName : tag.name;
                       const isActive = type === 'client' || tag.status === 1;
                       return (
-                        <div 
-                          key={tag.id} 
+                        <div
+                          key={tag.id}
                           className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full border transition-all duration-150 group text-xs ${
-                            isActive 
-                              ? 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-750 dark:text-slate-200 hover:border-blue-500/50 hover:bg-blue-50/20' 
+                            isActive
+                              ? 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:border-blue-500/50 hover:bg-blue-50/20'
                               : 'bg-red-50/40 dark:bg-red-950/10 border-red-200/50 dark:border-red-900/50 text-red-650 dark:text-red-400 hover:border-red-500/50'
                           }`}
                         >
@@ -6881,11 +8053,15 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
           <div className="space-y-5">
             <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800">
               <div>
-                <h3 className="text-base font-semibold text-slate-800 dark:text-white">Email Configuration</h3>
-                <p className="text-xs text-slate-400">Configure notification recipients (TO & CC lists) for orders and dispatches.</p>
+                <h3 className="text-base font-semibold text-slate-800 dark:text-white">
+                  Email Configuration
+                </h3>
+                <p className="text-xs text-slate-400">
+                  Configure notification recipients (TO & CC lists) for orders and dispatches.
+                </p>
               </div>
               {!showEmailForm && (
-                <button 
+                <button
                   type="button"
                   onClick={() => {
                     setEditingEmailId(null);
@@ -6902,7 +8078,10 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
             </div>
 
             {showEmailForm ? (
-              <form onSubmit={handleSaveSupplierEmail} className="p-5 border border-slate-200 dark:border-slate-800 rounded-2xl bg-slate-50/50 dark:bg-slate-900/30 space-y-6 animate-in fade-in slide-in-from-top-4 duration-200">
+              <form
+                onSubmit={handleSaveSupplierEmail}
+                className="p-5 border border-slate-200 dark:border-slate-800 rounded-2xl bg-slate-50/50 dark:bg-slate-900/30 space-y-6 animate-in fade-in slide-in-from-top-4 duration-200"
+              >
                 <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800">
                   <h4 className="text-xs font-bold text-slate-800 dark:text-white uppercase tracking-wider">
                     {editingEmailId ? 'Edit Email Configuration' : 'Add Email Configuration'}
@@ -6914,10 +8093,10 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                     <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                       Recipients Type <span className="text-red-500">*</span>
                     </label>
-                    <select 
+                    <select
                       required
-                      value={emailType} 
-                      onChange={e => setEmailType(e.target.value)}
+                      value={emailType}
+                      onChange={(e) => setEmailType(e.target.value)}
                       className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                     >
                       <option value="TO">TO (Direct Recipient)</option>
@@ -6929,17 +8108,21 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                     <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                       Email Address(es) <span className="text-red-500">*</span>
                     </label>
-                    <input 
-                      type="text" 
+                    <input
+                      type="text"
                       required
-                      value={emailAddress} 
-                      onChange={e => setEmailAddress(e.target.value)}
-                      placeholder={emailType === 'TO' ? 'e.g. direct@domain.com' : 'e.g. first@domain.com,second@domain.com'}
+                      value={emailAddress}
+                      onChange={(e) => setEmailAddress(e.target.value)}
+                      placeholder={
+                        emailType === 'TO'
+                          ? 'e.g. direct@domain.com'
+                          : 'e.g. first@domain.com,second@domain.com'
+                      }
                       className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                     />
                     <p className="text-[10px] text-slate-400 mt-1">
-                      {emailType === 'TO' 
-                        ? 'For TO type, specify exactly one email address.' 
+                      {emailType === 'TO'
+                        ? 'For TO type, specify exactly one email address.'
                         : 'For CC type, you can enter multiple emails separated by commas.'}
                     </p>
                   </div>
@@ -6951,24 +8134,28 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                       </span>
                       <div className="flex items-center gap-6">
                         <label className="flex items-center gap-2 cursor-pointer select-none">
-                          <input 
-                            type="radio" 
+                          <input
+                            type="radio"
                             name="emailStatus"
                             checked={emailStatus === 1}
                             onChange={() => setEmailStatus(1)}
                             className="w-4 h-4 text-blue-600 border-slate-300 focus:ring-blue-500 dark:bg-slate-900 dark:border-slate-800"
                           />
-                          <span className="text-xs text-slate-700 dark:text-slate-350 font-semibold">Active</span>
+                          <span className="text-xs text-slate-700 dark:text-slate-300 font-semibold">
+                            Active
+                          </span>
                         </label>
                         <label className="flex items-center gap-2 cursor-pointer select-none">
-                          <input 
-                            type="radio" 
+                          <input
+                            type="radio"
                             name="emailStatus"
                             checked={emailStatus === 2}
                             onChange={() => setEmailStatus(2)}
                             className="w-4 h-4 text-blue-600 border-slate-300 focus:ring-blue-500 dark:bg-slate-900 dark:border-slate-800"
                           />
-                          <span className="text-xs text-slate-700 dark:text-slate-300 font-semibold">Inactive</span>
+                          <span className="text-xs text-slate-700 dark:text-slate-300 font-semibold">
+                            Inactive
+                          </span>
                         </label>
                       </div>
                     </div>
@@ -7020,10 +8207,10 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         <th className="p-3.5 pr-5 text-right">Actions</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800/50 text-xs text-slate-650 dark:text-slate-350">
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800/50 text-xs text-slate-600 dark:text-slate-300">
                       {loadingEmails ? (
                         <tr>
-                          <td colSpan={4} className="p-8 text-center text-slate-450">
+                          <td colSpan={4} className="p-8 text-center text-slate-400">
                             <div className="flex items-center justify-center gap-2">
                               <RefreshCw size={14} className="animate-spin text-blue-600" />
                               <span>Loading email list...</span>
@@ -7038,47 +8225,56 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         </tr>
                       ) : (
                         supplierEmails.map((emailObj) => (
-                          <tr key={emailObj.id} className="hover:bg-slate-50/50 dark:hover:bg-slate-900/30">
-                            <td className="p-3.5 pl-5 font-semibold text-slate-850 dark:text-slate-200">
+                          <tr
+                            key={emailObj.id}
+                            className="hover:bg-slate-50/50 dark:hover:bg-slate-900/30"
+                          >
+                            <td className="p-3.5 pl-5 font-semibold text-slate-800 dark:text-slate-200">
                               <div className="flex flex-wrap gap-1.5 items-center">
-                                {emailObj.email.split(',').map((emailStr: string, index: number) => (
-                                  <span 
-                                    key={index}
-                                    className="px-2 py-0.5 bg-slate-105 dark:bg-slate-800 border border-slate-200 dark:border-slate-700/60 rounded-md font-mono text-[11px] text-slate-700 dark:text-slate-300"
-                                  >
-                                    {emailStr.trim()}
-                                  </span>
-                                ))}
+                                {emailObj.email
+                                  .split(',')
+                                  .map((emailStr: string, index: number) => (
+                                    <span
+                                      key={index}
+                                      className="px-2 py-0.5 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700/60 rounded-md font-mono text-[11px] text-slate-700 dark:text-slate-300"
+                                    >
+                                      {emailStr.trim()}
+                                    </span>
+                                  ))}
                               </div>
                             </td>
                             <td className="p-3.5">
-                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                emailObj.type === 'TO' 
-                                  ? 'bg-blue-50 dark:bg-blue-950/20 text-blue-600 border border-blue-100 dark:border-blue-900/30' 
-                                  : 'bg-amber-50 dark:bg-amber-950/20 text-amber-600 border border-amber-100 dark:border-amber-900/30'
-                              }`}>
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                  emailObj.type === 'TO'
+                                    ? 'bg-blue-50 dark:bg-blue-950/20 text-blue-600 border border-blue-100 dark:border-blue-900/30'
+                                    : 'bg-amber-50 dark:bg-amber-950/20 text-amber-600 border border-amber-100 dark:border-amber-900/30'
+                                }`}
+                              >
                                 {emailObj.type}
                               </span>
                             </td>
                             <td className="p-3.5">
-                              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                emailObj.status === 1 
-                                  ? 'bg-emerald-50 dark:bg-emerald-950/20 text-emerald-600' 
-                                  : 'bg-rose-50 dark:bg-rose-950/20 text-rose-600'
-                              }`}>
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                  emailObj.status === 1
+                                    ? 'bg-emerald-50 dark:bg-emerald-950/20 text-emerald-600'
+                                    : 'bg-rose-50 dark:bg-rose-950/20 text-rose-600'
+                                }`}
+                              >
                                 <CheckCircle2 size={10} />
                                 {emailObj.status === 1 ? 'Active' : 'Inactive'}
                               </span>
                             </td>
                             <td className="p-3.5 pr-5 text-right space-x-1.5">
-                              <button 
+                              <button
                                 onClick={() => handleEditEmailClick(emailObj)}
                                 className="p-1 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 hover:text-slate-700 dark:hover:text-white rounded transition-colors"
                                 title="Edit Configuration"
                               >
                                 <Edit2 size={13} />
                               </button>
-                              <button 
+                              <button
                                 onClick={() => handleDeleteSupplierEmail(emailObj.id)}
                                 className="p-1 hover:bg-slate-100 dark:hover:bg-slate-800 text-red-500 rounded transition-colors"
                                 title="Delete Configuration"
@@ -7096,8 +8292,6 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
             )}
           </div>
         );
-
-
 
       default:
         return <div>Section not found.</div>;
@@ -7121,8 +8315,8 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
           deleteType === 'selected-suppliers' || deleteType === 'selected-clients'
             ? 'Delete Selected Records'
             : deleteType === 'supplier'
-            ? 'Delete Supplier'
-            : 'Delete Client'
+              ? 'Delete Supplier'
+              : 'Delete Client'
         }
         size="sm"
         footer={
@@ -7133,7 +8327,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                 setDeleteType(null);
                 setIdToDelete(null);
               }}
-              className="px-4 py-2 border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-850 text-xs font-bold rounded-xl text-slate-650 dark:text-slate-355 transition-all"
+              className="px-4 py-2 border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold rounded-xl text-slate-600 dark:text-slate-300 transition-all"
             >
               Cancel
             </button>
@@ -7151,24 +8345,32 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
             <AlertCircle size={18} />
           </div>
           <div>
-            <p className="text-xs text-slate-850 dark:text-slate-200 font-semibold">
+            <p className="text-xs text-slate-800 dark:text-slate-200 font-semibold">
               {deleteType === 'supplier'
                 ? 'Are you sure you want to delete this supplier?'
                 : deleteType === 'client'
-                ? 'Are you sure you want to delete this client?'
-                : deleteType === 'selected-suppliers'
-                ? `Are you sure you want to delete the selected ${selectedSupplierIds.length} suppliers?`
-                : `Are you sure you want to delete the selected ${selectedClientIds.length} clients?`}
+                  ? 'Are you sure you want to delete this client?'
+                  : deleteType === 'selected-suppliers'
+                    ? `Are you sure you want to delete the selected ${selectedSupplierIds.length} suppliers?`
+                    : `Are you sure you want to delete the selected ${selectedClientIds.length} clients?`}
             </p>
             <p className="text-[10px] text-slate-500 dark:text-slate-500 mt-1.5 font-medium leading-relaxed">
               {deleteType === 'supplier' && (
                 <>
-                  This will delete <span className="font-bold text-slate-800 dark:text-slate-250">{suppliers.find(s => s.id === idToDelete)?.name}</span>. This action cannot be undone.
+                  This will delete{' '}
+                  <span className="font-bold text-slate-800 dark:text-slate-200">
+                    {suppliers.find((s) => s.id === idToDelete)?.name}
+                  </span>
+                  . This action cannot be undone.
                 </>
               )}
               {deleteType === 'client' && (
                 <>
-                  This will delete <span className="font-bold text-slate-800 dark:text-slate-250">{clients.find(c => c.id === idToDelete)?.clientName}</span>. This action cannot be undone.
+                  This will delete{' '}
+                  <span className="font-bold text-slate-800 dark:text-slate-200">
+                    {clients.find((c) => c.id === idToDelete)?.clientName}
+                  </span>
+                  . This action cannot be undone.
                 </>
               )}
               {(deleteType === 'selected-suppliers' || deleteType === 'selected-clients') && (
@@ -7192,7 +8394,8 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
     } else {
       pageNumbers.push(1);
       if (page > 3) pageNumbers.push('...');
-      for (let i = Math.max(2, page - 1); i <= Math.min(totalPagesSupp - 1, page + 1); i++) pageNumbers.push(i);
+      for (let i = Math.max(2, page - 1); i <= Math.min(totalPagesSupp - 1, page + 1); i++)
+        pageNumbers.push(i);
       if (page < totalPagesSupp - 2) pageNumbers.push('...');
       pageNumbers.push(totalPagesSupp);
     }
@@ -7200,7 +8403,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
     return (
       <AdminLayout
         pageTitle="Supplier Management"
-        pageSubtitle={`${sortedSuppliers.length} suppliers · ${suppliers.filter(s => s.status === 1).length} active`}
+        pageSubtitle={`${sortedSuppliers.length} suppliers · ${suppliers.filter((s) => s.status === 1).length} active`}
         pageIcon={<Building2 className="h-5 w-5 text-blue-600 dark:text-blue-400" />}
         screenFit={true}
       >
@@ -7209,7 +8412,10 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
           <div className="shrink-0 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800/80 p-3 shadow-sm flex flex-col md:flex-row gap-3 items-center justify-between">
             <div className="flex items-center gap-2.5 w-full md:flex-1 min-w-0">
               <div className="relative flex-1 min-w-0">
-                <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500" />
+                <Search
+                  size={16}
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500"
+                />
                 <input
                   type="text"
                   placeholder="Search by supplier code, name, or legal name..."
@@ -7218,7 +8424,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                     setSearchQuery(e.target.value);
                     setPage(1);
                   }}
-                  className="w-full h-10 pl-9 pr-4 text-xs bg-slate-50/50 hover:bg-slate-50 dark:bg-slate-955 border border-slate-200 hover:border-slate-300 dark:border-slate-800 focus:border-blue-500 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-800 dark:text-slate-200 placeholder:text-slate-400 dark:placeholder:text-slate-500 transition-all font-medium font-sans"
+                  className="w-full h-10 pl-9 pr-4 text-xs bg-slate-50/50 hover:bg-slate-50 dark:bg-slate-950 border border-slate-200 hover:border-slate-300 dark:border-slate-800 focus:border-blue-500 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-800 dark:text-slate-200 placeholder:text-slate-400 dark:placeholder:text-slate-500 transition-all font-medium font-sans"
                 />
               </div>
               <button
@@ -7258,17 +8464,21 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
             <div className="flex-1 overflow-auto scrollbar-thin">
               <table className="w-full text-left border-collapse table-fixed min-w-[960px]">
                 <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-950">
-                  <tr className="border-b border-slate-150 dark:border-slate-800/80">
+                  <tr className="border-b border-slate-200 dark:border-slate-800/80">
                     <th className="px-3 py-3 w-10">
                       <input
                         type="checkbox"
                         checked={allSuppSelected}
-                        ref={(el) => { if (el) el.indeterminate = someSuppSelected && !allSuppSelected; }}
+                        ref={(el) => {
+                          if (el) el.indeterminate = someSuppSelected && !allSuppSelected;
+                        }}
                         onChange={toggleSelectAllSupp}
                         className="w-4 h-4 rounded border-slate-300 accent-blue-600 cursor-pointer"
                       />
                     </th>
-                    <th className="px-3 py-3 w-16 text-xs font-600 text-black dark:text-slate-400 text-left">S.No</th>
+                    <th className="px-3 py-3 w-16 text-xs font-600 text-black dark:text-slate-400 text-left">
+                      S.No
+                    </th>
                     <th
                       onClick={() => handleSort('supplierCode')}
                       className="px-3 py-3 text-xs font-600 text-black dark:text-slate-400 whitespace-nowrap text-left cursor-pointer hover:text-black/80 dark:hover:text-slate-200 select-none"
@@ -7314,8 +8524,12 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         <SortIcon col="createdAt" sortCol={sortCol} sortDir={sortDir} />
                       </span>
                     </th>
-                    <th className="px-3 py-3 text-xs font-600 text-black dark:text-slate-400 text-left w-24">Status</th>
-                    <th className="px-3 py-3 text-xs font-600 text-black dark:text-slate-400 text-center w-20">Actions</th>
+                    <th className="px-3 py-3 text-xs font-600 text-black dark:text-slate-400 text-left w-24">
+                      Status
+                    </th>
+                    <th className="px-3 py-3 text-xs font-600 text-black dark:text-slate-400 text-center w-20">
+                      Actions
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -7328,7 +8542,9 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                     </tr>
                   ) : paginatedSuppliers.length === 0 ? (
                     <tr>
-                      <td colSpan={9} className="py-12 text-center text-slate-400">No suppliers found</td>
+                      <td colSpan={9} className="py-12 text-center text-slate-400">
+                        No suppliers found
+                      </td>
                     </tr>
                   ) : (
                     paginatedSuppliers.map((s, i) => {
@@ -7353,14 +8569,24 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                               className="w-4 h-4 rounded border-slate-300 accent-blue-600 cursor-pointer"
                             />
                           </td>
-                          <td className="px-3 py-3 text-xs text-black dark:text-slate-400 whitespace-nowrap">{serialNumber}</td>
-                          <td className="px-3 py-3 font-mono text-xs text-blue-600 dark:text-blue-400 font-semibold whitespace-nowrap">{s.supplierCode}</td>
-                          <td className="px-3 py-3 text-xs font-medium text-black dark:text-slate-200">{s.name}</td>
-                          <td className="px-3 py-3 text-xs text-black dark:text-slate-400">{s.legalName}</td>
+                          <td className="px-3 py-3 text-xs text-black dark:text-slate-400 whitespace-nowrap">
+                            {serialNumber}
+                          </td>
+                          <td className="px-3 py-3 font-mono text-xs text-blue-600 dark:text-blue-400 font-semibold whitespace-nowrap">
+                            {s.supplierCode}
+                          </td>
+                          <td className="px-3 py-3 text-xs font-medium text-black dark:text-slate-200">
+                            {s.name}
+                          </td>
+                          <td className="px-3 py-3 text-xs text-black dark:text-slate-400">
+                            {s.legalName}
+                          </td>
                           <td className="px-3 py-3 text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
                             {s.website ? (
                               <a
-                                href={s.website.startsWith('http') ? s.website : `https://${s.website}`}
+                                href={
+                                  s.website.startsWith('http') ? s.website : `https://${s.website}`
+                                }
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className="inline-flex items-center gap-1 hover:text-blue-600 dark:hover:text-blue-400"
@@ -7372,7 +8598,9 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                               '-'
                             )}
                           </td>
-                          <td className="px-3 py-3 text-xs text-black dark:text-slate-400 whitespace-nowrap">{formatDate(s.createdAt)}</td>
+                          <td className="px-3 py-3 text-xs text-black dark:text-slate-400 whitespace-nowrap">
+                            {formatDate(s.createdAt)}
+                          </td>
                           <td className="px-3 py-3">
                             <Badge variant={s.status === 1 ? 'success' : 'danger'} size="sm">
                               {s.status === 1 ? 'Active' : 'InActive'}
@@ -7385,14 +8613,20 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                                 className="group/btn p-1 text-slate-400 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400 transition-colors"
                                 title="Edit Supplier"
                               >
-                                <Edit2 size={14} className="transition-transform duration-200 ease-out group-hover/btn:scale-125" />
+                                <Edit2
+                                  size={14}
+                                  className="transition-transform duration-200 ease-out group-hover/btn:scale-125"
+                                />
                               </button>
                               <button
                                 onClick={() => handleDeleteSupplier(s.id)}
                                 className="group/btn p-1 text-slate-400 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400 transition-colors"
                                 title="Delete Supplier"
                               >
-                                <Trash2 size={14} className="transition-transform duration-200 ease-out group-hover/btn:scale-125" />
+                                <Trash2
+                                  size={14}
+                                  className="transition-transform duration-200 ease-out group-hover/btn:scale-125"
+                                />
                               </button>
                             </div>
                           </td>
@@ -7422,7 +8656,9 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                       className="h-7 px-2 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 text-black dark:text-slate-300"
                     >
                       {[10, 20, 50].map((opt) => (
-                        <option key={opt} value={opt}>{opt}</option>
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
                       ))}
                     </select>
                   </div>
@@ -7431,7 +8667,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                   <button
                     onClick={() => setPage(page - 1)}
                     disabled={page === 1}
-                    className="p-1.5 rounded-lg border border-slate-250 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:hover:bg-transparent"
+                    className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:hover:bg-transparent"
                   >
                     <ChevronLeft size={13} className="text-black dark:text-slate-400" />
                   </button>
@@ -7439,7 +8675,9 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                     {pageNumbers.map((num, idx) => {
                       if (num === '...') {
                         return (
-                          <span key={`dots-${idx}`} className="px-2 text-slate-400 text-xs">...</span>
+                          <span key={`dots-${idx}`} className="px-2 text-slate-400 text-xs">
+                            ...
+                          </span>
                         );
                       }
                       const isCurrent = num === page;
@@ -7461,7 +8699,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                   <button
                     onClick={() => setPage(page + 1)}
                     disabled={page === totalPagesSupp}
-                    className="p-1.5 rounded-lg border border-slate-250 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:hover:bg-transparent"
+                    className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:hover:bg-transparent"
                   >
                     <ChevronRight size={13} className="text-black dark:text-slate-400" />
                   </button>
@@ -7497,7 +8735,8 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
     } else {
       pageNumbers.push(1);
       if (page > 3) pageNumbers.push('...');
-      for (let i = Math.max(2, page - 1); i <= Math.min(totalPages - 1, page + 1); i++) pageNumbers.push(i);
+      for (let i = Math.max(2, page - 1); i <= Math.min(totalPages - 1, page + 1); i++)
+        pageNumbers.push(i);
       if (page < totalPages - 2) pageNumbers.push('...');
       pageNumbers.push(totalPages);
     }
@@ -7505,7 +8744,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
     return (
       <AdminLayout
         pageTitle="Client Management"
-        pageSubtitle={`${sortedClients.length} clients · ${clients.filter(c => c.status === 1).length} active`}
+        pageSubtitle={`${sortedClients.length} clients · ${clients.filter((c) => c.status === 1).length} active`}
         pageIcon={<Users className="h-5 w-5 text-blue-600 dark:text-blue-400" />}
         screenFit={true}
       >
@@ -7514,7 +8753,10 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
           <div className="shrink-0 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800/80 p-3 shadow-sm flex flex-col md:flex-row gap-3 items-center justify-between">
             <div className="flex items-center gap-2.5 w-full md:flex-1 min-w-0">
               <div className="relative flex-1 min-w-0">
-                <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500" />
+                <Search
+                  size={16}
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500"
+                />
                 <input
                   type="text"
                   placeholder="Search by client code, name, or legal name..."
@@ -7523,7 +8765,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                     setSearchQuery(e.target.value);
                     setPage(1);
                   }}
-                  className="w-full h-10 pl-9 pr-4 text-xs bg-slate-50/50 hover:bg-slate-50 dark:bg-slate-955 border border-slate-200 hover:border-slate-300 dark:border-slate-800 focus:border-blue-500 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-800 dark:text-slate-200 placeholder:text-slate-400 dark:placeholder:text-slate-500 transition-all font-medium font-sans"
+                  className="w-full h-10 pl-9 pr-4 text-xs bg-slate-50/50 hover:bg-slate-50 dark:bg-slate-950 border border-slate-200 hover:border-slate-300 dark:border-slate-800 focus:border-blue-500 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-slate-800 dark:text-slate-200 placeholder:text-slate-400 dark:placeholder:text-slate-500 transition-all font-medium font-sans"
                 />
               </div>
               <button
@@ -7563,18 +8805,24 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
             <div className="flex-1 overflow-auto scrollbar-thin">
               <table className="w-full text-left border-collapse table-fixed min-w-[960px]">
                 <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-950">
-                  <tr className="border-b border-slate-150 dark:border-slate-800/80">
+                  <tr className="border-b border-slate-200 dark:border-slate-800/80">
                     <th className="px-3 py-3 w-10">
                       <input
                         type="checkbox"
                         checked={allSelected}
-                        ref={(el) => { if (el) el.indeterminate = someSelected && !allSelected; }}
+                        ref={(el) => {
+                          if (el) el.indeterminate = someSelected && !allSelected;
+                        }}
                         onChange={toggleSelectAll}
                         className="w-4 h-4 rounded border-slate-300 accent-blue-600 cursor-pointer"
                       />
                     </th>
-                    <th className="px-3 py-3 w-16 text-xs font-600 text-black dark:text-slate-400 text-left">S.No</th>
-                    <th className="px-3 py-3 w-28 text-xs font-600 text-black dark:text-slate-400 text-left">Image</th>
+                    <th className="px-3 py-3 w-16 text-xs font-600 text-black dark:text-slate-400 text-left">
+                      S.No
+                    </th>
+                    <th className="px-3 py-3 w-28 text-xs font-600 text-black dark:text-slate-400 text-left">
+                      Image
+                    </th>
                     <th
                       onClick={() => handleSort('clientCode')}
                       className="px-3 py-3 w-32 text-xs font-600 text-black dark:text-slate-400 whitespace-nowrap text-left cursor-pointer hover:text-black/80 dark:hover:text-slate-200 select-none"
@@ -7611,8 +8859,12 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                         <SortIcon col="createdAt" sortCol={sortCol} sortDir={sortDir} />
                       </span>
                     </th>
-                    <th className="px-3 py-3 text-xs font-600 text-black dark:text-slate-400 text-left w-24">Status</th>
-                    <th className="px-3 py-3 text-xs font-600 text-black dark:text-slate-400 text-center w-20">Actions</th>
+                    <th className="px-3 py-3 text-xs font-600 text-black dark:text-slate-400 text-left w-24">
+                      Status
+                    </th>
+                    <th className="px-3 py-3 text-xs font-600 text-black dark:text-slate-400 text-center w-20">
+                      Actions
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -7625,7 +8877,9 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                     </tr>
                   ) : paginatedClients.length === 0 ? (
                     <tr>
-                      <td colSpan={9} className="py-12 text-center text-slate-400">No clients found</td>
+                      <td colSpan={9} className="py-12 text-center text-slate-400">
+                        No clients found
+                      </td>
                     </tr>
                   ) : (
                     paginatedClients.map((c, i) => {
@@ -7650,25 +8904,52 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                               className="w-4 h-4 rounded border-slate-300 accent-blue-600 cursor-pointer"
                             />
                           </td>
-                          <td className="px-3 py-3 text-xs text-black dark:text-slate-400 whitespace-nowrap">{serialNumber}</td>
+                          <td className="px-3 py-3 text-xs text-black dark:text-slate-400 whitespace-nowrap">
+                            {serialNumber}
+                          </td>
                           <td className="px-3 py-3 w-28 overflow-hidden">
                             {c.logoUrl && !failedLogos[c.id] ? (
-                              <img
-                                src={c.logoUrl}
-                                alt={c.clientName}
-                                className="h-8 w-auto max-w-[70px] object-contain"
-                                onError={() => setFailedLogos((prev) => ({ ...prev, [c.id]: true }))}
-                              />
+                              <button
+                                type="button"
+                                onClick={() => setClientLogoPreview(getMediaViewUrl(c.logoUrl))}
+                                className="group/img relative w-9 h-9 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700/80 p-1 flex items-center justify-center overflow-hidden hover:ring-2 hover:ring-blue-500/40 transition-all cursor-zoom-in shadow-2xs"
+                                title="Click to view full logo"
+                              >
+                                <img
+                                  src={getMediaViewUrl(c.logoUrl)}
+                                  alt={c.clientName}
+                                  className="w-full h-full object-contain transition-transform group-hover/img:scale-110"
+                                  onError={() =>
+                                    setFailedLogos((prev) => ({ ...prev, [c.id]: true }))
+                                  }
+                                />
+                              </button>
                             ) : (
                               <span className="text-[10px] font-semibold text-slate-400 dark:text-slate-500 italic bg-slate-100 dark:bg-slate-800/80 px-2 py-0.5 rounded border border-slate-200/60 dark:border-slate-700/50 inline-block whitespace-nowrap">
                                 No Image
                               </span>
                             )}
                           </td>
-                          <td className="px-3 py-3 font-mono text-xs text-blue-600 dark:text-blue-400 font-semibold whitespace-nowrap">{c.clientCode}</td>
-                          <td className="px-3 py-3 text-xs font-medium text-black dark:text-slate-200">{c.clientName}</td>
-                          <td className="px-3 py-3 text-xs text-black dark:text-slate-400">{c.legalName}</td>
-                          <td className="px-3 py-3 text-xs text-black dark:text-slate-400 whitespace-nowrap">{formatDate(c.createdAt)}</td>
+                          <td
+                            onClick={() => dispatch(selectClient(c))}
+                            className="px-3 py-3 font-mono text-xs text-blue-600 dark:text-blue-400 font-semibold whitespace-nowrap cursor-pointer hover:underline"
+                            title="Manage Client"
+                          >
+                            {c.clientCode}
+                          </td>
+                          <td
+                            onClick={() => dispatch(selectClient(c))}
+                            className="px-3 py-3 text-xs font-medium text-black dark:text-slate-200 cursor-pointer hover:text-blue-600 transition-colors"
+                            title="Manage Client"
+                          >
+                            {c.clientName}
+                          </td>
+                          <td className="px-3 py-3 text-xs text-black dark:text-slate-400">
+                            {c.legalName}
+                          </td>
+                          <td className="px-3 py-3 text-xs text-black dark:text-slate-400 whitespace-nowrap">
+                            {formatDate(c.createdAt)}
+                          </td>
                           <td className="px-3 py-3">
                             <Badge variant={c.status === 1 ? 'success' : 'danger'} size="sm">
                               {c.status === 1 ? 'Active' : 'InActive'}
@@ -7677,18 +8958,37 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                           <td className="px-3 py-3">
                             <div className="flex items-center justify-center gap-1.5">
                               <button
-                                onClick={() => dispatch(selectClient(c))}
+                                onClick={() => {
+                                  setEditingClient(c);
+                                  setModalOpen(true);
+                                }}
                                 className="group/btn p-1 text-slate-400 hover:text-blue-600 dark:text-slate-400 dark:hover:text-blue-400 transition-colors"
                                 title="Edit Client"
                               >
-                                <Edit2 size={14} className="transition-transform duration-200 ease-out group-hover/btn:scale-125" />
+                                <Edit2
+                                  size={14}
+                                  className="transition-transform duration-200 ease-out group-hover/btn:scale-125"
+                                />
+                              </button>
+                              <button
+                                onClick={() => dispatch(selectClient(c))}
+                                className="group/btn p-1 text-slate-400 hover:text-emerald-600 dark:text-slate-400 dark:hover:text-emerald-400 transition-colors"
+                                title="Manage Client"
+                              >
+                                <ExternalLink
+                                  size={14}
+                                  className="transition-transform duration-200 ease-out group-hover/btn:scale-125"
+                                />
                               </button>
                               <button
                                 onClick={() => handleDeleteClient(c.id)}
                                 className="group/btn p-1 text-slate-400 hover:text-red-600 dark:text-slate-400 dark:hover:text-red-400 transition-colors"
                                 title="Delete Client"
                               >
-                                <Trash2 size={14} className="transition-transform duration-200 ease-out group-hover/btn:scale-125" />
+                                <Trash2
+                                  size={14}
+                                  className="transition-transform duration-200 ease-out group-hover/btn:scale-125"
+                                />
                               </button>
                             </div>
                           </td>
@@ -7718,7 +9018,9 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                       className="h-7 px-2 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 text-black dark:text-slate-300"
                     >
                       {[10, 20, 50].map((opt) => (
-                        <option key={opt} value={opt}>{opt}</option>
+                        <option key={opt} value={opt}>
+                          {opt}
+                        </option>
                       ))}
                     </select>
                   </div>
@@ -7727,7 +9029,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                   <button
                     onClick={() => setPage(page - 1)}
                     disabled={page === 1}
-                    className="p-1.5 rounded-lg border border-slate-250 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:hover:bg-transparent"
+                    className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:hover:bg-transparent"
                   >
                     <ChevronLeft size={13} className="text-black dark:text-slate-400" />
                   </button>
@@ -7735,7 +9037,9 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                     {pageNumbers.map((num, idx) => {
                       if (num === '...') {
                         return (
-                          <span key={`dots-${idx}`} className="px-2 text-slate-400 text-xs">...</span>
+                          <span key={`dots-${idx}`} className="px-2 text-slate-400 text-xs">
+                            ...
+                          </span>
                         );
                       }
                       const isCurrent = num === page;
@@ -7757,7 +9061,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                   <button
                     onClick={() => setPage(page + 1)}
                     disabled={page === totalPages}
-                    className="p-1.5 rounded-lg border border-slate-250 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:hover:bg-transparent"
+                    className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:hover:bg-transparent"
                   >
                     <ChevronRight size={13} className="text-black dark:text-slate-400" />
                   </button>
@@ -7783,13 +9087,15 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
   }
 
   // --- RENDERING TABS AND MASTER-DETAIL VIEW ---
-  const activeEntityName = type === 'client'
-    ? selectedClient?.clientName
-    : selectedSupplier?.name;
+  const activeEntityName = type === 'client' ? selectedClient?.clientName : selectedSupplier?.name;
 
   return (
     <AdminLayout
-      pageTitle={activeEntityName ? `${activeEntityName} · ${activeTabDetails.title}` : `${type === 'client' ? 'Client' : 'Supplier'} ${activeTabDetails.title}`}
+      pageTitle={
+        activeEntityName
+          ? `${activeEntityName} · ${activeTabDetails.title}`
+          : `${type === 'client' ? 'Client' : 'Supplier'} ${activeTabDetails.title}`
+      }
       pageSubtitle={activeTabDetails.desc}
       pageIcon={<activeTabDetails.icon className="h-5 w-5 text-blue-600 dark:text-blue-400" />}
     >
@@ -7804,7 +9110,8 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
               No {type === 'client' ? 'Client' : 'Supplier'} Selected
             </h3>
             <p className="text-sm text-slate-400 max-w-xs mb-6">
-              You must select a {type} from the {type === 'client' ? 'Client' : 'Supplier'} Profile page to view and manage their {activeTabDetails.title.toLowerCase()}.
+              You must select a {type} from the {type === 'client' ? 'Client' : 'Supplier'} Profile
+              page to view and manage their {activeTabDetails.title.toLowerCase()}.
             </p>
             <button
               onClick={() => router.push(`/admin/${type}s/profile`)}
@@ -7823,19 +9130,32 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                 <div className="p-3 bg-slate-50 dark:bg-slate-950/30 border border-slate-200 dark:border-slate-800 rounded-xl space-y-2.5 shrink-0">
                   <div className="flex items-center gap-2.5 min-w-0">
                     {selectedClient?.logoUrl && !failedLogos[selectedClient.id] ? (
-                      <img
-                        src={selectedClient.logoUrl}
-                        alt={selectedClient.clientName}
-                        className="h-8 w-auto max-w-[65px] object-contain flex-shrink-0"
-                        onError={() => setFailedLogos((prev) => ({ ...prev, [selectedClient.id]: true }))}
-                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setClientLogoPreview(getMediaViewUrl(selectedClient.logoUrl))
+                        }
+                        className="group/img relative w-9 h-9 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700/80 p-1 flex items-center justify-center overflow-hidden hover:ring-2 hover:ring-blue-500/40 transition-all cursor-zoom-in shadow-2xs shrink-0"
+                        title="Click to view full logo"
+                      >
+                        <img
+                          src={getMediaViewUrl(selectedClient.logoUrl)}
+                          alt={selectedClient.clientName}
+                          className="w-full h-full object-contain transition-transform group-hover/img:scale-110"
+                          onError={() =>
+                            setFailedLogos((prev) => ({ ...prev, [selectedClient.id]: true }))
+                          }
+                        />
+                      </button>
                     ) : (
                       <span className="text-[10px] font-medium text-slate-400 dark:text-slate-500 italic bg-slate-100 dark:bg-slate-800/60 px-1.5 py-0.5 rounded border border-slate-200/60 dark:border-slate-700/50 flex-shrink-0 whitespace-nowrap">
                         No Image
                       </span>
                     )}
                     <div className="min-w-0 flex-1">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Active Client</span>
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                        Active Client
+                      </span>
                       <p className="text-xs font-bold text-slate-800 dark:text-slate-200 truncate">
                         {selectedClient?.clientName}
                       </p>
@@ -7849,7 +9169,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                       dispatch(clearSelectedClient());
                       router.push('/admin/clients/profile');
                     }}
-                    className="w-full py-2 px-3 bg-white dark:bg-slate-900 border border-slate-250 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-300 transition-colors shadow-2xs text-center"
+                    className="w-full py-2 px-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-300 transition-colors shadow-2xs text-center"
                   >
                     Change Client
                   </button>
@@ -7861,7 +9181,9 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                       <Building2 size={16} />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">Active Supplier</span>
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
+                        Active Supplier
+                      </span>
                       <p className="text-xs font-bold text-slate-800 dark:text-slate-200 truncate">
                         {selectedSupplier?.name}
                       </p>
@@ -7875,7 +9197,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                       dispatch(clearSelectedSupplier());
                       router.push('/admin/suppliers/profile');
                     }}
-                    className="w-full py-2 px-3 bg-white dark:bg-slate-900 border border-slate-250 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-300 transition-colors shadow-2xs text-center"
+                    className="w-full py-2 px-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-300 transition-colors shadow-2xs text-center"
                   >
                     Change Supplier
                   </button>
@@ -7891,13 +9213,19 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                     <Link
                       key={item.code}
                       href={`/admin/${type}s/${item.code}`}
+                      prefetch={false}
                       className={`w-full flex items-center gap-3 p-3 rounded-xl text-xs font-bold transition-all duration-150 ${
                         isSelected
                           ? 'bg-blue-50 dark:bg-blue-900/20 text-blue-600 dark:text-blue-400'
-                          : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-850/50 hover:text-slate-800 dark:hover:text-white'
+                          : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/50 hover:text-slate-800 dark:hover:text-white'
                       }`}
                     >
-                      <Icon size={16} className={isSelected ? 'text-blue-600 dark:text-blue-400' : 'text-slate-400'} />
+                      <Icon
+                        size={16}
+                        className={
+                          isSelected ? 'text-blue-600 dark:text-blue-400' : 'text-slate-400'
+                        }
+                      />
                       <div className="text-left">
                         <span>{item.title}</span>
                       </div>
@@ -7920,8 +9248,12 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
         <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
           <div className="w-full max-w-md p-6 bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 rounded-3xl shadow-xl space-y-6 animate-in fade-in zoom-in-95 duration-150">
             <div>
-              <h3 className="text-base font-bold text-slate-800 dark:text-white">Create Custom Contact Type</h3>
-              <p className="text-xs text-slate-400 mt-1">Add a new functional role/classification for client relations.</p>
+              <h3 className="text-base font-bold text-slate-800 dark:text-white">
+                Create Custom Contact Type
+              </h3>
+              <p className="text-xs text-slate-400 mt-1">
+                Add a new functional role/classification for client relations.
+              </p>
             </div>
 
             <form onSubmit={handleSaveContactType} className="space-y-4">
@@ -7929,11 +9261,11 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                 <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                   Type Code <span className="text-red-500">*</span>
                 </label>
-                <input 
-                  type="text" 
+                <input
+                  type="text"
                   required
-                  value={newTypeCode} 
-                  onChange={e => setNewTypeCode(e.target.value)}
+                  value={newTypeCode}
+                  onChange={(e) => setNewTypeCode(e.target.value)}
                   placeholder="e.g. TECHNICAL"
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors uppercase font-mono"
                 />
@@ -7943,11 +9275,11 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                 <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                   Type Name <span className="text-red-500">*</span>
                 </label>
-                <input 
-                  type="text" 
+                <input
+                  type="text"
                   required
-                  value={newTypeName} 
-                  onChange={e => setNewTypeName(e.target.value)}
+                  value={newTypeName}
+                  onChange={(e) => setNewTypeName(e.target.value)}
                   placeholder="e.g. Technical Contact"
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                 />
@@ -7957,10 +9289,10 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                 <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                   Description
                 </label>
-                <input 
-                  type="text" 
-                  value={newTypeDescription} 
-                  onChange={e => setNewTypeDescription(e.target.value)}
+                <input
+                  type="text"
+                  value={newTypeDescription}
+                  onChange={(e) => setNewTypeDescription(e.target.value)}
                   placeholder="Brief definition of this contact group"
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                 />
@@ -7975,7 +9307,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                     setNewTypeName('');
                     setNewTypeDescription('');
                   }}
-                  className="px-4 py-2 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-355 hover:bg-slate-50 dark:hover:bg-slate-850 rounded-xl text-xs font-semibold transition-colors"
+                  className="px-4 py-2 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-xl text-xs font-semibold transition-colors"
                 >
                   Cancel
                 </button>
@@ -8007,12 +9339,16 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
           <div className="w-full max-w-2xl p-6 bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 rounded-3xl shadow-xl space-y-6 animate-in zoom-in-95 duration-200 max-h-[90vh] flex flex-col">
             <div className="flex justify-between items-start">
               <div>
-                <h3 className="text-base font-bold text-slate-800 dark:text-white">Manage Document Types</h3>
-                <p className="text-xs text-slate-400 mt-1">Configure compliance and attachment categories.</p>
+                <h3 className="text-base font-bold text-slate-800 dark:text-white">
+                  Manage Document Types
+                </h3>
+                <p className="text-xs text-slate-400 mt-1">
+                  Configure compliance and attachment categories.
+                </p>
               </div>
-              <button 
+              <button
                 onClick={() => setShowDocumentTypeModal(false)}
-                className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-850 rounded-xl transition-colors"
+                className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors"
               >
                 <X size={18} className="text-slate-400" />
               </button>
@@ -8029,11 +9365,11 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                     <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                       Type Code <span className="text-red-500">*</span>
                     </label>
-                    <input 
-                      type="text" 
+                    <input
+                      type="text"
                       required
-                      value={docTypeCode} 
-                      onChange={e => setDocTypeCode(e.target.value)}
+                      value={docTypeCode}
+                      onChange={(e) => setDocTypeCode(e.target.value)}
                       placeholder="e.g. DOC004"
                       className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors uppercase font-mono"
                     />
@@ -8043,11 +9379,11 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                     <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                       Type Name <span className="text-red-500">*</span>
                     </label>
-                    <input 
-                      type="text" 
+                    <input
+                      type="text"
                       required
-                      value={docTypeName} 
-                      onChange={e => setDocTypeName(e.target.value)}
+                      value={docTypeName}
+                      onChange={(e) => setDocTypeName(e.target.value)}
                       placeholder="e.g. Service Agreement"
                       className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                     />
@@ -8057,11 +9393,11 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                     <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
                       Description <span className="text-red-500">*</span>
                     </label>
-                    <textarea 
+                    <textarea
                       required
                       rows={2}
-                      value={docTypeDescription} 
-                      onChange={e => setDocTypeDescription(e.target.value)}
+                      value={docTypeDescription}
+                      onChange={(e) => setDocTypeDescription(e.target.value)}
                       placeholder="Brief definition of this document class"
                       className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-sm text-slate-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 transition-colors"
                     />
@@ -8077,7 +9413,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                           setDocTypeName('');
                           setDocTypeDescription('');
                         }}
-                        className="px-3.5 py-1.5 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-850 rounded-xl text-xs font-semibold transition-colors"
+                        className="px-3.5 py-1.5 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-xl text-xs font-semibold transition-colors"
                       >
                         Cancel Edit
                       </button>
@@ -8115,15 +9451,22 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                 ) : (
                   <div className="space-y-2">
                     {documentTypes.map((type) => (
-                      <div key={type.id} className="p-3 border border-slate-200 dark:border-slate-800 rounded-xl bg-slate-50/50 dark:bg-slate-900/40 flex justify-between items-start gap-4">
+                      <div
+                        key={type.id}
+                        className="p-3 border border-slate-200 dark:border-slate-800 rounded-xl bg-slate-50/50 dark:bg-slate-900/40 flex justify-between items-start gap-4"
+                      >
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
-                            <span className="font-semibold text-xs text-slate-800 dark:text-white">{type.typeName}</span>
-                            <span className="text-[9px] font-mono font-bold bg-slate-250 dark:bg-slate-800 px-1 py-0.5 rounded text-slate-500">
+                            <span className="font-semibold text-xs text-slate-800 dark:text-white">
+                              {type.typeName}
+                            </span>
+                            <span className="text-[9px] font-mono font-bold bg-slate-200 dark:bg-slate-800 px-1 py-0.5 rounded text-slate-500">
                               {type.typeCode}
                             </span>
                           </div>
-                          <p className="text-[10px] text-slate-400 mt-0.5 line-clamp-2">{type.description}</p>
+                          <p className="text-[10px] text-slate-400 mt-0.5 line-clamp-2">
+                            {type.description}
+                          </p>
                         </div>
                         <div className="flex items-center gap-1 flex-shrink-0">
                           <button
@@ -8134,7 +9477,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                               setDocTypeName(type.typeName || '');
                               setDocTypeDescription(type.description || '');
                             }}
-                            className="p-1 hover:text-blue-500 hover:bg-slate-100 dark:hover:bg-slate-850 rounded transition-colors"
+                            className="p-1 hover:text-blue-500 hover:bg-slate-100 dark:hover:bg-slate-800 rounded transition-colors"
                             title="Edit Type"
                           >
                             <Edit2 size={12} />
@@ -8142,7 +9485,7 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
                           <button
                             type="button"
                             onClick={() => handleDeleteDocumentType(type.id)}
-                            className="p-1 hover:text-red-500 hover:bg-slate-100 dark:hover:bg-slate-850 rounded transition-colors"
+                            className="p-1 hover:text-red-500 hover:bg-slate-100 dark:hover:bg-slate-800 rounded transition-colors"
                             title="Delete Type"
                           >
                             <Trash2 size={12} />
@@ -8158,6 +9501,9 @@ export default function ClientSupplierModuleView({ type, tab }: ViewProps) {
         </div>
       )}
       {renderDeleteConfirmModal()}
+      {clientLogoPreview && (
+        <ImageModal src={clientLogoPreview} onClose={() => setClientLogoPreview(null)} />
+      )}
     </AdminLayout>
   );
 }

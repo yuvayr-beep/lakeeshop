@@ -395,15 +395,15 @@ export default function WarehouseManagementClient() {
           </div>
         ) : paginated.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-24 text-slate-400 px-4">
-            <Home size={44} className="text-slate-300 dark:text-slate-750 mb-3" />
+            <Home size={44} className="text-slate-300 dark:text-slate-700 mb-3" />
             <p className="text-sm font-medium">No warehouse records found</p>
-            <p className="text-xs text-slate-550 mt-1">Add a new warehouse to start configuration.</p>
+            <p className="text-xs text-slate-500 mt-1">Add a new warehouse to start configuration.</p>
           </div>
         ) : (
           <div className="overflow-x-auto scrollbar-thin">
             <table className="w-full text-left border-collapse table-fixed min-w-[1000px]">
               <thead>
-                <tr className="border-b border-slate-150 dark:border-slate-800/80 bg-slate-50/50 dark:bg-slate-950/25">
+                <tr className="border-b border-slate-200 dark:border-slate-800/80 bg-slate-50/50 dark:bg-slate-950/25">
                   <th className="w-12 py-3 px-4 text-center">
                     <input
                       type="checkbox"
@@ -421,7 +421,7 @@ export default function WarehouseManagementClient() {
                   <th className="w-28 py-3 px-4 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 text-center select-none">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-150 dark:divide-slate-800/80">
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800/80">
                 {paginated.map((w, index) => {
                   const isSelected = selectedIds.includes(w.id);
                   const serialNumber = (currentPage - 1) * itemsPerPage + index + 1;
@@ -446,12 +446,12 @@ export default function WarehouseManagementClient() {
                       <td className="py-2.5 px-4 text-xs font-bold text-slate-900 dark:text-white truncate">
                         {w.name}
                       </td>
-                      <td className="py-2.5 px-4 text-xs font-medium text-slate-650 dark:text-slate-300">
-                        <span className="capitalize bg-slate-100 dark:bg-slate-800 text-slate-750 dark:text-slate-300 px-2 py-0.5 rounded-md font-semibold text-[10px]">
+                      <td className="py-2.5 px-4 text-xs font-medium text-slate-600 dark:text-slate-300">
+                        <span className="capitalize bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-2 py-0.5 rounded-md font-semibold text-[10px]">
                           {w.type.replace('_', ' ')}
                         </span>
                       </td>
-                      <td className="py-2.5 px-4 text-xs font-medium text-slate-650 dark:text-slate-300">
+                      <td className="py-2.5 px-4 text-xs font-medium text-slate-600 dark:text-slate-300">
                         <span className="capitalize bg-blue-50 dark:bg-blue-950/20 text-blue-600 dark:text-blue-400 px-2 py-0.5 rounded-md font-semibold text-[10px]">
                           {w.shipmentType || 'SURFACE'}
                         </span>
@@ -499,7 +499,7 @@ export default function WarehouseManagementClient() {
 
         {/* Footer pagination info */}
         {!loading && filteredWarehouses.length > 0 && (
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-4 py-3 border-t border-slate-250 dark:border-slate-700/60 bg-slate-50/60 dark:bg-slate-800/30">
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-4 py-3 border-t border-slate-200 dark:border-slate-700/60 bg-slate-50/60 dark:bg-slate-800/30">
             <div className="flex items-center gap-3">
               <span className="text-xs text-black dark:text-slate-400 tabular-nums">
                 Showing {startIdx}–{endIdx} of {totalCount} warehouses
@@ -584,7 +584,7 @@ export default function WarehouseManagementClient() {
                 setDeleteConfirmOpen(false);
                 setWarehouseToDelete(null);
               }}
-              className="px-4 py-2 border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-850 text-xs font-bold rounded-xl text-slate-650 dark:text-slate-350 transition-all"
+              className="px-4 py-2 border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold rounded-xl text-slate-600 dark:text-slate-300 transition-all"
             >
               Cancel
             </button>
@@ -605,8 +605,8 @@ export default function WarehouseManagementClient() {
             <p className="text-xs text-slate-800 dark:text-slate-200 font-semibold">
               Are you sure you want to delete this warehouse?
             </p>
-            <p className="text-[10px] text-slate-450 dark:text-slate-500 mt-1 font-medium leading-relaxed">
-              This will delete <span className="font-bold text-slate-800 dark:text-slate-250">{warehouseToDelete?.name}</span>. This action cannot be undone.
+            <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-1 font-medium leading-relaxed">
+              This will delete <span className="font-bold text-slate-800 dark:text-slate-200">{warehouseToDelete?.name}</span>. This action cannot be undone.
             </p>
           </div>
         </div>
@@ -622,7 +622,7 @@ export default function WarehouseManagementClient() {
           <div className="flex gap-2">
             <button
               onClick={() => setBatchDeleteOpen(false)}
-              className="px-4 py-2 border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-850 text-xs font-bold rounded-xl text-slate-650 dark:text-slate-350 transition-all"
+              className="px-4 py-2 border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold rounded-xl text-slate-600 dark:text-slate-300 transition-all"
             >
               Cancel
             </button>
@@ -643,8 +643,8 @@ export default function WarehouseManagementClient() {
             <p className="text-xs text-slate-800 dark:text-slate-200 font-semibold">
               Delete multiple warehouses?
             </p>
-            <p className="text-[10px] text-slate-450 dark:text-slate-500 mt-1 font-medium leading-relaxed">
-              You are about to delete <span className="font-bold text-slate-850 dark:text-white">{selectedIds.length} selected warehouses</span>. This action cannot be undone.
+            <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-1 font-medium leading-relaxed">
+              You are about to delete <span className="font-bold text-slate-800 dark:text-white">{selectedIds.length} selected warehouses</span>. This action cannot be undone.
             </p>
           </div>
         </div>

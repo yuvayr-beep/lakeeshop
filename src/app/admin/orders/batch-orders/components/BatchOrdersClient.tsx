@@ -14,7 +14,28 @@ export const BatchOrdersClient: React.FC = () => {
   const [currentStep, setCurrentStep] = useState<number>(1);
   const [activeBatchId, setActiveBatchId] = useState<number | null>(null);
   const [activeBatchNo, setActiveBatchNo] = useState<string | null>(null);
+  const [activeClientId, setActiveClientId] = useState<number | null>(() => {
+    if (typeof window !== 'undefined') {
+      const stored = sessionStorage.getItem('activeBatchClientId');
+      return stored ? Number(stored) : null;
+    }
+    return null;
+  });
+  const [activeBusinessUnitId, setActiveBusinessUnitId] = useState<number | null>(() => {
+    if (typeof window !== 'undefined') {
+      const stored = sessionStorage.getItem('activeBatchBusinessUnitId');
+      return stored ? Number(stored) : null;
+    }
+    return null;
+  });
+  const [activeClientName, setActiveClientName] = useState<string | null>(() => {
+    if (typeof window !== 'undefined') {
+      return sessionStorage.getItem('activeBatchClientName');
+    }
+    return null;
+  });
   const [uploadData, setUploadData] = useState<BatchUploadResponse | null>(null);
+  const [availableBatchIds, setAvailableBatchIds] = useState<number[]>([]);
   const [summaryData, setSummaryData] = useState<BatchSummaryData | null>(null);
   const [showAbortModal, setShowAbortModal] = useState<boolean>(false);
 
@@ -51,21 +72,59 @@ export const BatchOrdersClient: React.FC = () => {
     };
   }, [activeBatchId, fetchBatchSummary]);
 
-  const handleBatchCreated = (batchId: number, data?: BatchUploadResponse) => {
+  const handleBatchCreated = (
+    batchId: number,
+    data?: BatchUploadResponse,
+    clientId?: number,
+    buId?: number,
+    clientName?: string
+  ) => {
     setActiveBatchId(batchId);
+    const resolvedClientId = clientId || (data as any)?.clientId || null;
+    const resolvedBuId = buId || (data as any)?.businessUnitId || null;
+    setActiveClientId(resolvedClientId);
+    setActiveBusinessUnitId(resolvedBuId);
+    if (clientName) setActiveClientName(clientName);
+    if (typeof window !== 'undefined') {
+      if (resolvedClientId) sessionStorage.setItem('activeBatchClientId', String(resolvedClientId));
+      if (resolvedBuId) sessionStorage.setItem('activeBatchBusinessUnitId', String(resolvedBuId));
+      if (clientName) sessionStorage.setItem('activeBatchClientName', clientName);
+    }
     if (data) {
       setUploadData(data);
       setActiveBatchNo(data.batchNo || `202600${batchId}`);
+      const bIds = Array.isArray(data.batchIds) && data.batchIds.length > 0 ? data.batchIds : [batchId];
+      setAvailableBatchIds(bIds);
     } else {
       setActiveBatchNo(`202600${batchId}`);
+      setAvailableBatchIds([batchId]);
     }
     setCurrentStep(2);
   };
 
-  const handleResumeBatch = (batchId: number, batchNo?: string) => {
+  const handleResumeBatch = (
+    batchId: number,
+    batchNo?: string,
+    clientId?: number,
+    buId?: number,
+    clientName?: string
+  ) => {
     setActiveBatchId(batchId);
     setActiveBatchNo(batchNo || `202600${batchId}`);
+    setAvailableBatchIds([batchId]);
     setUploadData(null);
+    if (clientId) {
+      setActiveClientId(clientId);
+      if (typeof window !== 'undefined') sessionStorage.setItem('activeBatchClientId', String(clientId));
+    }
+    if (buId) {
+      setActiveBusinessUnitId(buId);
+      if (typeof window !== 'undefined') sessionStorage.setItem('activeBatchBusinessUnitId', String(buId));
+    }
+    if (clientName) {
+      setActiveClientName(clientName);
+      if (typeof window !== 'undefined') sessionStorage.setItem('activeBatchClientName', clientName);
+    }
     setCurrentStep(3);
   };
 
@@ -73,6 +132,15 @@ export const BatchOrdersClient: React.FC = () => {
     setCurrentStep(1);
     setActiveBatchId(null);
     setActiveBatchNo(null);
+    setActiveClientId(null);
+    setActiveBusinessUnitId(null);
+    setActiveClientName(null);
+    if (typeof window !== 'undefined') {
+      sessionStorage.removeItem('activeBatchClientId');
+      sessionStorage.removeItem('activeBatchBusinessUnitId');
+      sessionStorage.removeItem('activeBatchClientName');
+    }
+    setAvailableBatchIds([]);
     setUploadData(null);
     setSummaryData(null);
   };
@@ -91,16 +159,45 @@ export const BatchOrdersClient: React.FC = () => {
         {/* LEFT COLUMN: Vertical Steps Navigation Sidebar */}
         <div className="lg:col-span-3 xl:col-span-2 space-y-4">
           <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900 space-y-4">
-            {/* Active Batch Number Label at TOP of Workflow Steps card */}
+            {/* Active Batch Number / Multiple Program Batches Selector */}
             {activeBatchId && (
-              <div className="rounded-xl border border-blue-200 bg-blue-50/80 p-3 dark:border-blue-900/60 dark:bg-blue-950/60 space-y-1">
+              <div className="rounded-xl border border-blue-200 bg-blue-50/80 p-3 dark:border-blue-900/60 dark:bg-blue-950/60 space-y-1.5">
                 <div className="text-[10px] font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400 flex items-center justify-between">
-                  <span>Active Batch:</span>
+                  <span>
+                    {availableBatchIds.length > 1
+                      ? `Program Batches (${availableBatchIds.length}):`
+                      : 'Active Batch:'}
+                  </span>
                   <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
                 </div>
-                <div className="font-mono text-xs font-extrabold text-blue-900 dark:text-blue-100 truncate">
-                  {activeBatchNo || `202600${activeBatchId}`}
-                </div>
+
+                {availableBatchIds.length > 1 ? (
+                  <div className="space-y-1">
+                    <select
+                      value={activeBatchId}
+                      onChange={(e) => {
+                        const nextId = Number(e.target.value);
+                        setActiveBatchId(nextId);
+                        setActiveBatchNo(`202600${nextId}`);
+                        fetchBatchSummary(nextId);
+                      }}
+                      className="w-full text-xs font-mono font-bold rounded-lg border border-blue-300 bg-white p-1.5 text-blue-900 dark:bg-slate-800 dark:border-blue-700 dark:text-blue-100 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer"
+                    >
+                      {availableBatchIds.map((bId) => (
+                        <option key={bId} value={bId}>
+                          Program Batch #{bId} {bId === activeBatchId ? '(Active)' : ''}
+                        </option>
+                      ))}
+                    </select>
+                    <div className="text-[10px] text-blue-700 dark:text-blue-300">
+                      Switch program batch
+                    </div>
+                  </div>
+                ) : (
+                  <div className="font-mono text-xs font-extrabold text-blue-900 dark:text-blue-100 truncate">
+                    {activeBatchNo || `202600${activeBatchId}`}
+                  </div>
+                )}
               </div>
             )}
 
@@ -199,7 +296,7 @@ export const BatchOrdersClient: React.FC = () => {
                 <button
                   type="button"
                   onClick={handleResetToStep1}
-                  className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-slate-50 px-2.5 py-2 text-xs font-semibold text-slate-700 border border-slate-200 shadow-2xs hover:bg-slate-100 hover:text-slate-900 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700 dark:hover:bg-slate-750 transition-colors"
+                  className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-slate-50 px-2.5 py-2 text-xs font-semibold text-slate-700 border border-slate-200 shadow-2xs hover:bg-slate-100 hover:text-slate-900 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700 dark:hover:bg-slate-700 transition-colors"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
                   <span>Start New Batch</span>
@@ -210,11 +307,11 @@ export const BatchOrdersClient: React.FC = () => {
         </div>
 
         {/* RIGHT COLUMN: Step Main Content + Sub-cards */}
-        <div className="lg:col-span-9 xl:col-span-10 space-y-6">
+        <div className="lg:col-span-9 xl:col-span-10 space-y-4">
           {/* STEP 1: Upload Form + Recent Batches Card */}
           {currentStep === 1 && (
             <>
-              <div className="rounded-2xl border border-slate-200/80 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+              <div className="rounded-2xl border border-slate-200/80 bg-white p-4 sm:p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
                 <Step1UploadForm onBatchCreated={handleBatchCreated} />
               </div>
 
@@ -228,8 +325,18 @@ export const BatchOrdersClient: React.FC = () => {
               <Step2ReviewCount
                 batchId={activeBatchId}
                 uploadData={uploadData}
+                clientId={activeClientId}
+                templateId={uploadData?.templateId}
                 onNext={() => setCurrentStep(3)}
                 onAbort={handleResetToStep1}
+                onSelectBatch={(newBatchId) => {
+                  setActiveBatchId(newBatchId);
+                  setActiveBatchNo(`202600${newBatchId}`);
+                  fetchBatchSummary(newBatchId);
+                }}
+                onUpdateUploadData={(partial) => {
+                  setUploadData((prev) => (prev ? { ...prev, ...partial } : null));
+                }}
               />
             </div>
           )}
@@ -239,6 +346,8 @@ export const BatchOrdersClient: React.FC = () => {
             <>
               <Step3ValidationWizard
                 batchId={activeBatchId}
+                clientId={activeClientId}
+                businessUnitId={activeBusinessUnitId}
                 onNext={() => setCurrentStep(4)}
                 onAbort={handleResetToStep1}
                 onSaveExit={handleResetToStep1}
@@ -246,6 +355,8 @@ export const BatchOrdersClient: React.FC = () => {
 
               <Step3ValidationAccordionsCard
                 batchId={activeBatchId}
+                clientId={activeClientId}
+                businessUnitId={activeBusinessUnitId}
                 onNext={() => setCurrentStep(4)}
                 onAbort={handleResetToStep1}
                 onSaveExit={handleResetToStep1}

@@ -20,19 +20,44 @@ export const statusCheckBatchService = {
     if (typeof response.data === 'string') {
       const rawText = response.data.trim();
       if (rawText) {
-        const lines = rawText.split(/\r?\n/).filter((line) => line.trim().length > 0);
-        for (const line of lines) {
+        let parsedWhole = false;
+        if (rawText.startsWith('[') || rawText.startsWith('{')) {
           try {
-            const parsedObj = JSON.parse(line.trim());
-            if (parsedObj && typeof parsedObj === 'object') {
-              if (parsedObj.clientOrderNo || parsedObj.executionRefNo || parsedObj.orderRefNo || parsedObj.clientName) {
-                results.push(parsedObj);
-              } else if (parsedObj.data && typeof parsedObj.data === 'object') {
-                results.push(parsedObj.data);
+            const single = JSON.parse(rawText);
+            if (Array.isArray(single)) {
+              results.push(...single);
+              parsedWhole = true;
+            } else if (single && typeof single === 'object') {
+              if (Array.isArray(single.data)) {
+                results.push(...single.data);
+                parsedWhole = true;
+              } else if (single.data && typeof single.data === 'object') {
+                results.push(single.data);
+                parsedWhole = true;
+              } else if (single.clientOrderNo || single.executionRefNo || single.orderRefNo || single.clientName) {
+                results.push(single);
+                parsedWhole = true;
               }
             }
-          } catch (lineErr) {
-            console.warn('NDJSON line parse warning:', lineErr, line);
+          } catch {
+            // Fall through to NDJSON line parsing
+          }
+        }
+        if (!parsedWhole) {
+          const lines = rawText.split(/\r?\n/).filter((line) => line.trim().length > 0);
+          for (const line of lines) {
+            try {
+              const parsedObj = JSON.parse(line.trim());
+              if (parsedObj && typeof parsedObj === 'object') {
+                if (parsedObj.clientOrderNo || parsedObj.executionRefNo || parsedObj.orderRefNo || parsedObj.clientName) {
+                  results.push(parsedObj);
+                } else if (parsedObj.data && typeof parsedObj.data === 'object') {
+                  results.push(parsedObj.data);
+                }
+              }
+            } catch (lineErr) {
+              console.warn('NDJSON line parse warning:', lineErr, line);
+            }
           }
         }
       }

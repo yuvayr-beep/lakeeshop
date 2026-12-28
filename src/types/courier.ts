@@ -6,6 +6,7 @@ export interface CourierPartner {
   trackingUrlTemplate: string;
   originCityCode: string;
   originBranchCode: string;
+  barcodeFormat?: 'CODE_128' | 'CODE_39' | string;
   vendorNo: string;
   businessName: string;
   websiteAddress: string;
@@ -26,7 +27,7 @@ export interface CourierPartner {
   abwChargeWaiveOff: boolean;
   hasPreAllottedAwb: boolean;
   isEnablePreOrder: boolean;
-  attributes: string;
+  attributes?: any;
   status?: boolean;
   createdBy?: number;
   updatedBy?: number;
@@ -49,6 +50,7 @@ export interface CourierFormData {
   trackingUrlTemplate: string;
   originCityCode: string;
   originBranchCode: string;
+  barcodeFormat: 'CODE_128' | 'CODE_39' | string;
   emailId: string;
   ccEmailIds: string;
   logoUrl: string;
@@ -65,5 +67,5 @@ export interface CourierFormData {
   abwChargeWaiveOff: boolean;
   hasPreAllottedAwb: boolean;
   isEnablePreOrder: boolean;
-  attributes: string;
+  attributes?: any;
 }

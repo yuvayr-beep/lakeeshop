@@ -122,7 +122,7 @@ function SearchSelect<T>({
           setIsOpen(!isOpen);
           setSearch('');
         }}
-        className="w-full h-9 px-3 pr-8 text-left text-sm bg-slate-50/50 hover:bg-slate-50/80 dark:bg-slate-950/30 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-850 dark:text-slate-200 flex items-center justify-between transition-all"
+        className="w-full h-9 px-3 pr-8 text-left text-sm bg-slate-50/50 hover:bg-slate-50/80 dark:bg-slate-950/30 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-800 dark:text-slate-200 flex items-center justify-between transition-all"
       >
         <span className="truncate">
           {selectedItem ? getLabel(selectedItem) : placeholder}
@@ -142,7 +142,7 @@ function SearchSelect<T>({
               onChange={(e) => setSearch(e.target.value)}
               onKeyDown={handleInputKeyDown}
               placeholder="Type to search & press Enter..."
-              className="w-full h-8 px-2 text-xs bg-slate-100/50 dark:bg-slate-950/50 border border-slate-300 dark:border-slate-700 rounded focus:outline-none focus:ring-1 focus:ring-indigo-500 text-slate-850 dark:text-slate-200"
+              className="w-full h-8 px-2 text-xs bg-slate-100/50 dark:bg-slate-950/50 border border-slate-300 dark:border-slate-700 rounded focus:outline-none focus:ring-1 focus:ring-indigo-500 text-slate-800 dark:text-slate-200"
             />
           </div>
           <div className="overflow-y-auto flex-1 max-h-48 py-1">
@@ -271,7 +271,7 @@ export default function QuickProductModal({ open, onClose, onSuccess }: QuickPro
   const [selectedHsnId, setSelectedHsnId] = useState('');
   const [selectedBrandId, setSelectedBrandId] = useState('');
   const [selectedProductTypeId, setSelectedProductTypeId] = useState('');
-  const [selectedShipmentMode, setSelectedShipmentMode] = useState('');
+  const [selectedShipmentMode, setSelectedShipmentMode] = useState('DP');
   const [selectedCategoryId, setSelectedCategoryId] = useState('');
 
   // Dropdown list data
@@ -331,7 +331,7 @@ export default function QuickProductModal({ open, onClose, onSuccess }: QuickPro
       setSelectedHsnId('');
       setSelectedBrandId('');
       setSelectedProductTypeId('');
-      setSelectedShipmentMode('');
+      setSelectedShipmentMode('DP');
       setExpandedIds(new Set());
     } else {
       document.body.style.overflow = '';
@@ -389,55 +389,67 @@ export default function QuickProductModal({ open, onClose, onSuccess }: QuickPro
     const fetchData = async () => {
       setLoadingData(true);
       try {
-        // 1. Fetch HSN
-        const hsnRes = await axiosInstance.get('/prod/hsn', { headers: { Accept: 'application/x-ndjson' } });
-        const parsedHsn = parseNdjson(hsnRes.data);
-        setHsnList(parsedHsn);
+        const [hsnRes, brandRes, typeRes, shipRes, catRes] = await Promise.allSettled([
+          axiosInstance.get('/prod/hsn', { headers: { Accept: 'application/x-ndjson, application/json, */*' } }),
+          axiosInstance.get('/prod/brands', { headers: { Accept: 'application/x-ndjson, application/json, */*' } }),
+          axiosInstance.get('/prod/types', { headers: { Accept: 'application/x-ndjson, application/json, */*' } }),
+          axiosInstance.get('/prod/shipment-modes/all', { headers: { Accept: 'application/x-ndjson, application/json, */*' } }),
+          axiosInstance.get('/prod/categories/client/0/export', { headers: { Accept: 'application/x-ndjson, application/json, */*' } })
+        ]);
 
-        // 2. Fetch Brands
-        const brandRes = await axiosInstance.get('/prod/brands', { headers: { Accept: 'application/x-ndjson' } });
-        const parsedBrands = parseNdjson(brandRes.data);
-        setBrandList(parsedBrands);
+        if (hsnRes.status === 'fulfilled') {
+          setHsnList(parseNdjson(hsnRes.value.data));
+        } else {
+          console.warn('Failed to load HSN codes:', hsnRes.reason);
+        }
 
-        // 3. Fetch Product Types
-        const typeRes = await axiosInstance.get('/prod/types', { headers: { Accept: 'application/x-ndjson' } });
-        const parsedTypes = parseNdjson(typeRes.data);
-        setProductTypeList(parsedTypes);
+        if (brandRes.status === 'fulfilled') {
+          setBrandList(parseNdjson(brandRes.value.data));
+        } else {
+          console.warn('Failed to load brands:', brandRes.reason);
+        }
 
-        // 4. Fetch Shipment Modes
-        const shipRes = await axiosInstance.get('/prod/shipment-modes/all', { headers: { Accept: 'application/x-ndjson' } });
-        const parsedShip = parseNdjson(shipRes.data);
-        setShipmentModeList(parsedShip);
+        if (typeRes.status === 'fulfilled') {
+          setProductTypeList(parseNdjson(typeRes.value.data));
+        } else {
+          console.warn('Failed to load product types:', typeRes.reason);
+        }
 
-        // 5. Fetch Categories
-        const catRes = await axiosInstance.get('/prod/categories/client/0/export', { headers: { Accept: 'application/x-ndjson' } });
-        const parsedCats = parseNdjson(catRes.data);
-        setFlatCategories(parsedCats);
+        if (shipRes.status === 'fulfilled') {
+          setShipmentModeList(parseNdjson(shipRes.value.data));
+        } else {
+          console.warn('Failed to load shipment modes:', shipRes.reason);
+        }
 
-        // Build category tree
-        const map = new Map<number, CategoryNode>();
-        const roots: CategoryNode[] = [];
+        if (catRes.status === 'fulfilled') {
+          const parsedCats = parseNdjson(catRes.value.data);
+          setFlatCategories(parsedCats);
 
-        parsedCats.forEach((cat: any) => {
-          map.set(cat.categoryId, {
-            ...cat,
-            children: [],
+          // Build category tree
+          const map = new Map<number, CategoryNode>();
+          const roots: CategoryNode[] = [];
+
+          parsedCats.forEach((cat: any) => {
+            map.set(cat.categoryId, {
+              ...cat,
+              children: [],
+            });
           });
-        });
 
-        parsedCats.forEach((cat: any) => {
-          const node = map.get(cat.categoryId)!;
-          if (cat.parentId === null || cat.parentId === undefined || !map.has(cat.parentId)) {
-            roots.push(node);
-          } else {
-            const parentNode = map.get(cat.parentId)!;
-            parentNode.children.push(node);
-          }
-        });
+          parsedCats.forEach((cat: any) => {
+            const node = map.get(cat.categoryId)!;
+            if (cat.parentId === null || cat.parentId === undefined || !map.has(cat.parentId)) {
+              roots.push(node);
+            } else {
+              const parentNode = map.get(cat.parentId)!;
+              parentNode.children.push(node);
+            }
+          });
 
-        setTreeCategories(roots);
-
-        // No default category selection - let the user select manually
+          setTreeCategories(roots);
+        } else {
+          console.warn('Failed to load categories:', catRes.reason);
+        }
       } catch (err) {
         console.error('Failed to fetch master data:', err);
         toast.error('Failed to load form dropdown data. Please try again.');
@@ -706,7 +718,7 @@ export default function QuickProductModal({ open, onClose, onSuccess }: QuickPro
       width: null,
       height: null,
       weight: null,
-      preferredShipmentMode: selectedShipmentMode,
+      preferredShipmentMode: selectedShipmentMode || 'DP',
       handlingCode: null,
       isSplit: false,
       splitQuantity: null,
@@ -719,7 +731,7 @@ export default function QuickProductModal({ open, onClose, onSuccess }: QuickPro
       await axiosInstance.post('/prod/products', payload, {
         headers: {
           'Content-Type': 'application/json',
-          'accept': 'application/x-ndjson'
+          'accept': 'application/json'
         }
       });
       toast.success('Product created and published successfully!', { id: toastId });
@@ -817,7 +829,7 @@ export default function QuickProductModal({ open, onClose, onSuccess }: QuickPro
                       value={eanCode}
                       onChange={(e) => setEanCode(e.target.value)}
                       placeholder="e.g. TESTEANCODE113"
-                      className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 focus:border-indigo-500 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-850 dark:text-slate-200 placeholder:text-slate-400 transition-all"
+                      className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 focus:border-indigo-500 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-800 dark:text-slate-200 placeholder:text-slate-400 transition-all"
                     />
                   </div>
 
@@ -1027,7 +1039,7 @@ export default function QuickProductModal({ open, onClose, onSuccess }: QuickPro
                     value={newHsn.code}
                     onChange={(e) => setNewHsn({ ...newHsn, code: e.target.value })}
                     placeholder="e.g. HSNNEW11"
-                    className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-850 dark:text-slate-200 transition-all font-semibold"
+                    className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-800 dark:text-slate-200 transition-all font-semibold"
                   />
                 </div>
                 <div>
@@ -1037,7 +1049,7 @@ export default function QuickProductModal({ open, onClose, onSuccess }: QuickPro
                     value={newHsn.description}
                     onChange={(e) => setNewHsn({ ...newHsn, description: e.target.value })}
                     placeholder="Description"
-                    className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-850 dark:text-slate-200 transition-all"
+                    className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-800 dark:text-slate-200 transition-all"
                   />
                 </div>
                 <div>
@@ -1047,7 +1059,7 @@ export default function QuickProductModal({ open, onClose, onSuccess }: QuickPro
                     value={newHsn.taxPercentage}
                     onChange={(e) => setNewHsn({ ...newHsn, taxPercentage: e.target.value })}
                     placeholder="e.g. 18"
-                    className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-850 dark:text-slate-200 transition-all font-semibold"
+                    className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-800 dark:text-slate-200 transition-all font-semibold"
                   />
                 </div>
                 <div>
@@ -1056,7 +1068,7 @@ export default function QuickProductModal({ open, onClose, onSuccess }: QuickPro
                     type="date"
                     value={newHsn.effectiveFrom}
                     onChange={(e) => setNewHsn({ ...newHsn, effectiveFrom: e.target.value })}
-                    className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-850 dark:text-slate-200 transition-all"
+                    className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-800 dark:text-slate-200 transition-all"
                   />
                 </div>
               </div>
@@ -1084,7 +1096,7 @@ export default function QuickProductModal({ open, onClose, onSuccess }: QuickPro
                     value={newBrand.brandName}
                     onChange={(e) => setNewBrand({ ...newBrand, brandName: e.target.value })}
                     placeholder="Brand Name"
-                    className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-850 dark:text-slate-200 transition-all font-semibold"
+                    className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-800 dark:text-slate-200 transition-all font-semibold"
                   />
                 </div>
                 <div>
@@ -1094,7 +1106,7 @@ export default function QuickProductModal({ open, onClose, onSuccess }: QuickPro
                     value={newBrand.description}
                     onChange={(e) => setNewBrand({ ...newBrand, description: e.target.value })}
                     placeholder="Description"
-                    className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-855 dark:text-slate-200 transition-all"
+                    className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-800 dark:text-slate-200 transition-all"
                   />
                 </div>
                 <div>
@@ -1104,7 +1116,7 @@ export default function QuickProductModal({ open, onClose, onSuccess }: QuickPro
                     value={newBrand.logoUrl}
                     onChange={(e) => setNewBrand({ ...newBrand, logoUrl: e.target.value })}
                     placeholder="e.g. lakeeshop.com"
-                    className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-855 dark:text-slate-200 transition-all"
+                    className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-800 dark:text-slate-200 transition-all"
                   />
                 </div>
                 <div>
@@ -1114,7 +1126,7 @@ export default function QuickProductModal({ open, onClose, onSuccess }: QuickPro
                     value={newBrand.email}
                     onChange={(e) => setNewBrand({ ...newBrand, email: e.target.value })}
                     placeholder="e.g. brand@gmail.com"
-                    className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-855 dark:text-slate-200 transition-all"
+                    className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-800 dark:text-slate-200 transition-all"
                   />
                 </div>
                 <div>
@@ -1124,7 +1136,7 @@ export default function QuickProductModal({ open, onClose, onSuccess }: QuickPro
                     value={newBrand.ccEmail}
                     onChange={(e) => setNewBrand({ ...newBrand, ccEmail: e.target.value })}
                     placeholder="e.g. brand-cc@gmail.com"
-                    className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-855 dark:text-slate-200 transition-all"
+                    className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-800 dark:text-slate-200 transition-all"
                   />
                 </div>
               </div>
@@ -1156,7 +1168,7 @@ export default function QuickProductModal({ open, onClose, onSuccess }: QuickPro
                       setNewType({ ...newType, displayName: name, code });
                     }}
                     placeholder="Product Type Name (e.g. Smart Phone)"
-                    className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-855 dark:text-slate-200 transition-all font-semibold"
+                    className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-800 dark:text-slate-200 transition-all font-semibold"
                   />
                 </div>
                 <div>
@@ -1166,7 +1178,7 @@ export default function QuickProductModal({ open, onClose, onSuccess }: QuickPro
                     value={newType.code}
                     onChange={(e) => setNewType({ ...newType, code: e.target.value.toUpperCase().replace(/[^A-Z0-9]+/g, '_') })}
                     placeholder="e.g. PHONE1"
-                    className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-855 dark:text-slate-200 transition-all font-mono font-semibold"
+                    className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-800 dark:text-slate-200 transition-all font-mono font-semibold"
                   />
                 </div>
                 <div>
@@ -1176,7 +1188,7 @@ export default function QuickProductModal({ open, onClose, onSuccess }: QuickPro
                     value={newType.namingTemplate}
                     onChange={(e) => setNewType({ ...newType, namingTemplate: e.target.value })}
                     placeholder="e.g. {brand} {model_name} {capacity} {color}"
-                    className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-855 dark:text-slate-200 transition-all"
+                    className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-800 dark:text-slate-200 transition-all"
                   />
                 </div>
               </div>
@@ -1194,7 +1206,7 @@ export default function QuickProductModal({ open, onClose, onSuccess }: QuickPro
             <div className="bg-white dark:bg-slate-900 rounded-xl w-full max-w-md overflow-hidden border border-slate-200 dark:border-slate-800 shadow-2xl">
               <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
                 <span className="text-sm font-semibold text-slate-700 dark:text-slate-300">Add Category</span>
-                <button type="button" onClick={() => setShowAddCategory(false)} className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-405 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"><X size={14} /></button>
+                <button type="button" onClick={() => setShowAddCategory(false)} className="w-7 h-7 flex items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"><X size={14} /></button>
               </div>
               <div className="p-4 space-y-3">
                 <div>
@@ -1208,7 +1220,7 @@ export default function QuickProductModal({ open, onClose, onSuccess }: QuickPro
                       setNewCategory({ ...newCategory, categoryName: name, categoryCode: code });
                     }}
                     placeholder="Category Name"
-                    className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-850 dark:text-slate-200 transition-all font-semibold"
+                    className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-800 dark:text-slate-200 transition-all font-semibold"
                   />
                 </div>
                 <div>
@@ -1218,7 +1230,7 @@ export default function QuickProductModal({ open, onClose, onSuccess }: QuickPro
                     value={newCategory.categoryCode}
                     onChange={(e) => setNewCategory({ ...newCategory, categoryCode: e.target.value.toUpperCase().replace(/[^A-Z0-9]+/g, '_') })}
                     placeholder="e.g. ELECTRONICS"
-                    className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-850 dark:text-slate-200 transition-all font-mono font-semibold"
+                    className="w-full h-9 px-3 text-sm bg-slate-50/50 focus:bg-white dark:bg-slate-950/20 dark:focus:bg-slate-900 border border-slate-300 hover:border-slate-400 dark:border-slate-700/80 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 text-slate-800 dark:text-slate-200 transition-all font-mono font-semibold"
                   />
                 </div>
                 <div>

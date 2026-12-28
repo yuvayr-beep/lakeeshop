@@ -32,10 +32,16 @@ import {
 import { awbBatchJobsService } from '@/services/awbBatchJobs.service';
 
 export const AwbBatchJobsClient: React.FC = () => {
-  // Today's date string YYYY-MM-DD
-  const todayStr = useMemo(() => new Date().toISOString().split('T')[0], []);
+  // Today's date string YYYY-MM-DD (Local timezone)
+  const todayStr = useMemo(() => {
+    const d = new Date();
+    const year = d.getFullYear();
+    const month = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  }, []);
 
-  // Filter States (defaulting fromDate and toDate to current date)
+  // Filter States (defaulting both fromDate and toDate to current date)
   const [fromDate, setFromDate] = useState<string>(todayStr);
   const [toDate, setToDate] = useState<string>(todayStr);
   const [selectedPartnerId, setSelectedPartnerId] = useState<string>('');
@@ -51,7 +57,8 @@ export const AwbBatchJobsClient: React.FC = () => {
   const [jobs, setJobs] = useState<AwbBatchJobItem[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [actionLoadingJobId, setActionLoadingJobId] = useState<string | null>(null);
-  const [downloadingJobId, setDownloadingJobId] = useState<string | null>(null);
+  const [downloadingSuccessJobId, setDownloadingSuccessJobId] = useState<string | null>(null);
+  const [downloadingFailedJobId, setDownloadingFailedJobId] = useState<string | null>(null);
   const [copiedJobId, setCopiedJobId] = useState<string | null>(null);
 
   // Search filter inside table
@@ -152,26 +159,44 @@ export const AwbBatchJobsClient: React.FC = () => {
     return () => clearInterval(interval);
   }, [jobs]);
 
-  // Search Filter logic
+  // Search and Date Filter logic
   const filteredJobs = useMemo(() => {
-    if (!searchQuery.trim()) return jobs;
+    let list = jobs;
+
+    // Filter by date range (from / to)
+    if (fromDate) {
+      list = list.filter((j) => {
+        if (!j.startedAt) return true;
+        const jobDate = j.startedAt.split('T')[0].split(' ')[0];
+        return jobDate >= fromDate;
+      });
+    }
+    if (toDate) {
+      list = list.filter((j) => {
+        if (!j.startedAt) return true;
+        const jobDate = j.startedAt.split('T')[0].split(' ')[0];
+        return jobDate <= toDate;
+      });
+    }
+
+    if (!searchQuery.trim()) return list;
     const q = searchQuery.toLowerCase().trim();
-    return jobs.filter(
+    return list.filter(
       (j) =>
         j.jobId.toLowerCase().includes(q) ||
         j.courierServiceName.toLowerCase().includes(q) ||
         j.shipMode.toLowerCase().includes(q) ||
         j.status.toLowerCase().includes(q)
     );
-  }, [jobs, searchQuery]);
+  }, [jobs, fromDate, toDate, searchQuery]);
 
   // Summary Metrics
-  const totalJobsCount = jobs.length;
-  const inProgressCount = useMemo(() => jobs.filter((j) => j.status === 'IN_PROGRESS').length, [jobs]);
-  const pausedCount = useMemo(() => jobs.filter((j) => j.status === 'PAUSED').length, [jobs]);
-  const completedCount = useMemo(() => jobs.filter((j) => j.status === 'COMPLETED').length, [jobs]);
-  const abortedCount = useMemo(() => jobs.filter((j) => j.status === 'ABORTED').length, [jobs]);
-  const totalFailedCount = useMemo(() => jobs.reduce((sum, j) => sum + (j.failedCount || 0), 0), [jobs]);
+  const totalJobsCount = filteredJobs.length;
+  const inProgressCount = useMemo(() => filteredJobs.filter((j) => j.status === 'IN_PROGRESS').length, [filteredJobs]);
+  const pausedCount = useMemo(() => filteredJobs.filter((j) => j.status === 'PAUSED').length, [filteredJobs]);
+  const completedCount = useMemo(() => filteredJobs.filter((j) => j.status === 'COMPLETED').length, [filteredJobs]);
+  const abortedCount = useMemo(() => filteredJobs.filter((j) => j.status === 'ABORTED').length, [filteredJobs]);
+  const totalFailedCount = useMemo(() => filteredJobs.reduce((sum, j) => sum + (j.failedCount || 0), 0), [filteredJobs]);
 
   // Action Handlers with Strict State Validation Rules
   const handleStartJob = async (job: AwbBatchJobItem) => {
@@ -258,8 +283,24 @@ export const AwbBatchJobsClient: React.FC = () => {
     }
   };
 
+  const handleDownloadSuccessReport = async (jobId: string) => {
+    setDownloadingSuccessJobId(jobId);
+    const toastId = toast.loading(`Downloading success requests spreadsheet for ${jobId}...`);
+    try {
+      await awbBatchJobsService.downloadSuccessReport(jobId, 'excel');
+      toast.success('Success requests report downloaded successfully!', { id: toastId });
+    } catch (err: any) {
+      console.error('Download Success Report Error:', err);
+      toast.error(err?.response?.data?.message || err?.message || 'Failed to download success report', {
+        id: toastId,
+      });
+    } finally {
+      setDownloadingSuccessJobId(null);
+    }
+  };
+
   const handleDownloadFailedReport = async (jobId: string) => {
-    setDownloadingJobId(jobId);
+    setDownloadingFailedJobId(jobId);
     const toastId = toast.loading(`Downloading failed requests spreadsheet for ${jobId}...`);
     try {
       await awbBatchJobsService.downloadFailedReport(jobId, 'excel');
@@ -270,7 +311,7 @@ export const AwbBatchJobsClient: React.FC = () => {
         id: toastId,
       });
     } finally {
-      setDownloadingJobId(null);
+      setDownloadingFailedJobId(null);
     }
   };
 
@@ -444,7 +485,7 @@ export const AwbBatchJobsClient: React.FC = () => {
                 <th className="p-4 text-center">Success</th>
                 <th className="p-4 text-center">Failed</th>
                 <th className="p-4 w-36">Progress</th>
-                <th className="p-4 text-center w-36">Actions</th>
+                <th className="p-4 text-center w-44">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-xs font-medium">
@@ -474,7 +515,8 @@ export const AwbBatchJobsClient: React.FC = () => {
               ) : (
                 filteredJobs.map((job, index) => {
                   const isActionLoading = actionLoadingJobId === job.jobId;
-                  const isDownloading = downloadingJobId === job.jobId;
+                  const isDownloadingSuccess = downloadingSuccessJobId === job.jobId;
+                  const isDownloadingFailed = downloadingFailedJobId === job.jobId;
 
                   // Render Status Badge
                   let statusBadge = (
@@ -563,15 +605,41 @@ export const AwbBatchJobsClient: React.FC = () => {
 
                       {/* Success */}
                       <td className="p-4 text-center font-bold text-emerald-600 dark:text-emerald-400">
-                        {job.successCount}
+                        {job.successCount > 0 ? (
+                          <button
+                            onClick={() => handleDownloadSuccessReport(job.jobId)}
+                            disabled={isDownloadingSuccess}
+                            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 font-bold border border-emerald-200 dark:border-emerald-900/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 transition-all cursor-pointer shadow-2xs group"
+                            title={`Download ${job.successCount} Successful Requests (.xlsx)`}
+                          >
+                            <span>{job.successCount}</span>
+                            {isDownloadingSuccess ? (
+                              <Loader2 size={11} className="animate-spin" />
+                            ) : (
+                              <Download size={11} className="opacity-70 group-hover:opacity-100 transition-opacity" />
+                            )}
+                          </button>
+                        ) : (
+                          '0'
+                        )}
                       </td>
 
                       {/* Failed */}
                       <td className="p-4 text-center font-bold text-red-600 dark:text-red-400">
                         {job.failedCount > 0 ? (
-                          <span className="px-2 py-0.5 rounded bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 font-bold border border-red-200 dark:border-red-900/50">
-                            {job.failedCount}
-                          </span>
+                          <button
+                            onClick={() => handleDownloadFailedReport(job.jobId)}
+                            disabled={isDownloadingFailed}
+                            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-400 font-bold border border-red-200 dark:border-red-900/50 hover:bg-red-100 dark:hover:bg-red-900/60 transition-all cursor-pointer shadow-2xs group"
+                            title={`Download ${job.failedCount} Failed Requests (.xlsx)`}
+                          >
+                            <span>{job.failedCount}</span>
+                            {isDownloadingFailed ? (
+                              <Loader2 size={11} className="animate-spin" />
+                            ) : (
+                              <Download size={11} className="opacity-70 group-hover:opacity-100 transition-opacity" />
+                            )}
+                          </button>
                         ) : (
                           '0'
                         )}
@@ -637,14 +705,32 @@ export const AwbBatchJobsClient: React.FC = () => {
                             {isActionLoading ? <Loader2 size={14} className="animate-spin" /> : <Square size={14} />}
                           </button>
 
+                          {/* Download Success Report */}
+                          <button
+                            onClick={() => handleDownloadSuccessReport(job.jobId)}
+                            disabled={isDownloadingSuccess || job.successCount === 0}
+                            className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 disabled:opacity-30 disabled:cursor-not-allowed transition-all shadow-2xs"
+                            title={
+                              job.successCount > 0
+                                ? `Download Success Requests (.xlsx) (${job.successCount} items)`
+                                : 'No success requests to download'
+                            }
+                          >
+                            {isDownloadingSuccess ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+                          </button>
+
                           {/* Download Failed Report */}
                           <button
                             onClick={() => handleDownloadFailedReport(job.jobId)}
-                            disabled={isDownloading || job.failedCount === 0}
-                            className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/50 disabled:opacity-30 disabled:cursor-not-allowed transition-all shadow-2xs"
-                            title={job.failedCount > 0 ? 'Download Failed Requests (.xlsx)' : 'No failed requests'}
+                            disabled={isDownloadingFailed || job.failedCount === 0}
+                            className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50 disabled:opacity-30 disabled:cursor-not-allowed transition-all shadow-2xs"
+                            title={
+                              job.failedCount > 0
+                                ? `Download Failed Requests (.xlsx) (${job.failedCount} items)`
+                                : 'No failed requests to download'
+                            }
                           >
-                            {isDownloading ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+                            {isDownloadingFailed ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
                           </button>
                         </div>
                       </td>

@@ -21,6 +21,7 @@ interface ProductGridProps {
   onPerPageChange: (n: number) => void;
   stockMap?: Record<string | number, number>;
   stockBreakdownMap?: Record<string | number, HierarchicalStockBreakdownDto>;
+  showAllActive?: boolean;
 }
 
 const statusConfig: Record<string, { label: string; variant: 'success' | 'warning' | 'muted' | 'danger' }> = {
@@ -112,7 +113,7 @@ function ImageCarouselModal({ images, productName, open, onClose }: ImageCarouse
 
 export default function ProductGrid({
   products, selectedIds, onSelectionChange, onEdit, onView,
-  page, perPage, total, totalPages, onPageChange, onPerPageChange, stockMap, stockBreakdownMap,
+  page, perPage, total, totalPages, onPageChange, onPerPageChange, stockMap, stockBreakdownMap, showAllActive = false,
 }: ProductGridProps) {
   const [imageModalOpen, setImageModalOpen] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
@@ -138,8 +139,8 @@ export default function ProductGrid({
     }
   };
 
-  const start = (page - 1) * perPage + 1;
-  const end = Math.min(page * perPage, total);
+  const start = total === 0 ? 0 : showAllActive ? 1 : (page - 1) * perPage + 1;
+  const end = showAllActive ? total : Math.min(page * perPage, total);
 
   const pageNumbers: (number | string)[] = [];
   if (totalPages <= 7) {
@@ -258,7 +259,7 @@ export default function ProductGrid({
 
                   <div className="mt-1.5 flex items-center justify-between text-[11px]">
                     <span className="text-slate-500 dark:text-slate-400 flex items-center gap-1">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0" title="Live Stock SSE" />
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" title="Available Stock" />
                       Avl Stock:
                     </span>
                     {(stockMap && stockMap[p.id] === undefined && (!stockBreakdownMap || !stockBreakdownMap[p.id])) ? (
@@ -391,50 +392,58 @@ export default function ProductGrid({
           </span>
           <div className="flex items-center gap-1.5">
             <span className="text-xs text-black dark:text-slate-400">Per page:</span>
-            <select
-              value={perPage}
-              onChange={(e) => onPerPageChange(Number(e.target.value))}
-              className="h-7 px-2 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 text-black dark:text-slate-300"
-            >
-              {PER_PAGE_OPTIONS.map((opt) => (
-                <option key={`per-page-${opt}`} value={opt}>{opt}</option>
-              ))}
-            </select>
+            {showAllActive ? (
+              <span className="inline-flex items-center h-7 px-2.5 text-xs font-semibold bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 rounded-md">
+                ALL
+              </span>
+            ) : (
+              <select
+                value={perPage}
+                onChange={(e) => onPerPageChange(Number(e.target.value))}
+                className="h-7 px-2 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 text-black dark:text-slate-300"
+              >
+                {PER_PAGE_OPTIONS.map((opt) => (
+                  <option key={`per-page-${opt}`} value={opt}>{opt}</option>
+                ))}
+              </select>
+            )}
           </div>
         </div>
 
-        <div className="flex items-center gap-1">
-          <button
-            onClick={() => onPageChange(page - 1)}
-            disabled={page === 1}
-            className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed text-black dark:text-slate-400 transition-colors"
-          >
-            <ChevronLeft size={14} />
-          </button>
-          {pageNumbers.map((pn, idx) =>
-            typeof pn === 'string' ? (
-              <span key={`ellipsis-${idx}`} className="px-1 text-xs text-black dark:text-slate-400">…</span>
-            ) : (
-              <button
-                key={`page-${pn}`}
-                onClick={() => onPageChange(pn)}
-                className={`w-7 h-7 rounded-lg text-xs font-medium transition-colors ${pn === page
-                  ? 'bg-blue-600 text-white shadow-sm'
-                  : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-black dark:text-slate-400'
-                  }`}
-              >
-                {pn}
-              </button>
-            )
-          )}
-          <button
-            onClick={() => onPageChange(page + 1)}
-            disabled={page === totalPages}
-            className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed text-black dark:text-slate-400 transition-colors"
-          >
-            <ChevronRight size={14} />
-          </button>
-        </div>
+        {!showAllActive && (
+          <div className="flex items-center gap-1">
+            <button
+              onClick={() => onPageChange(page - 1)}
+              disabled={page === 1}
+              className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed text-black dark:text-slate-400 transition-colors"
+            >
+              <ChevronLeft size={14} />
+            </button>
+            {pageNumbers.map((pn, idx) =>
+              typeof pn === 'string' ? (
+                <span key={`ellipsis-${idx}`} className="px-1 text-xs text-black dark:text-slate-400">…</span>
+              ) : (
+                <button
+                  key={`page-${pn}`}
+                  onClick={() => onPageChange(pn)}
+                  className={`w-7 h-7 rounded-lg text-xs font-medium transition-colors ${pn === page
+                    ? 'bg-blue-600 text-white shadow-sm'
+                    : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-black dark:text-slate-400'
+                    }`}
+                >
+                  {pn}
+                </button>
+              )
+            )}
+            <button
+              onClick={() => onPageChange(page + 1)}
+              disabled={page === totalPages}
+              className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed text-black dark:text-slate-400 transition-colors"
+            >
+              <ChevronRight size={14} />
+            </button>
+          </div>
+        )}
       </div>
 
       <StockBreakdownModal

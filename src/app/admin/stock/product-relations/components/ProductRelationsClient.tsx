@@ -511,7 +511,7 @@ export default function ProductRelationsClient() {
           </div>
         ) : paginatedRelations.length === 0 ? (
           <div className="flex-1 flex flex-col items-center justify-center py-16 text-slate-400 px-4">
-            <Boxes size={40} className="text-slate-300 dark:text-slate-750 mb-3" />
+            <Boxes size={40} className="text-slate-300 dark:text-slate-700 mb-3" />
             <p className="text-xs font-semibold">No product relations found</p>
             <p className="text-[11px] text-slate-500 mt-1">Try searching another term or create a new mapping.</p>
           </div>
@@ -562,7 +562,7 @@ export default function ProductRelationsClient() {
                   </th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-150 dark:divide-slate-800/80">
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800/80">
                 {paginatedRelations.map((parent, pIndex) => {
                   const isExpanded = expandedRowIds.has(parent.parentId);
                   const hasChildren = parent.children && parent.children.length > 0;
@@ -582,7 +582,7 @@ export default function ProductRelationsClient() {
                           {hasChildren ? (
                             <button
                               type="button"
-                              className="w-5 h-5 flex items-center justify-center rounded hover:bg-slate-100 dark:hover:bg-slate-850 text-slate-400 hover:text-slate-650 transition-colors flex-shrink-0"
+                              className="w-5 h-5 flex items-center justify-center rounded hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-600 transition-colors flex-shrink-0"
                             >
                               {isExpanded ? (
                                 <ChevronDown size={14} className="text-slate-500" />
@@ -602,7 +602,7 @@ export default function ProductRelationsClient() {
 
                         {/* SKU */}
                         <td className="py-3.5 px-4 text-xs font-bold text-slate-900 dark:text-white truncate">
-                          <span className="bg-slate-100 dark:bg-slate-800 text-slate-750 dark:text-slate-350 px-2 py-1 rounded-md font-mono tracking-wider">
+                          <span className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-2 py-1 rounded-md font-mono tracking-wider">
                             {parent.parentCode}
                           </span>
                         </td>
@@ -647,7 +647,7 @@ export default function ProductRelationsClient() {
                           className={`transition-colors ${
                             selectedChildIds.has(child.productId)
                               ? 'bg-red-50/30 dark:bg-red-950/20'
-                              : 'bg-slate-50/40 dark:bg-slate-900/10 hover:bg-slate-100/50 dark:hover:bg-slate-850/10'
+                              : 'bg-slate-50/40 dark:bg-slate-900/10 hover:bg-slate-100/50 dark:hover:bg-slate-800/10'
                           }`}
                         >
                           {/* Indentation guide */}
@@ -668,7 +668,7 @@ export default function ProductRelationsClient() {
                           </td>
 
                           {/* Child SKU */}
-                          <td className="py-3 px-4 text-xs font-bold text-slate-700 dark:text-slate-350 truncate">
+                          <td className="py-3 px-4 text-xs font-bold text-slate-700 dark:text-slate-300 truncate">
                             <div className="flex items-center gap-2 pl-2">
                               <span className="bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 px-2 py-0.5 rounded font-mono tracking-wider">
                                 {child.productCode}
@@ -677,7 +677,7 @@ export default function ProductRelationsClient() {
                           </td>
 
                           {/* Child Name */}
-                          <td className="py-3 px-4 text-xs font-medium text-slate-650 dark:text-slate-300 truncate">
+                          <td className="py-3 px-4 text-xs font-medium text-slate-600 dark:text-slate-300 truncate">
                             <div className="flex items-center gap-2">
                               <Link2 size={13} className="text-emerald-500 flex-shrink-0" />
                               <span className="truncate">{child.productName}</span>
@@ -730,7 +730,7 @@ export default function ProductRelationsClient() {
                         setItemsPerPage(Number(e.target.value));
                         setCurrentPage(1);
                       }}
-                      className="h-7 px-2 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 text-black dark:text-slate-350 cursor-pointer font-medium"
+                      className="h-7 px-2 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-500 text-black dark:text-slate-300 cursor-pointer font-medium"
                     >
                       <option value={10}>10</option>
                       <option value={15}>15</option>
@@ -805,7 +805,7 @@ export default function ProductRelationsClient() {
                 setDeleteConfirmOpen(false);
                 setRelationToDelete(null);
               }}
-              className="px-4 py-2 border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-850 text-xs font-bold rounded-xl text-slate-650 dark:text-slate-300 transition-all"
+              className="px-4 py-2 border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold rounded-xl text-slate-600 dark:text-slate-300 transition-all"
             >
               Cancel
             </button>
@@ -827,7 +827,7 @@ export default function ProductRelationsClient() {
               Are you sure you want to remove the variant relation?
             </p>
             <p className="text-[10px] text-slate-400 dark:text-slate-500 mt-1 font-medium leading-relaxed">
-              This action will break the mapping connection for child variant <span className="font-mono bg-slate-100 dark:bg-slate-800 px-1 py-0.5 rounded text-slate-700 dark:text-slate-350">{relationToDelete?.childName}</span>.
+              This action will break the mapping connection for child variant <span className="font-mono bg-slate-100 dark:bg-slate-800 px-1 py-0.5 rounded text-slate-700 dark:text-slate-300">{relationToDelete?.childName}</span>.
             </p>
           </div>
         </div>
@@ -843,7 +843,7 @@ export default function ProductRelationsClient() {
           <div className="flex gap-2">
             <button
               onClick={() => setBatchDeleteConfirmOpen(false)}
-              className="px-4 py-2 border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-850 text-xs font-bold rounded-xl text-slate-650 dark:text-slate-300 transition-all"
+              className="px-4 py-2 border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-bold rounded-xl text-slate-600 dark:text-slate-300 transition-all"
             >
               Cancel
             </button>

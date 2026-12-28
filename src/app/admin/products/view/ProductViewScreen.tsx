@@ -9,6 +9,10 @@ import {
 import axiosInstance from '@/lib/axios';
 import Badge from '@/components/ui/Badge';
 import StockBreakdownModal from '../components/StockBreakdownModal';
+import BulkDescriptionFormatModal from '../list/components/BulkDescriptionFormatModal';
+import { Sparkles } from 'lucide-react';
+import { canAccessDescriptionFormatter } from '@/lib/descriptionFormatter';
+import { getMediaViewUrl } from '@/services/mediaApi';
 
 export interface HierarchicalStockItem {
   productId: number;
@@ -73,6 +77,7 @@ interface ProductDetails {
   isBlocked: boolean;
   status: boolean;
   defaultCourierPrice?: number | null;
+  countryOfOrigin?: string | null;
   images: ProductImage[];
   dimensions?: {
     width: number;
@@ -158,6 +163,7 @@ Noise Health Suite: Get started on your fitness journey with a whole range of we
 150+ cloud-based watch faces: A new day calls for a new face. Choose from over 150+ watch faces options available.`,
   longDescriptionHtml: '<h3>Massive 1.85" display</h3><p>See everyday data clearly under the brightest sun on the 1.85" TFT LCD that sports 550 nits of brightness.</p><h3>BT calling</h3><p>Talk directly to your loved ones from your wrist; manage calls, access your favourite contacts and dial from the dial pad.</p>',
   productStatusCode: 'ACTIVE',
+  countryOfOrigin: 'India',
   isOffline: false,
   isBlocked: false,
   status: true,
@@ -315,6 +321,19 @@ const parseSingleProduct = (resData: any): any => {
   return parsed.length > 0 ? parsed[0] : null;
 };
 
+const sanitizeDescriptionValue = (value?: string | null): string => {
+  if (typeof value !== 'string') return '';
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+  const stripped = trimmed
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/<[^>]*>/g, '')
+    .trim()
+    .toUpperCase();
+  if (stripped === 'NULL' || stripped === 'UNDEFINED') return '';
+  return trimmed;
+};
+
 export default function ProductViewScreen({ sku }: ProductViewScreenProps) {
   const router = useRouter();
   const [product, setProduct] = useState<ProductDetails | null>(null);
@@ -343,15 +362,44 @@ export default function ProductViewScreen({ sku }: ProductViewScreenProps) {
   const [realtimeStock, setRealtimeStock] = useState<number | null>(null);
   const [stockBreakdown, setStockBreakdown] = useState<HierarchicalStockBreakdownDto | null>(null);
   const [showBreakdownModal, setShowBreakdownModal] = useState<boolean>(false);
+  const [canFormatDescriptions, setCanFormatDescriptions] = useState<boolean>(false);
+  const [descFormatModalOpen, setDescFormatModalOpen] = useState<boolean>(false);
+
+  useEffect(() => {
+    setCanFormatDescriptions(canAccessDescriptionFormatter());
+  }, []);
 
   const parseStockData = (parsedJson: any, targetProductId: number): HierarchicalStockBreakdownDto | null => {
     if (parsedJson === undefined || parsedJson === null) return null;
 
-    const rawObj = (parsedJson && typeof parsedJson === 'object' && 'data' in parsedJson && typeof parsedJson.data === 'object' && parsedJson.data !== null)
-      ? parsedJson.data
-      : parsedJson;
+    const rawObj =
+      parsedJson &&
+      typeof parsedJson === 'object' &&
+      'data' in parsedJson &&
+      parsedJson.data !== undefined &&
+      parsedJson.data !== null
+        ? parsedJson.data
+        : parsedJson;
 
-    if (typeof rawObj === 'number') {
+    if (typeof rawObj === 'string') {
+      const trimmed = rawObj.trim();
+      if (!trimmed) return null;
+      try {
+        return parseStockData(JSON.parse(trimmed), targetProductId);
+      } catch {
+        const num = Number(trimmed);
+        if (!Number.isNaN(num)) {
+          return {
+            productId: targetProductId,
+            individualQty: num,
+            totalQty: num,
+          };
+        }
+        return null;
+      }
+    }
+
+    if (typeof rawObj === 'number' && !Number.isNaN(rawObj)) {
       return {
         productId: targetProductId,
         individualQty: rawObj,
@@ -359,27 +407,66 @@ export default function ProductViewScreen({ sku }: ProductViewScreenProps) {
       };
     }
 
-    if (typeof parsedJson === 'number') {
+    if (Array.isArray(rawObj)) {
+      const totalQty = rawObj.reduce((sum, item) => sum + (Number(item?.availableQty) || 0), 0);
+      const matching =
+        rawObj.find((it) => Number(it?.productId) === Number(targetProductId)) || rawObj[0];
       return {
-        productId: targetProductId,
-        individualQty: parsedJson,
-        totalQty: parsedJson,
+        productId: Number(matching?.productId || targetProductId),
+        productCode: matching?.productCode,
+        productName: matching?.productName,
+        relationRole: matching?.relationRole || 'INDEPENDENT',
+        individualQty: Number(matching?.availableQty) || totalQty,
+        totalQty,
+        breakdown: rawObj,
       };
     }
 
-    if (rawObj && typeof rawObj === 'object' && ('individualQty' in rawObj || 'totalQty' in rawObj || 'availableQty' in rawObj)) {
-      const individualQty = typeof rawObj.individualQty === 'number' ? rawObj.individualQty : (typeof rawObj.availableQty === 'number' ? rawObj.availableQty : 0);
-      const totalQty = typeof rawObj.totalQty === 'number' ? rawObj.totalQty : individualQty;
-
-      return {
-        productId: Number(rawObj.productId || targetProductId),
-        productCode: rawObj.productCode,
-        productName: rawObj.productName,
-        relationRole: rawObj.relationRole || 'INDEPENDENT',
-        individualQty,
-        totalQty,
-        breakdown: Array.isArray(rawObj.breakdown) ? rawObj.breakdown : [],
+    if (rawObj && typeof rawObj === 'object') {
+      const breakdownList = Array.isArray(rawObj.breakdown) ? rawObj.breakdown : [];
+      const toNum = (v: unknown): number | null => {
+        if (v === undefined || v === null || v === '') return null;
+        const n = Number(v);
+        return Number.isNaN(n) ? null : n;
       };
+
+      const indCandidate =
+        toNum(rawObj.individualQty) ??
+        toNum(rawObj.availableQty) ??
+        toNum(rawObj.availableStock) ??
+        toNum(rawObj.quantity) ??
+        toNum(rawObj.qty);
+
+      const totalCandidate =
+        toNum(rawObj.totalQty) ??
+        toNum(rawObj.totalHierarchicalAvailableQty) ??
+        toNum(rawObj.totalAvailableQty) ??
+        toNum(rawObj.totalStock) ??
+        indCandidate;
+
+      if (indCandidate !== null || totalCandidate !== null || breakdownList.length > 0) {
+        const breakdownTotal = breakdownList.reduce(
+          (sum: number, item: any) => sum + (Number(item?.availableQty) || 0),
+          0
+        );
+        const matchingItem =
+          breakdownList.find((it: any) => Number(it?.productId) === Number(targetProductId)) ||
+          breakdownList[0];
+        const individualQty =
+          indCandidate ?? (matchingItem ? Number(matchingItem.availableQty) || 0 : breakdownTotal);
+        const totalQty =
+          totalCandidate ?? (breakdownList.length > 0 ? breakdownTotal : individualQty);
+
+        return {
+          productId: Number(rawObj.productId || targetProductId),
+          productCode: rawObj.productCode,
+          productName: rawObj.productName,
+          relationRole: rawObj.relationRole || matchingItem?.relationRole || 'INDEPENDENT',
+          individualQty,
+          totalQty,
+          breakdown: breakdownList,
+        };
+      }
     }
 
     return null;
@@ -389,42 +476,64 @@ export default function ProductViewScreen({ sku }: ProductViewScreenProps) {
   useEffect(() => {
     if (!product || !product.id) return;
     const productId = Number(product.id);
+    if (!productId || Number.isNaN(productId)) return;
     let isSubscribed = true;
     let retryTimer: NodeJS.Timeout | null = null;
     const controller = new AbortController();
+    setRealtimeStock(null);
+    setStockBreakdown(null);
 
-    const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL || 'https://v2.lakeetech.com';
-    const cleanBase = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
-    const authToken = (typeof window !== 'undefined' ? localStorage.getItem('accessToken') : null) || 'erp-init-2025';
-    const targetUrl = `${cleanBase}/stock/availability/${productId}/stream`;
+    const authToken = (typeof window !== 'undefined' ? localStorage.getItem('accessToken') : null) || '';
+    const targetUrl = `/api/proxy/stock/availability/${productId}/stream`;
+
+    async function fetchInitialStockSnapshot() {
+      const endpoints = [
+        `/stock/availability/${productId}`,
+        `/stock/summary/${productId}/breakdown`,
+        `/stock/summary/${productId}`,
+      ];
+
+      for (const endpoint of endpoints) {
+        if (!isSubscribed || controller.signal.aborted) return;
+        try {
+          console.log(`[Live Stock REST Request] GET ${endpoint}`);
+          const res = await axiosInstance.get<any>(endpoint, {
+            headers: { Accept: 'application/json, */*' },
+            signal: controller.signal,
+          });
+          console.log(`[Live Stock REST Response] ${endpoint} Product ID ${productId} Data:`, res.data);
+          const initialDto = parseStockData(res.data, productId);
+          if (initialDto && isSubscribed) {
+            setStockBreakdown(initialDto);
+            setRealtimeStock(initialDto.totalQty);
+            return;
+          }
+        } catch (err) {
+          if (controller.signal.aborted || !isSubscribed) return;
+          console.warn(`[Live Stock REST Response Error] ${endpoint} Product ID ${productId}:`, err);
+        }
+      }
+    }
 
     async function startStockStream() {
       console.log(`[Live Stock SSE Request] Product ID ${productId} -> Connecting to: ${targetUrl}`, {
         productId,
         url: targetUrl,
-        headers: { Authorization: `Bearer ${authToken.substring(0, 10)}...`, Accept: 'text/event-stream' }
       });
 
       try {
-        // Initial REST GET fallback
-        try {
-          console.log(`[Live Stock REST Request] GET /stock/availability/${productId}`);
-          const res = await axiosInstance.get<any>(`/stock/availability/${productId}`);
-          console.log(`[Live Stock REST Response] Product ID ${productId} Data:`, res.data);
-          const initialDto = parseStockData(res.data, productId);
-          if (initialDto && isSubscribed) {
-            setStockBreakdown(initialDto);
-            setRealtimeStock(initialDto.totalQty);
-          }
-        } catch (err) {
-          console.warn(`[Live Stock REST Response Error] Product ID ${productId}:`, err);
+        await fetchInitialStockSnapshot();
+        if (!isSubscribed || controller.signal.aborted) return;
+
+        const streamHeaders: Record<string, string> = {
+          Accept: 'text/event-stream',
+        };
+        if (authToken) {
+          streamHeaders.Authorization = `Bearer ${authToken}`;
         }
 
         const response = await fetch(targetUrl, {
-          headers: {
-            'Authorization': `Bearer ${authToken}`,
-            'Accept': 'text/event-stream',
-          },
+          headers: streamHeaders,
           signal: controller.signal,
         });
 
@@ -451,22 +560,20 @@ export default function ProductViewScreen({ sku }: ProductViewScreenProps) {
           if (done) break;
 
           buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split('\n');
+          const lines = buffer.split(/\r?\n/);
           buffer = lines.pop() || '';
 
           for (const line of lines) {
             const trimmed = line.trim();
             if (trimmed.startsWith('data:')) {
               const jsonStr = trimmed.substring(5).trim();
-              try {
-                const data = JSON.parse(jsonStr);
-                console.log(`[Live Stock SSE Stream Response Data] Product ID ${productId}:`, data);
-                const dto = parseStockData(data, productId);
-                if (dto && isSubscribed) {
-                  setStockBreakdown(dto);
-                  setRealtimeStock(dto.totalQty);
-                }
-              } catch (e) {
+              if (!jsonStr) continue;
+              const dto = parseStockData(jsonStr, productId);
+              if (dto && isSubscribed) {
+                console.log(`[Live Stock SSE Stream Response Data] Product ID ${productId}:`, dto);
+                setStockBreakdown(dto);
+                setRealtimeStock(dto.totalQty);
+              } else {
                 console.log(`[Live Stock SSE Stream Raw Response String] Product ID ${productId}:`, jsonStr);
               }
             }
@@ -584,6 +691,20 @@ export default function ProductViewScreen({ sku }: ProductViewScreenProps) {
     }
     loadSupplierShares();
   }, [sku]);
+
+  const reloadProduct = async () => {
+    if (!sku) return;
+    try {
+      const response = await axiosInstance.get<any>(`/prod/products/${sku}`);
+      const productData = parseSingleProduct(response.data);
+      if (productData && productData.defaultSku) {
+        setProduct(productData);
+        setIsFallback(false);
+      }
+    } catch (err) {
+      console.warn('Error refreshing product details:', err);
+    }
+  };
 
   // Load product details
   useEffect(() => {
@@ -773,9 +894,31 @@ export default function ProductViewScreen({ sku }: ProductViewScreenProps) {
   }
 
   // Derived calculations
-  const imagesToRender = product.images && product.images.length > 0
-    ? product.images.sort((a, b) => a.priority - b.priority)
-    : [{ alt: 'No image', url: 'https://images.unsplash.com/photo-1531403009284-440f080d1e12?auto=format&fit=crop&q=80&w=600', priority: 1 }];
+  const imagesToRender =
+    Array.isArray(product.images) && product.images.length > 0
+      ? [...product.images]
+          .sort(
+            (a: any, b: any) =>
+              ((typeof a === 'object' && a?.priority) || 0) -
+              ((typeof b === 'object' && b?.priority) || 0)
+          )
+          .map((item: any, idx: number) => ({
+            alt:
+              (typeof item === 'object' && item?.alt) ||
+              product.baseProductName ||
+              `Product image ${idx + 1}`,
+            url: getMediaViewUrl(item),
+            priority: (typeof item === 'object' && item?.priority) || idx + 1,
+          }))
+          .filter((img) => Boolean(img.url))
+      : [{ alt: 'No image', url: 'https://images.unsplash.com/photo-1531403009284-440f080d1e12?auto=format&fit=crop&q=80&w=600', priority: 1 }];
+  const safeImagesToRender =
+    imagesToRender.length > 0
+      ? imagesToRender
+      : [{ alt: 'No image', url: 'https://images.unsplash.com/photo-1531403009284-440f080d1e12?auto=format&fit=crop&q=80&w=600', priority: 1 }];
+  const activeImage = safeImagesToRender[activeImageIdx] || safeImagesToRender[0];
+  // Derived calculations (normalized images computed above)
+
 
   const discountAmount = product.mrp - product.costPrice;
   const discountPercent = product.mrp > 0 ? Math.round((discountAmount / product.mrp) * 100) : 0;
@@ -897,9 +1040,11 @@ export default function ProductViewScreen({ sku }: ProductViewScreenProps) {
             {/* Large Image Frame */}
             <div className="relative aspect-square p-8 flex items-center justify-center overflow-hidden group">
               <img
-                src={imagesToRender[activeImageIdx]?.url}
-                alt={imagesToRender[activeImageIdx]?.alt || product.baseProductName}
+                src={activeImage?.url}
+                alt={activeImage?.alt || product.baseProductName}
                 className="max-h-full max-w-full object-contain transition-transform duration-300 group-hover:scale-105"
+
+
               />
               {product.isCombo && (
                 <span className="absolute top-4 left-4 bg-[var(--primary)] text-white text-[10px] font-bold tracking-wider uppercase px-2.5 py-1 rounded-full shadow-sm">
@@ -938,9 +1083,9 @@ export default function ProductViewScreen({ sku }: ProductViewScreenProps) {
           </div>
 
           {/* Thumbnails grid */}
-          {imagesToRender.length > 1 && (
+          {safeImagesToRender.length > 1 && (
             <div className="grid grid-cols-4 gap-3">
-              {imagesToRender.map((img, idx) => (
+              {safeImagesToRender.map((img, idx) => (
                 <button
                   key={`thumb-${idx}`}
                   onClick={() => setActiveImageIdx(idx)}
@@ -1047,6 +1192,19 @@ export default function ProductViewScreen({ sku }: ProductViewScreenProps) {
                   );
                 })()}
 
+                {/* Format Description Button (Restricted to authorized user IDs) */}
+                {canFormatDescriptions && !isFallback && (
+                  <button
+                    type="button"
+                    onClick={() => setDescFormatModalOpen(true)}
+                    title="Convert & fix unformatted or garbled product description"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-semibold text-white bg-indigo-600 rounded-2xl hover:bg-indigo-700 transition-colors shadow-xs"
+                  >
+                    <Sparkles size={13} />
+                    Format Description
+                  </button>
+                )}
+
                 {/* Edit Product Button */}
                 <button
                   onClick={() => router.push(`/admin/products/edit?id=${product.id}`)}
@@ -1108,13 +1266,13 @@ export default function ProductViewScreen({ sku }: ProductViewScreenProps) {
             </div>
 
             {/* Short Description */}
-            {product.shortDescription && (
+            {sanitizeDescriptionValue(product.shortDescription) && (
               <div className="text-xs text-slate-600 dark:text-slate-400 bg-slate-50/50 dark:bg-slate-900/30 p-4 rounded-xl border border-slate-200/50 dark:border-slate-800/80">
                 <span className="text-[10px] font-bold text-[var(--primary)] uppercase tracking-wider block mb-1.5">
                   Short Description
                 </span>
                 <p className="leading-relaxed font-medium text-slate-700 dark:text-slate-300">
-                  {product.shortDescription}
+                  {sanitizeDescriptionValue(product.shortDescription)}
                 </p>
               </div>
             )}
@@ -1174,6 +1332,10 @@ export default function ProductViewScreen({ sku }: ProductViewScreenProps) {
                 <div>
                   <span className="text-slate-400 block mb-0.5">Handling Code</span>
                   <span className="font-medium text-slate-700 dark:text-slate-300">{product.handlingCode || '-'}</span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block mb-0.5">Country of Origin</span>
+                  <span className="font-medium text-slate-700 dark:text-slate-300">{product.countryOfOrigin || '-'}</span>
                 </div>
                 <div>
                   <span className="text-slate-400 block mb-0.5">Stock Status</span>
@@ -1264,17 +1426,29 @@ export default function ProductViewScreen({ sku }: ProductViewScreenProps) {
 
       {/* Long Description Card (Full width row) */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 shadow-sm">
-        <h3 className="text-xs font-bold text-slate-800 dark:text-white uppercase tracking-wider mb-4 flex items-center gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
-          <FileText size={14} className="text-slate-400" /> Long Description
+        <h3 className="text-xs font-bold text-slate-800 dark:text-white uppercase tracking-wider mb-4 flex items-center justify-between gap-2 pb-2 border-b border-slate-100 dark:border-slate-800">
+          <span className="flex items-center gap-2">
+            <FileText size={14} className="text-slate-400" /> Long Description
+          </span>
+          {canFormatDescriptions && !isFallback && (
+            <button
+              type="button"
+              onClick={() => setDescFormatModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold normal-case tracking-normal bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/40 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/60 rounded-lg transition-colors cursor-pointer"
+            >
+              <Sparkles size={12} />
+              <span>Format Description</span>
+            </button>
+          )}
         </h3>
-        {product.longDescriptionHtml ? (
+        {sanitizeDescriptionValue(product.longDescriptionHtml) ? (
           <div
             className="prose dark:prose-invert max-w-none text-xs text-slate-600 dark:text-slate-400 leading-relaxed space-y-3"
-            dangerouslySetInnerHTML={{ __html: product.longDescriptionHtml }}
+            dangerouslySetInnerHTML={{ __html: sanitizeDescriptionValue(product.longDescriptionHtml) }}
           />
         ) : (
           <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed whitespace-pre-line">
-            {product.longDescription || 'No detailed description available.'}
+            {sanitizeDescriptionValue(product.longDescription) || 'No detailed description available.'}
           </p>
         )}
       </div>
@@ -1364,11 +1538,11 @@ export default function ProductViewScreen({ sku }: ProductViewScreenProps) {
                   className="group border border-slate-100 dark:border-slate-800 hover:border-[var(--primary)]/50 rounded-xl p-4 bg-slate-50/20 dark:bg-slate-900/10 hover:bg-white dark:hover:bg-slate-900 transition-all cursor-pointer shadow-sm hover:shadow-md"
                 >
                   {/* Image box */}
-                  <div className="aspect-square w-full rounded-lg bg-white dark:bg-slate-955 border border-slate-100 dark:border-slate-800 flex items-center justify-center p-4 mb-3 overflow-hidden relative">
+                  <div className="aspect-square w-full rounded-lg bg-white dark:bg-slate-950 border border-slate-100 dark:border-slate-800 flex items-center justify-center p-4 mb-3 overflow-hidden relative">
                     <img
                       src={imgUrl}
                       alt={alt.baseProductName}
-                      className="max-h-full max-w-full object-contain transition-transform duration-300 group-hover:scale-105"
+      
                     />
                   </div>
                   {/* Details */}
@@ -1556,6 +1730,16 @@ export default function ProductViewScreen({ sku }: ProductViewScreenProps) {
           </div>
         </div>
       </div>
+
+      {canFormatDescriptions && product && !isFallback && (
+        <BulkDescriptionFormatModal
+          open={descFormatModalOpen}
+          onClose={() => setDescFormatModalOpen(false)}
+          initialProducts={[product]}
+          onUpdated={reloadProduct}
+          singleProductMode
+        />
+      )}
 
       <StockBreakdownModal
         isOpen={showBreakdownModal}

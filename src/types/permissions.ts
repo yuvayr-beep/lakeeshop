@@ -98,6 +98,7 @@ export interface NavigationModuleItem {
 }
 
 export interface ModuleDto {
+  parentId?: number | null;
   id?: number;
   code: string;
   module: string;
@@ -108,6 +109,7 @@ export interface ModuleDto {
 }
 
 export interface CreateModuleDto {
+  parentId?: number | null;
   code: string;
   module: string;
   description?: string;
@@ -147,3 +149,16 @@ export interface ResetUserPasswordDto {
   newPassword?: string;
 }
 
+
+export interface ChangeUserPhoneDto {
+  phoneNumber?: string;
+  newPhoneNumber: string;
+  effectivePhoneNumber: string;
+}
+
+export interface ChangeUserPhoneResponseDto {
+  success?: boolean;
+  message?: string;
+  data?: UserItem;
+  timestamp?: string;
+}

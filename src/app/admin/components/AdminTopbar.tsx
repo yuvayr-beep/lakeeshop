@@ -1,6 +1,7 @@
 'use client';
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 import { useRouter } from 'next/navigation';
 import Marquee from 'react-fast-marquee';
 import {
@@ -10,11 +11,16 @@ import {
 } from 'lucide-react';
 import { useAppDispatch, useAppSelector } from '@/redux/hooks';
 import { logout, lockSession } from '@/redux/slices/authSlice';
+import { clearProfile } from '@/redux/slices/userSlice';
 import axiosInstance from '@/lib/axios';
 import { toast } from 'sonner';
 import LakeeeLogoMark from '@/components/auth/LakeeeLogoMark';
 import ThemeSettingsDrawer from './ThemeSettingsDrawer';
+import GlobalStatusCheckSearch from './GlobalStatusCheckSearch';
+import GlobalStockCheckSearch from './GlobalStockCheckSearch';
+import GlobalGoToMenu from './GlobalGoToMenu';
 import { useHeaderAggregates } from '@/hooks/useHeaderAggregates';
+import { clearNavigationMenuCache } from '@/hooks/useNavigationMenu';
 
 interface AdminTopbarProps {
   onToggleSidebar: () => void;
@@ -23,6 +29,7 @@ interface AdminTopbarProps {
   pageSubtitle?: string;
   pageIcon?: React.ReactNode;
   headerAction?: React.ReactNode;
+  isHorizontal?: boolean;
 }
 
 interface HeaderAggregatesData {
@@ -46,18 +53,39 @@ export default function AdminTopbar({
   pageSubtitle,
   pageIcon,
   headerAction,
+  isHorizontal = false,
 }: AdminTopbarProps) {
   const dispatch = useAppDispatch();
   const router = useRouter();
   const userProfile = useAppSelector((s) => s.user.profile);
+  const authToken = useAppSelector((s) => s.auth.token);
+  const authPhone = useAppSelector((s) => s.auth.phoneNumber);
 
   const [themeDrawerOpen, setThemeDrawerOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState<boolean>(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   // Realtime SSE Header Aggregates Hook
-  const { headerAggregates: sseData, isConnected: sseConnected } = useHeaderAggregates('/api/proxy');
+  const { headerAggregates: sseData, isConnected: sseConnected, refresh } = useHeaderAggregates();
+  const [isRefreshingNotifs, setIsRefreshingNotifs] = useState(false);
+
+  const handleManualRefresh = async () => {
+    setIsRefreshingNotifs(true);
+    try {
+      await refresh();
+      toast.success('Notification counts updated');
+    } catch {
+      toast.error('Failed to update counts');
+    } finally {
+      setIsRefreshingNotifs(false);
+    }
+  };
 
   const profileRef = useRef<HTMLDivElement>(null);
 
@@ -103,7 +131,7 @@ export default function AdminTopbar({
         bg: 'bg-amber-100 dark:bg-amber-900/60',
         cardBg: 'bg-amber-50/90 dark:bg-amber-950/40 border-amber-200/90 dark:border-amber-800/60 hover:bg-amber-100',
         textColor: 'text-amber-900 dark:text-amber-100',
-        href: '/admin/orders/list',
+        href: '/admin/orders/reports/header-orders?metricType=totalPendingStockAssign',
       },
       {
         id: 'criticalStockAssign',
@@ -115,7 +143,7 @@ export default function AdminTopbar({
         bg: 'bg-red-100 dark:bg-red-900/60',
         cardBg: 'bg-red-50/90 dark:bg-red-950/40 border-red-200/90 dark:border-red-800/60 hover:bg-red-100',
         textColor: 'text-red-900 dark:text-red-100',
-        href: '/admin/orders/list',
+        href: '/admin/orders/reports/header-orders?metricType=criticalStockAssign',
       },
       {
         id: 'escalatedStockAssign',
@@ -127,7 +155,7 @@ export default function AdminTopbar({
         bg: 'bg-rose-100 dark:bg-rose-900/60',
         cardBg: 'bg-rose-50/90 dark:bg-rose-950/40 border-rose-200/90 dark:border-rose-800/60 hover:bg-rose-100',
         textColor: 'text-rose-900 dark:text-rose-100',
-        href: '/admin/orders/list',
+        href: '/admin/orders/reports/header-orders?metricType=escalatedStockAssign',
       },
       {
         id: 'pendingCourierAssign',
@@ -139,7 +167,7 @@ export default function AdminTopbar({
         bg: 'bg-sky-100 dark:bg-sky-900/60',
         cardBg: 'bg-sky-50/90 dark:bg-sky-950/40 border-sky-200/90 dark:border-sky-800/60 hover:bg-sky-100',
         textColor: 'text-sky-900 dark:text-sky-100',
-        href: '/admin/orders/courier-assignment',
+        href: '/admin/orders/reports/header-orders?metricType=pendingCourierAssign',
       },
       {
         id: 'pendingOutscan',
@@ -151,7 +179,7 @@ export default function AdminTopbar({
         bg: 'bg-violet-100 dark:bg-violet-900/60',
         cardBg: 'bg-violet-50/90 dark:bg-violet-950/40 border-violet-200/90 dark:border-violet-800/60 hover:bg-violet-100',
         textColor: 'text-violet-900 dark:text-violet-100',
-        href: '/admin/orders/list',
+        href: '/admin/orders/reports/header-orders?metricType=pendingOutscan',
       },
       {
         id: 'pendingOutscanStockAvailable',
@@ -163,7 +191,7 @@ export default function AdminTopbar({
         bg: 'bg-indigo-100 dark:bg-indigo-900/60',
         cardBg: 'bg-indigo-50/90 dark:bg-indigo-950/40 border-indigo-200/90 dark:border-indigo-800/60 hover:bg-indigo-100',
         textColor: 'text-indigo-900 dark:text-indigo-100',
-        href: '/admin/orders/list',
+        href: '/admin/orders/reports/header-orders?metricType=pendingOutscanStockAvailable',
       },
       {
         id: 'pendingDelivery',
@@ -175,7 +203,7 @@ export default function AdminTopbar({
         bg: 'bg-emerald-100 dark:bg-emerald-900/60',
         cardBg: 'bg-emerald-50/90 dark:bg-emerald-950/40 border-emerald-200/90 dark:border-emerald-800/60 hover:bg-emerald-100',
         textColor: 'text-emerald-900 dark:text-emerald-100',
-        href: '/admin/orders/list',
+        href: '/admin/orders/reports/header-orders?metricType=pendingDelivery',
       },
       {
         id: 'awbGenerationFailures',
@@ -187,7 +215,7 @@ export default function AdminTopbar({
         bg: 'bg-pink-100 dark:bg-pink-900/60',
         cardBg: 'bg-pink-50/90 dark:bg-pink-950/40 border-pink-200/90 dark:border-pink-800/60 hover:bg-pink-100',
         textColor: 'text-pink-900 dark:text-pink-100',
-        href: '/admin/orders/list',
+        href: '/admin/orders/reports/header-orders?metricType=awbGenerationFailures',
       },
       {
         id: 'activeHolds',
@@ -199,7 +227,7 @@ export default function AdminTopbar({
         bg: 'bg-orange-100 dark:bg-orange-900/60',
         cardBg: 'bg-orange-50/90 dark:bg-orange-950/40 border-orange-200/90 dark:border-orange-800/60 hover:bg-orange-100',
         textColor: 'text-orange-900 dark:text-orange-100',
-        href: '/admin/orders/list',
+        href: '/admin/orders/reports/header-orders?metricType=activeHolds',
       },
       {
         id: 'failedTallySyncs',
@@ -211,7 +239,7 @@ export default function AdminTopbar({
         bg: 'bg-teal-100 dark:bg-teal-900/60',
         cardBg: 'bg-teal-50/90 dark:bg-teal-950/40 border-teal-200/90 dark:border-teal-800/60 hover:bg-teal-100',
         textColor: 'text-teal-900 dark:text-teal-100',
-        href: '/admin/orders/list',
+        href: '/admin/orders/reports/header-orders?metricType=failedTallySyncs',
       },
     ];
   }, [sseData]);
@@ -220,13 +248,58 @@ export default function AdminTopbar({
     return notificationItems.reduce((a, n) => a + n.count, 0);
   }, [notificationItems]);
 
-  const displayName = userProfile
-    ? `${userProfile.firstName} ${userProfile.lastName}`
-    : 'Admin User';
-  const initials = userProfile
-    ? `${userProfile.firstName[0]}${userProfile.lastName[0]}`
-    : 'AU';
-  const employeeId = userProfile?.clientCode || 'ADMIN';
+  const tokenInfo = useMemo(() => {
+    if (!mounted) return null;
+    const token =
+      authToken || (typeof window !== 'undefined' ? localStorage.getItem('accessToken') : null);
+    if (!token || !token.includes('.')) return null;
+    try {
+      const base64Url = token.split('.')[1];
+      const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
+      const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+      const decoded = JSON.parse(atob(padded));
+      return {
+        name: typeof decoded?.name === 'string' ? decoded.name.trim() : '',
+        phone: typeof decoded?.phone === 'string' ? decoded.phone.trim() : '',
+        clientCode: typeof decoded?.clt === 'string' ? decoded.clt.trim() : '',
+      };
+    } catch {
+      return null;
+    }
+  }, [mounted, authToken]);
+
+  const activePhone =
+    authPhone ||
+    tokenInfo?.phone ||
+    (mounted && typeof window !== 'undefined' ? localStorage.getItem('userPhone') : null) ||
+    '';
+
+  const matchingProfile =
+    userProfile &&
+    (!activePhone || !userProfile.phoneNumber || userProfile.phoneNumber === activePhone)
+      ? userProfile
+      : null;
+
+  const displayName = matchingProfile
+    ? [matchingProfile.firstName, matchingProfile.lastName].filter(Boolean).join(' ').trim() ||
+      tokenInfo?.name ||
+      activePhone ||
+      'User'
+    : tokenInfo?.name || activePhone || 'User';
+
+  const initials = useMemo(() => {
+    const parts = displayName.split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) {
+      return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+    }
+    if (parts.length === 1 && parts[0].length >= 2) {
+      return parts[0].slice(0, 2).toUpperCase();
+    }
+    return parts[0]?.[0]?.toUpperCase() || 'U';
+  }, [displayName]);
+
+  const employeeId =
+    matchingProfile?.clientCode || tokenInfo?.clientCode || activePhone || 'ADMIN';
 
   const handleLogout = async () => {
     setLoggingOut(true);
@@ -235,6 +308,8 @@ export default function AdminTopbar({
     } catch {
       // proceed regardless
     }
+    clearNavigationMenuCache();
+    dispatch(clearProfile());
     dispatch(logout());
     toast.success('Logged out successfully');
     router.replace('/');
@@ -243,15 +318,27 @@ export default function AdminTopbar({
 
   return (
     <header className="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-700/60 shadow-sm transition-all duration-200">
-      <div className="px-4 md:px-6 h-16 flex items-center gap-3">
-        {/* Desktop sidebar toggle */}
-        <button
-          onClick={onToggleSidebar}
-          className="hidden md:flex items-center justify-center w-9 h-9 rounded-xl text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-all duration-150"
-          aria-label="Toggle sidebar"
-        >
-          <Menu size={18} />
-        </button>
+      <div className="px-2.5 lg:px-4 2xl:px-6 h-14 2xl:h-16 flex items-center gap-1.5 lg:gap-2 2xl:gap-3">
+        {/* Desktop sidebar toggle (vertical) or Desktop logo (horizontal) */}
+        {isHorizontal ? (
+          <Link href="/admin/dashboard/operations" prefetch={false} className="hidden md:flex items-center shrink-0 mr-1">
+            <Image
+              src="/assets/images/app_logo.png"
+              alt="LAKEEE Admin Portal"
+              width={136}
+              height={34}
+              className="h-9 w-auto object-contain"
+            />
+          </Link>
+        ) : (
+          <button
+            onClick={onToggleSidebar}
+            className="hidden md:flex items-center justify-center w-9 h-9 rounded-xl text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-all duration-150"
+            aria-label="Toggle sidebar"
+          >
+            <Menu size={18} />
+          </button>
+        )}
 
         {/* Mobile menu toggle */}
         <button
@@ -270,18 +357,18 @@ export default function AdminTopbar({
 
         {/* Dynamic Page Header Title & Subtitle */}
         {pageTitle && (
-          <div className="hidden sm:flex items-center gap-3 pl-3 border-l border-slate-200 dark:border-slate-800">
+          <div className="hidden sm:flex items-center gap-2 2xl:gap-3 pl-2 2xl:pl-3 border-l border-slate-200 dark:border-slate-800 min-w-0">
             {pageIcon && (
               <div className="shrink-0 flex items-center justify-center">
                 {pageIcon}
               </div>
             )}
             <div className="flex flex-col justify-center min-w-0">
-              <h1 className="text-sm font-bold text-slate-800 dark:text-white truncate leading-tight">
+              <h1 className="text-xs 2xl:text-sm font-bold text-slate-800 dark:text-white truncate leading-tight">
                 {pageTitle}
               </h1>
               {pageSubtitle && (
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-md lg:max-w-xl font-medium">
+                <p className="hidden 2xl:block text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-md lg:max-w-xl font-medium">
                   {pageSubtitle}
                 </p>
               )}
@@ -294,15 +381,18 @@ export default function AdminTopbar({
           </div>
         )}
 
-        <div className="flex-1" />
+        <div className="flex-1 min-w-2" />
+        <GlobalGoToMenu />
+        <GlobalStatusCheckSearch />
+        <GlobalStockCheckSearch />
 
         {/* Right actions */}
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1 2xl:gap-1.5 shrink-0">
 
           {/* Ticket icon */}
           <Link
             href="/admin/tickets"
-            className="flex items-center justify-center w-9 h-9 rounded-xl text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-all duration-150"
+            className="flex items-center justify-center w-8 h-8 2xl:w-9 2xl:h-9 rounded-xl text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-all duration-150 shrink-0"
             title="Tickets"
           >
             <Ticket size={17} />
@@ -315,7 +405,7 @@ export default function AdminTopbar({
               setNotifOpen(false);
               setProfileOpen(false);
             }}
-            className="flex items-center justify-center w-9 h-9 rounded-xl text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-all duration-150 relative group"
+            className="flex items-center justify-center w-8 h-8 2xl:w-9 2xl:h-9 rounded-xl text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition-all duration-150 relative group shrink-0"
             title="Theme & Appearance Settings"
             aria-label="Theme settings"
           >
@@ -333,22 +423,23 @@ export default function AdminTopbar({
           <div>
             <button
               onClick={handleToggleNotif}
-              className={`relative flex items-center justify-center w-9 h-9 rounded-xl transition-all duration-150 ${
+              className={`relative flex items-center justify-center w-8 h-8 2xl:w-9 2xl:h-9 rounded-xl transition-all duration-150 shrink-0 ${
                 notifOpen
                   ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 border border-blue-200 dark:border-blue-800'
                   : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800'
               }`}
+              suppressHydrationWarning
               aria-label="Notifications"
               title="Toggle Real-time Order Alerts Panel"
             >
               <Bell size={17} />
-              {totalNotifs > 0 && (
+              {mounted && totalNotifs > 0 && (
                 <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] bg-red-500 text-white text-[9px] font-700 rounded-full flex items-center justify-center px-1 shadow-xs">
                   {totalNotifs > 99 ? '99+' : totalNotifs}
                 </span>
               )}
               {/* Live SSE pulsing indicator */}
-              {sseConnected && (
+              {mounted && sseConnected && (
                 <span className="absolute bottom-1 right-1 flex h-2 w-2">
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
                   <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
@@ -358,17 +449,17 @@ export default function AdminTopbar({
           </div>
 
           {/* Profile Avatar Button & Menu */}
-          <div ref={profileRef} className="relative">
+          <div ref={profileRef} className="relative shrink-0">
             <button
               onClick={() => { setProfileOpen((p) => !p); }}
-              className="flex items-center gap-2 pl-2 pr-3 py-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-all duration-150"
+              className="flex items-center gap-1.5 2xl:gap-2 pl-1.5 2xl:pl-2 pr-1.5 2xl:pr-3 py-1 2xl:py-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 transition-all duration-150 shrink-0"
             >
-              <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 flex items-center justify-center flex-shrink-0">
+              <div className="w-7 h-7 2xl:w-8 2xl:h-8 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 flex items-center justify-center flex-shrink-0">
                 <span className="text-white text-[11px] font-700">{initials}</span>
               </div>
-              <div className="hidden sm:block text-left">
-                <p className="text-xs font-700 text-slate-800 dark:text-white leading-tight">{displayName}</p>
-                <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-tight">{employeeId}</p>
+              <div className="hidden sm:block text-left min-w-0">
+                <p className="text-[11px] 2xl:text-xs font-700 text-slate-800 dark:text-white leading-tight whitespace-nowrap max-w-[115px] 2xl:max-w-[180px] truncate">{displayName}</p>
+                <p className="text-[9px] 2xl:text-[10px] text-slate-500 dark:text-slate-400 leading-tight whitespace-nowrap">{employeeId}</p>
               </div>
               <ChevronDown size={13} className="text-slate-400 hidden sm:block" />
             </button>
@@ -429,6 +520,30 @@ export default function AdminTopbar({
       {/* OPTION 1: Single Line Joined Notification Panel (Active when Bell is OPEN, pushes content down) */}
       {notifOpen && (
         <div className="w-full border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 px-3 md:px-5 py-2.5 transition-all duration-200 animate-slide-down">
+          {/* Header Bar with Count & Auto-reload status */}
+          <div className="flex items-center justify-between pb-1.5 mb-2 border-b border-slate-100 dark:border-slate-800 text-[11px]">
+            <div className="flex items-center gap-2">
+              <span className="font-bold text-slate-700 dark:text-slate-200 uppercase tracking-wider text-[10px]">
+                Operational Alerts ({totalNotifs})
+              </span>
+              {sseConnected && (
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 text-[9px] font-semibold border border-emerald-200 dark:border-emerald-800">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                  Auto-sync active
+                </span>
+              )}
+            </div>
+            <button
+              onClick={handleManualRefresh}
+              disabled={isRefreshingNotifs}
+              className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-medium text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/30 rounded-lg transition-colors disabled:opacity-50"
+              title="Refresh notification counts"
+            >
+              <RefreshCw size={11} className={isRefreshingNotifs ? 'animate-spin' : ''} />
+              <span>{isRefreshingNotifs ? 'Updating...' : 'Refresh'}</span>
+            </button>
+          </div>
+
           {/* Single Line Grid of All 10 Notification Counts */}
           <div className="grid grid-cols-2 sm:grid-cols-5 xl:grid-cols-10 gap-1.5">
             {notificationItems.map((n) => {

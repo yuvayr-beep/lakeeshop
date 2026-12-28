@@ -7,6 +7,7 @@ import {
   Boxes, Package, ArrowUpDown, Calendar, DollarSign, Edit3, Save
 } from 'lucide-react';
 import axiosInstance from '@/lib/axios';
+import { downloadStockReportExcel } from '@/lib/stockReportExport';
 import { toast } from 'sonner';
 
 // Ad-hoc Procurement Item Interface
@@ -193,65 +194,20 @@ export default function AdhocProcurementClient() {
     fetchAdhocData();
   }, [fetchAdhocData]);
 
-  // Handle Excel Export (Job polling workflow)
+  // Handle Excel Export (supports both direct binary download and async export job polling)
   const handleExportExcel = async () => {
     setExporting(true);
-    toast.info('Initializing Ad-hoc Procurement Excel export job...');
-
     try {
-      const params = {
-        startDate,
-        endDate,
-      };
-
-      const initRes = await axiosInstance.get('/stock/reports/adhoc-procurements/excel', { params });
-      const jobData = initRes.data?.data || initRes.data;
-      const jobId = jobData?.jobId;
-
-      if (!jobId) {
-        toast.error('Failed to receive Export Job ID.');
-        setExporting(false);
-        return;
-      }
-
-      // Poll for job completion
-      const pollInterval = setInterval(async () => {
-        try {
-          const statusRes = await axiosInstance.get(`/stock/reports/export-jobs/${jobId}`);
-          const currentJob = statusRes.data?.data || statusRes.data;
-          const status = currentJob?.status;
-
-          if (status === 'SUCCESS' || status === 'COMPLETED') {
-            clearInterval(pollInterval);
-            toast.success('Ad-hoc Procurement Excel generated! Downloading...');
-
-            const downloadPath = currentJob?.downloadUrl || `/stock/reports/download/${jobId}`;
-            const fileRes = await axiosInstance.get(downloadPath, { responseType: 'blob' });
-
-            const blob = new Blob([fileRes.data], {
-              type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-            });
-            const url = window.URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = currentJob?.fileName || `ADHOC_PROCUREMENT_REPORT_${startDate}_${endDate}.xlsx`;
-            document.body.appendChild(a);
-            a.click();
-            a.remove();
-            window.URL.revokeObjectURL(url);
-            setExporting(false);
-          } else if (status === 'FAILED' || status === 'ERROR') {
-            clearInterval(pollInterval);
-            toast.error(`Excel Export failed: ${currentJob?.errorMessage || 'Unknown error'}`);
-            setExporting(false);
-          }
-        } catch (pollErr) {
-          console.error('Error polling export job status:', pollErr);
-        }
-      }, 2000);
-    } catch (err: any) {
-      console.error('Error initiating Excel export:', err);
-      toast.error(err?.response?.data?.message || 'Failed to start Excel export job');
+      await downloadStockReportExcel({
+        endpoint: '/stock/reports/adhoc-procurements/excel',
+        params: {
+          startDate,
+          endDate,
+        },
+        defaultFilename: `ADHOC_PROCUREMENT_REPORT_${startDate}_${endDate}.xlsx`,
+        reportName: 'Ad-hoc Procurement',
+      });
+    } finally {
       setExporting(false);
     }
   };
@@ -516,8 +472,8 @@ export default function AdhocProcurementClient() {
           ) : (
             <div className="flex-1 overflow-x-auto overflow-y-auto scrollbar-thin">
               <table className="w-full text-left border-collapse text-xs min-w-full whitespace-nowrap">
-                <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-955 border-b border-slate-100 dark:border-slate-800 shadow-2xs">
-                  <tr className="bg-slate-50 dark:bg-slate-955 text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-950 border-b border-slate-100 dark:border-slate-800 shadow-2xs">
+                  <tr className="bg-slate-50 dark:bg-slate-950 text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 whitespace-nowrap">
                     <th className="py-2.5 px-3 whitespace-nowrap cursor-pointer hover:text-slate-800 dark:hover:text-white" onClick={() => handleSort('id')}>
                       <div className="flex items-center gap-1">
                         <span>ID</span>
@@ -654,7 +610,7 @@ export default function AdhocProcurementClient() {
           {/* =================================================================== */}
           {/* FOOTER BAR */}
           {/* =================================================================== */}
-          <div className="p-3.5 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs bg-slate-50/50 dark:bg-slate-955/20 shrink-0">
+          <div className="p-3.5 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs bg-slate-50/50 dark:bg-slate-950/20 shrink-0">
             <div className="text-slate-500 dark:text-slate-400 font-medium">
               {viewAll ? (
                 <span>Showing <span className="font-bold text-blue-600 dark:text-blue-400">All {adhocData.length} Ad-hoc Procurements</span></span>

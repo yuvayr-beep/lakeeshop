@@ -9,6 +9,7 @@ import {
 import AdminLayout from '@/app/admin/components/AdminLayout';
 import Badge from '@/components/ui/Badge';
 import { permissionService } from '@/services/permission.service';
+import { refreshNavigationMenu } from '@/hooks/useNavigationMenu';
 import { RoleDto, ScreenDto, ScreenActionPermission, PermissionAction } from '@/types/permissions';
 import { toast } from 'sonner';
 import Link from 'next/link';
@@ -23,9 +24,11 @@ const MODULE_NAMES: Record<string, string> = {
   STOCK: 'Stock & Inventory Module',
   ORDER: 'Orders & Fulfillment Module',
   COURIER: 'Logistics & Courier Module',
+  PRICING: 'Pricing & Cost Management Module',
   FINANCE: 'Finance & Billing Module',
   USER: 'User & Security Module',
   MEDIA: 'Media Storage Module',
+  REPORTS: 'Reports & Analytics Module',
 };
 
 export default function RolePermissionMatrixClient() {
@@ -81,15 +84,24 @@ export default function RolePermissionMatrixClient() {
       const newMap: Record<string, Set<PermissionAction>> = {};
       
       perms.forEach((p) => {
-        const actionSet = new Set(p.actions);
-        // 1. Direct screenCode key
-        newMap[p.screenCode] = actionSet;
+        const actionSet = new Set(p.actions || []);
+        if (p.screenCode) {
+          // 1. Direct screenCode key
+          newMap[p.screenCode] = actionSet;
+        }
 
-        // 2. Find matching screen in current catalog by code or path (e.g. PROD / PROD_LIST / /admin/products/list)
-        const matchedScreen = screens.find(
-          (s) => s.code.toLowerCase() === p.screenCode.toLowerCase() || (p.path && s.path.toLowerCase() === p.path.toLowerCase())
-        );
-        if (matchedScreen) {
+        // 2. Find matching screen in current catalog by code or path (safely guarding null fields)
+        const permCodeLower = (p.screenCode || '').trim().toLowerCase();
+        const permPathLower = (p.path || '').trim().toLowerCase();
+        const matchedScreen = screens.find((s) => {
+          const sCodeLower = (s.code || '').trim().toLowerCase();
+          const sPathLower = (s.path || '').trim().toLowerCase();
+          return (
+            (permCodeLower !== '' && sCodeLower === permCodeLower) ||
+            (permPathLower !== '' && sPathLower !== '' && sPathLower === permPathLower)
+          );
+        });
+        if (matchedScreen && matchedScreen.code) {
           newMap[matchedScreen.code] = actionSet;
         }
       });
@@ -115,9 +127,10 @@ export default function RolePermissionMatrixClient() {
       const q = searchQuery.toLowerCase();
       const matchesSearch =
         searchQuery === '' ||
-        scr.title.toLowerCase().includes(q) ||
-        scr.code.toLowerCase().includes(q) ||
-        scr.moduleCode.toLowerCase().includes(q);
+        (scr.title || '').toLowerCase().includes(q) ||
+        (scr.code || '').toLowerCase().includes(q) ||
+        (scr.moduleCode || '').toLowerCase().includes(q) ||
+        (scr.path || '').toLowerCase().includes(q);
 
       const matchesModule = moduleFilter === 'ALL' || scr.moduleCode === moduleFilter;
 
@@ -199,6 +212,7 @@ export default function RolePermissionMatrixClient() {
       });
 
       const res = await permissionService.saveRolePermissions(selectedRoleId, payload);
+      await refreshNavigationMenu();
       toast.success(res.message || 'Role permission matrix saved successfully!');
     } catch (err: any) {
       console.error('Failed to save permission matrix:', err);
@@ -327,7 +341,7 @@ export default function RolePermissionMatrixClient() {
               <p className="text-xs text-slate-500 mt-1">Try resetting search filters.</p>
             </div>
           ) : (
-            <div className="flex-1 min-h-0 overflow-x-auto overflow-y-auto scrollbar-thin">
+            <div className="relative flex-1 min-h-0 overflow-x-auto overflow-y-auto scrollbar-thin">
               <table className="w-full text-left border-collapse min-w-full text-xs whitespace-nowrap">
                 <thead className="sticky top-0 z-10 bg-slate-900 text-white border-b border-slate-800 shadow-2xs">
                   <tr className="text-[11px] font-bold uppercase tracking-wider">
@@ -366,12 +380,15 @@ export default function RolePermissionMatrixClient() {
                       </tr>
 
                       {/* Compact Screen Rows */}
-                      {screensList.map((screen) => {
+                      {screensList.map((screen, idx) => {
                         const currentActions = matrixState[screen.code] || new Set();
                         const isAllSelected = ACTIONS.every((a) => currentActions.has(a));
 
                         return (
-                          <tr key={screen.id} className="hover:bg-indigo-50/40 dark:hover:bg-indigo-950/30 transition-colors">
+                          <tr
+                            key={`${modCode}-${screen.id ?? screen.code ?? 'row'}-${idx}`}
+                            className="hover:bg-indigo-50/40 dark:hover:bg-indigo-950/30 transition-colors"
+                          >
                             <td className="py-1.5 px-3 font-bold text-slate-900 dark:text-slate-100 text-xs whitespace-nowrap">
                               {screen.title}
                             </td>
@@ -381,8 +398,8 @@ export default function RolePermissionMatrixClient() {
                               </span>
                             </td>
                             <td className="py-1.5 px-3 whitespace-nowrap">
-                              <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-xs block" title={screen.path}>
-                                {screen.path}
+                              <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-xs block" title={screen.path || ''}>
+                                {screen.path || '-'}
                               </span>
                             </td>
 
@@ -390,7 +407,7 @@ export default function RolePermissionMatrixClient() {
                               const isChecked = currentActions.has(action);
                               return (
                                 <td key={action} className="py-1 px-3 text-center whitespace-nowrap">
-                                  <label className="inline-flex items-center justify-center cursor-pointer p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">
+                                  <label className="relative inline-flex items-center justify-center cursor-pointer p-1 rounded hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors">
                                     <input
                                       type="checkbox"
                                       checked={isChecked}

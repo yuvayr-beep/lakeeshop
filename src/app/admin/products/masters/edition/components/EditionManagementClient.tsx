@@ -198,7 +198,7 @@ export default function EditionManagementClient() {
           </div>
         ) : paginated.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-24 text-slate-400 px-4">
-            <FolderOpen size={44} className="text-slate-300 dark:text-slate-750 mb-3" />
+            <FolderOpen size={44} className="text-slate-300 dark:text-slate-700 mb-3" />
             <p className="text-sm font-medium">No edition records found</p>
             <p className="text-xs text-slate-500 mt-1">Try relaxing your search terms above.</p>
           </div>
@@ -206,7 +206,7 @@ export default function EditionManagementClient() {
           <div className="flex-1 overflow-auto scrollbar-thin">
             <table className="w-full text-left border-collapse table-fixed min-w-[700px]">
               <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-950">
-                <tr className="border-b border-slate-150 dark:border-slate-800/80">
+                <tr className="border-b border-slate-200 dark:border-slate-800/80">
                   <th className="w-16 py-2 px-4 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 text-center select-none">#</th>
                   <th className="w-48 py-2 px-4 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 select-none">Edition Code</th>
                   <th className="w-64 py-2 px-4 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 select-none">Display Name</th>
@@ -215,7 +215,7 @@ export default function EditionManagementClient() {
                   <th className="w-24 py-2 px-4 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 text-center select-none">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-150 dark:divide-slate-800/80">
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800/80">
                 {paginated.map((edition, idx) => (
                   <tr
                     key={edition.editionId}
@@ -230,14 +230,14 @@ export default function EditionManagementClient() {
                     <td className="py-3 px-4 text-xs font-semibold text-slate-700 dark:text-slate-300 truncate">
                       {edition.displayName}
                     </td>
-                    <td className="py-3 px-4 text-xs font-medium text-slate-650 dark:text-slate-400 truncate">
+                    <td className="py-3 px-4 text-xs font-medium text-slate-600 dark:text-slate-400 truncate">
                       {edition.description || '-'}
                     </td>
                     <td className="py-3 px-4 text-center">
                       <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider ${
                         edition.isActive 
                           ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/20 dark:text-emerald-400' 
-                          : 'bg-slate-100 text-slate-650 dark:bg-slate-850 dark:text-slate-400'
+                          : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
                       }`}>
                         {edition.isActive ? 'Active' : 'Inactive'}
                       </span>
@@ -272,7 +272,7 @@ export default function EditionManagementClient() {
 
         {/* Pagination Footer */}
         {!loading && !error && filteredEditions.length > 0 && (
-          <div className="px-4 py-4 bg-slate-50/50 dark:bg-slate-900/50 border-t border-slate-150 dark:border-slate-800/80 flex flex-col sm:flex-row items-center justify-between gap-4 font-sans flex-shrink-0">
+          <div className="px-4 py-4 bg-slate-50/50 dark:bg-slate-900/50 border-t border-slate-200 dark:border-slate-800/80 flex flex-col sm:flex-row items-center justify-between gap-4 font-sans flex-shrink-0">
             <div className="text-xs text-slate-500 dark:text-slate-400 select-none">
               Showing <span className="font-semibold text-slate-700 dark:text-slate-300">{startIdx}</span> to{' '}
               <span className="font-semibold text-slate-700 dark:text-slate-300">{endIdx}</span> of{' '}
@@ -366,7 +366,7 @@ export default function EditionManagementClient() {
               <button
                 type="button"
                 onClick={() => setDeleteConfirmOpen(false)}
-                className="px-4 py-2 text-xs font-semibold border border-slate-200 dark:border-slate-705 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-all text-slate-655 dark:text-slate-350"
+                className="px-4 py-2 text-xs font-semibold border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-all text-slate-600 dark:text-slate-300"
               >
                 Cancel
               </button>

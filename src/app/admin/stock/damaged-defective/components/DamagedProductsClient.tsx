@@ -7,6 +7,10 @@ import {
 } from 'lucide-react';
 import axiosInstance from '@/lib/axios';
 import { toast } from 'sonner';
+import {
+  ensureProductCatalogLoaded,
+  filterProductsCaseInsensitive,
+} from '@/lib/productCatalogSearch';
 
 // Interfaces
 interface ProductCatalogItem {
@@ -95,15 +99,13 @@ export default function DamagedProductsClient() {
       .filter((item) => item !== null);
   };
 
-  // Fetch product list for autocomplete lookup
+  // Fetch full product catalog for case-insensitive keyword autocomplete lookup
   useEffect(() => {
     const fetchCatalog = async () => {
       try {
         setLoadingInitial(true);
-        const { data } = await axiosInstance.get('/prod/products', {
-          headers: { Accept: 'application/x-ndjson' }
-        });
-        setProductsList(parseNdjson(data));
+        const catalog = await ensureProductCatalogLoaded();
+        setProductsList(catalog as ProductCatalogItem[]);
       } catch (err) {
         console.error('Failed to load products list:', err);
         toast.error('Failed to load product catalog.');
@@ -114,16 +116,11 @@ export default function DamagedProductsClient() {
     fetchCatalog();
   }, []);
 
-  // Filter list for dropdown search
+  // Filter list for dropdown search (min 3 chars, case-insensitive, multi-keyword)
   const filteredProducts = useMemo(() => {
-    if (!catalogSearch) return [];
-    const query = catalogSearch.toLowerCase();
-    return productsList.filter(
-      (p) =>
-        p.baseProductName?.toLowerCase().includes(query) ||
-        p.productCode?.toLowerCase().includes(query) ||
-        String(p.id).includes(query)
-    ).slice(0, 10);
+    const query = catalogSearch.trim();
+    if (query.length < 3) return [];
+    return filterProductsCaseInsensitive(productsList, query, 30) as ProductCatalogItem[];
   }, [productsList, catalogSearch]);
 
   // Fetch full details of selected product
@@ -297,7 +294,7 @@ export default function DamagedProductsClient() {
     <div className="space-y-6 w-full">
       {/* Mode Switcher Tabs & Actions in single row */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-2">
-        <div className="bg-slate-105 dark:bg-slate-800/80 p-1 rounded-2xl flex gap-1 border border-slate-200 dark:border-slate-750 max-w-fit">
+        <div className="bg-slate-100 dark:bg-slate-800/80 p-1 rounded-2xl flex gap-1 border border-slate-200 dark:border-slate-700 max-w-fit">
           <button
             onClick={() => { setMode('catalog'); handleReset(); }}
             className={`px-4 py-2 rounded-xl text-xs font-bold transition-all duration-200 flex items-center gap-2 ${
@@ -338,7 +335,7 @@ export default function DamagedProductsClient() {
 
       {/* Upload Files Expandable Area */}
       {showUploadArea && (
-        <div className="bg-slate-50 dark:bg-slate-955 border border-dashed border-slate-205 dark:border-slate-805 rounded-2xl p-6 transition-all animate-in slide-in-from-top-4 duration-300">
+        <div className="bg-slate-50 dark:bg-slate-950 border border-dashed border-slate-200 dark:border-slate-800 rounded-2xl p-6 transition-all animate-in slide-in-from-top-4 duration-300">
           <div className="flex items-center justify-between mb-4">
             <div>
               <h3 className="text-sm font-bold text-slate-800 dark:text-white uppercase tracking-wider">
@@ -353,15 +350,15 @@ export default function DamagedProductsClient() {
                 setShowUploadArea(false);
                 setSelectedFile(null);
               }}
-              className="px-2.5 py-1 text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 text-xs font-semibold hover:bg-slate-105 dark:hover:bg-slate-850 rounded-lg transition-all"
+              className="px-2.5 py-1 text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-all"
             >
               Cancel
             </button>
           </div>
 
-          <div className="flex flex-col items-center justify-center p-6 border border-slate-200 dark:border-slate-855 bg-white dark:bg-slate-900 rounded-2xl shadow-sm">
+          <div className="flex flex-col items-center justify-center p-6 border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-2xl shadow-sm">
             <label
-              className="flex flex-col items-center justify-center w-full max-w-lg h-36 border-2 border-dashed border-slate-350 hover:border-blue-500 dark:border-slate-750 dark:hover:border-blue-400 bg-slate-50/50 hover:bg-slate-100/50 dark:bg-slate-955 dark:hover:bg-slate-950/40 rounded-xl cursor-pointer transition-all p-4 text-center"
+              className="flex flex-col items-center justify-center w-full max-w-lg h-36 border-2 border-dashed border-slate-300 hover:border-blue-500 dark:border-slate-700 dark:hover:border-blue-400 bg-slate-50/50 hover:bg-slate-100/50 dark:bg-slate-950 dark:hover:bg-slate-950/40 rounded-xl cursor-pointer transition-all p-4 text-center"
             >
               <div className="flex flex-col items-center justify-center space-y-2 pointer-events-none">
                 <div className="p-2.5 bg-blue-50 dark:bg-blue-955 text-blue-600 dark:text-blue-450 rounded-xl shadow-sm">
@@ -374,7 +371,7 @@ export default function DamagedProductsClient() {
                     <span>Drag your file here or <span className="text-blue-600 hover:underline">Browse</span></span>
                   )}
                 </p>
-                <p className="text-[10px] text-slate-450">File format: .xls & .xlsx</p>
+                <p className="text-[10px] text-slate-400">File format: .xls & .xlsx</p>
               </div>
               <input
                 type="file"
@@ -391,7 +388,7 @@ export default function DamagedProductsClient() {
             <div className="flex items-center gap-3 mt-5">
               <button
                 onClick={handleDownloadTemplate}
-                className="flex items-center gap-1.5 px-4 py-2 bg-slate-105 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-750 text-slate-650 dark:text-slate-300 text-xs font-bold rounded-xl border border-slate-205 dark:border-slate-750 transition-colors shadow-sm"
+                className="flex items-center gap-1.5 px-4 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 transition-colors shadow-sm"
               >
                 <Download size={12} />
                 Download Template Excel
@@ -423,7 +420,7 @@ export default function DamagedProductsClient() {
           {mode === 'catalog' ? (
             // CATALOG MODE SEARCH
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm">
-              <div className="bg-slate-50 dark:bg-slate-955 px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between rounded-t-2xl">
+              <div className="bg-slate-50 dark:bg-slate-950 px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between rounded-t-2xl">
                 <h6 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-2">
                   <Search size={14} className="text-red-500" />
                   Product Search
@@ -458,7 +455,7 @@ export default function DamagedProductsClient() {
                         }
                       }}
                       placeholder="Type product name, code or SKU..."
-                      className="w-full h-10 pl-3 pr-8 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-205 dark:border-slate-800 focus:border-red-500 rounded-xl focus:outline-none text-slate-805 dark:text-slate-200 font-semibold"
+                      className="w-full h-10 pl-3 pr-8 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 focus:border-red-500 rounded-xl focus:outline-none text-slate-800 dark:text-slate-200 font-semibold"
                     />
                     {selectedCatalogItem && (
                       <span className="absolute right-3 top-3 text-emerald-500">
@@ -468,13 +465,13 @@ export default function DamagedProductsClient() {
                   </div>
                   {/* Dropdown Options */}
                   {isFocused && filteredProducts.length > 0 && (
-                    <div className="absolute z-50 w-full mt-1 bg-white dark:bg-slate-850 border border-slate-200 dark:border-slate-750 rounded-xl shadow-lg max-h-60 overflow-y-auto scrollbar-thin">
+                    <div className="absolute z-50 w-full mt-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl shadow-lg max-h-60 overflow-y-auto scrollbar-thin">
                       {filteredProducts.map((p) => (
                         <button
                           key={`catalog-p-${p.id}`}
                           type="button"
                           onMouseDown={() => handleSelectCatalogItem(p)}
-                          className="w-full text-left px-4 py-2 text-xs hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 border-b border-slate-105 dark:border-slate-800 last:border-b-0"
+                          className="w-full text-left px-4 py-2 text-xs hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 border-b border-slate-100 dark:border-slate-800 last:border-b-0"
                         >
                           <div className="font-semibold">{p.baseProductName}</div>
                           <div className="text-[10px] text-slate-400 mt-0.5">{p.productCode}</div>
@@ -488,7 +485,7 @@ export default function DamagedProductsClient() {
           ) : (
             // BARCODE MODE SEARCH
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm">
-              <div className="bg-slate-50 dark:bg-slate-955 px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between rounded-t-2xl">
+              <div className="bg-slate-50 dark:bg-slate-950 px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between rounded-t-2xl">
                 <h6 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 flex items-center gap-2">
                   <Barcode size={14} className="text-red-500" />
                   Scan barcode / serial
@@ -514,7 +511,7 @@ export default function DamagedProductsClient() {
                       value={barcodeSearch}
                       onChange={(e) => setBarcodeSearch(e.target.value)}
                       placeholder="Scan/input unique barcode ID..."
-                      className="flex-1 h-10 px-3 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-205 dark:border-slate-800 focus:border-red-500 rounded-xl focus:outline-none text-slate-800 dark:text-slate-200 font-mono"
+                      className="flex-1 h-10 px-3 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 focus:border-red-500 rounded-xl focus:outline-none text-slate-800 dark:text-slate-200 font-mono"
                     />
                     <button
                       type="submit"
@@ -539,7 +536,7 @@ export default function DamagedProductsClient() {
           {/* PRODUCT SPECIFICATION DISPLAY */}
           {productDetails && !loadingDetails && (
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden">
-              <div className="bg-slate-50 dark:bg-slate-955 px-5 py-3 border-b border-slate-100 dark:border-slate-800 flex items-center gap-2">
+              <div className="bg-slate-50 dark:bg-slate-950 px-5 py-3 border-b border-slate-100 dark:border-slate-800 flex items-center gap-2">
                 <Info size={14} className="text-[var(--primary)]" />
                 <h6 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
                   Product Specifications
@@ -558,23 +555,23 @@ export default function DamagedProductsClient() {
                   </div>
                   <div>
                     <span className="text-[10px] text-slate-400 font-semibold uppercase tracking-wider block">Brand</span>
-                    <span className="text-xs font-bold text-slate-755 dark:text-slate-300 block mt-0.5">{productDetails.brandName}</span>
+                    <span className="text-xs font-bold text-slate-700 dark:text-slate-300 block mt-0.5">{productDetails.brandName}</span>
                   </div>
                   <div>
                     <span className="text-[10px] text-slate-400 font-semibold uppercase tracking-wider block">Model Name</span>
-                    <span className="text-xs font-bold text-slate-755 dark:text-slate-300 block mt-0.5">{productDetails.modelName || 'N/A'}</span>
+                    <span className="text-xs font-bold text-slate-700 dark:text-slate-300 block mt-0.5">{productDetails.modelName || 'N/A'}</span>
                   </div>
                   <div>
                     <span className="text-[10px] text-slate-400 font-semibold uppercase tracking-wider block">Model Number</span>
-                    <span className="text-xs font-bold text-slate-755 dark:text-slate-300 block mt-0.5">{productDetails.modelNumber || 'N/A'}</span>
+                    <span className="text-xs font-bold text-slate-700 dark:text-slate-300 block mt-0.5">{productDetails.modelNumber || 'N/A'}</span>
                   </div>
                   <div>
                     <span className="text-[10px] text-slate-400 font-semibold uppercase tracking-wider block">Product Type</span>
-                    <span className="text-xs font-bold text-slate-755 dark:text-slate-300 block mt-0.5">{productDetails.productTypeName}</span>
+                    <span className="text-xs font-bold text-slate-700 dark:text-slate-300 block mt-0.5">{productDetails.productTypeName}</span>
                   </div>
                   <div>
                     <span className="text-[10px] text-slate-400 font-semibold uppercase tracking-wider block">Tax Rate</span>
-                    <span className="text-xs font-bold text-slate-755 dark:text-slate-300 block mt-0.5">{productDetails.taxPercentage ? `${productDetails.taxPercentage}%` : 'N/A'}</span>
+                    <span className="text-xs font-bold text-slate-700 dark:text-slate-300 block mt-0.5">{productDetails.taxPercentage ? `${productDetails.taxPercentage}%` : 'N/A'}</span>
                   </div>
                 </div>
 
@@ -592,13 +589,13 @@ export default function DamagedProductsClient() {
           {/* UNIT SPECIFICATION (For scanned items) */}
           {mode === 'barcode' && scannedUnit && !loadingDetails && (
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden">
-              <div className="bg-slate-50 dark:bg-slate-955 px-5 py-3 border-b border-slate-100 dark:border-slate-800 flex items-center gap-2">
+              <div className="bg-slate-50 dark:bg-slate-950 px-5 py-3 border-b border-slate-100 dark:border-slate-800 flex items-center gap-2">
                 <QrCode size={14} className="text-red-500" />
                 <h6 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
                   Scanned Unit Profile
                 </h6>
               </div>
-              <div className="p-5 grid grid-cols-2 gap-4 text-xs font-semibold text-slate-755 dark:text-slate-300">
+              <div className="p-5 grid grid-cols-2 gap-4 text-xs font-semibold text-slate-700 dark:text-slate-300">
                 <div>
                   <span className="text-[10px] text-slate-400 font-semibold uppercase block">Inventory Unit ID</span>
                   <span className="font-bold text-slate-800 dark:text-white font-mono mt-0.5 block">{scannedUnit.inventoryUnitId}</span>
@@ -606,7 +603,7 @@ export default function DamagedProductsClient() {
                 <div>
                   <span className="text-[10px] text-slate-400 font-semibold uppercase block">Current Location</span>
                   <span className="mt-0.5 block">
-                    <span className="px-1.5 py-0.5 bg-slate-100 dark:bg-slate-800 text-slate-650 rounded font-bold uppercase text-[10px]">
+                    <span className="px-1.5 py-0.5 bg-slate-100 dark:bg-slate-800 text-slate-600 rounded font-bold uppercase text-[10px]">
                       {scannedUnit.locationCode}
                     </span>
                   </span>
@@ -637,7 +634,7 @@ export default function DamagedProductsClient() {
         {/* Right Column: Update Damage Details form */}
         <div className="space-y-6">
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm">
-            <div className="bg-slate-50 dark:bg-slate-955 px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center gap-2 rounded-t-2xl">
+            <div className="bg-slate-50 dark:bg-slate-950 px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center gap-2 rounded-t-2xl">
               <ShieldAlert size={15} className="text-red-500" />
               <h6 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
                 Mark Stock as Damaged / Defective
@@ -670,10 +667,10 @@ export default function DamagedProductsClient() {
                   disabled={!productDetails || mode === 'barcode'} // Barcode scans are always exactly 1 unit
                   onChange={(e) => setQuantity(Math.max(1, parseInt(e.target.value) || 1))}
                   placeholder="1"
-                  className="w-full h-10 px-3 text-xs bg-slate-50 dark:bg-slate-955 border border-slate-205 dark:border-slate-800 focus:border-red-500 rounded-xl focus:outline-none text-slate-800 dark:text-slate-200 font-bold disabled:opacity-50"
+                  className="w-full h-10 px-3 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 focus:border-red-500 rounded-xl focus:outline-none text-slate-800 dark:text-slate-200 font-bold disabled:opacity-50"
                 />
                 {mode === 'barcode' && (
-                  <span className="text-[10px] text-slate-405 block mt-1 italic">
+                  <span className="text-[10px] text-slate-400 block mt-1 italic">
                     Quantity is locked to 1 for unique barcode scanning transfers.
                   </span>
                 )}
@@ -692,7 +689,7 @@ export default function DamagedProductsClient() {
                   onChange={(e) => setReason(e.target.value)}
                   placeholder="e.g. Scratched display glass, broken side panel during staging"
                   rows={4}
-                  className="w-full p-3 text-xs bg-slate-50 dark:bg-slate-955 border border-slate-205 dark:border-slate-800 focus:border-red-500 rounded-xl focus:outline-none text-slate-800 dark:text-slate-200"
+                  className="w-full p-3 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 focus:border-red-500 rounded-xl focus:outline-none text-slate-800 dark:text-slate-200"
                 />
               </div>
 

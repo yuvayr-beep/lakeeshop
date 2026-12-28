@@ -1,17 +1,25 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { RefreshCw, Edit3, Loader2, CheckCircle2, ChevronDown, ChevronUp, AlertCircle, AlertTriangle, Save, ShieldAlert, Download } from 'lucide-react';
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { RefreshCw, Edit3, Loader2, CheckCircle2, ChevronDown, ChevronUp, AlertCircle, AlertTriangle, Save, ShieldAlert, Download, MapPin, Plus, Check, Share2, Unlock } from 'lucide-react';
+import { toast } from 'sonner';
+import axiosInstance from '@/lib/axios';
 import { batchOrderService } from '@/services/batchOrder.service';
-import { BatchSummaryData, StagingErrorOrder } from '@/types/batchOrder';
+import { BatchSummaryData, StagingErrorOrder, BatchErrorSummaryItem } from '@/types/batchOrder';
+import { courierAssignmentService, CourierPartnerOption, CourierServiceOption } from '@/services/courierAssignment.service';
+import AddServiceablePincodeModal from '@/app/admin/orders/courier-assignment/components/AddServiceablePincodeModal';
+import ClientProductShareModal from '@/app/admin/products/client-share/components/ClientProductShareModal';
 import { EditStagingModal } from './EditStagingModal';
 import { DeleteBatchModal } from './DeleteBatchModal';
+import { UnblockProductModal, UnblockProductItem } from './UnblockProductModal';
 
 interface Step3ValidationWizardProps {
   batchId: number;
+  clientId?: number | null;
+  businessUnitId?: number | null;
   onNext: () => void;
   onAbort: () => void;
-  onSaveExit: () => void;
+  onSaveExit?: () => void;
 }
 
 interface ErrorCategoryGroup {
@@ -39,10 +47,20 @@ const ERROR_CATEGORIES: ErrorCategoryGroup[] = [
   },
   {
     id: 'pincode',
-    name: 'Pincode Validation',
+    name: 'Pincode & City Validation',
     counterName: 'invalidPincodeCount',
-    errorIds: [7, 11, 50],
-    errorCodes: ['MISSING_PINCODE', 'INVALID_PINCODE', 'UNSERVICEABLE_PINCODE'],
+    errorIds: [7, 8, 9, 11, 50, 51, 52],
+    errorCodes: [
+      'MISSING_PINCODE',
+      'INVALID_PINCODE',
+      'UNSERVICEABLE_PINCODE',
+      'INVALID_CITY_FOR_PINCODE',
+      'INVALID_CITY',
+      'CITY_PINCODE_MISMATCH',
+      'CITY_NOT_FOUND',
+      'MISSING_CITY',
+      'INVALID_CITY_PINCODE',
+    ],
   },
   {
     id: 'mobile',
@@ -104,6 +122,49 @@ const ERROR_CATEGORIES: ErrorCategoryGroup[] = [
     ],
   },
 ];
+
+export const isErrorItemInGroup = (cat: ErrorCategoryGroup, item: BatchErrorSummaryItem): boolean => {
+  // 1. Direct error ID match
+  if (cat.errorIds.includes(item.errorId)) return true;
+
+  // 2. Direct error code match
+  const code = (item.errorCode || '').toUpperCase().trim();
+  if (code && cat.errorCodes.some((c) => c.toUpperCase() === code)) return true;
+
+  // 3. Category-specific semantic matching (e.g. City & Pincode error variations)
+  const msg = (item.errorMessage || '').toLowerCase();
+  if (cat.id === 'pincode') {
+    if (
+      code.includes('PINCODE') ||
+      code.includes('CITY') ||
+      msg.includes('pincode') ||
+      msg.includes('city')
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+};
+
+export const getItemsForCategory = (cat: ErrorCategoryGroup, allItems?: BatchErrorSummaryItem[]): BatchErrorSummaryItem[] => {
+  if (!allItems || allItems.length === 0) return [];
+  const matched = allItems.filter((item) => isErrorItemInGroup(cat, item));
+
+  // If this is the 'order' category, also catch any unmapped/uncategorized errors so nothing is lost
+  if (cat.id === 'order') {
+    const unhandled = allItems.filter((item) => {
+      return !ERROR_CATEGORIES.some((otherCat) => otherCat.id !== 'order' && isErrorItemInGroup(otherCat, item));
+    });
+    unhandled.forEach((u) => {
+      if (!matched.some((m) => m.errorId === u.errorId)) {
+        matched.push(u);
+      }
+    });
+  }
+
+  return matched;
+};
 
 const formatSafeText = (val: any, fallback = ''): string => {
   if (val === null || val === undefined) return fallback;
@@ -188,10 +249,12 @@ export const Step3ValidationHeader: React.FC<{
 
 export const Step3ValidationAccordionsCard: React.FC<{
   batchId: number;
+  clientId?: number | null;
+  businessUnitId?: number | null;
   onNext: () => void;
   onAbort: () => void;
-  onSaveExit: () => void;
-}> = ({ batchId, onNext, onAbort, onSaveExit }) => {
+  onSaveExit?: () => void;
+}> = ({ batchId, clientId, businessUnitId, onNext, onAbort, onSaveExit }) => {
   const [summary, setSummary] = useState<BatchSummaryData | null>(null);
   const [expandedCategoryId, setExpandedCategoryId] = useState<string | null>('pincode');
   const [selectedErrorIdMap, setSelectedErrorIdMap] = useState<Record<string, number>>({});
@@ -358,8 +421,7 @@ export const Step3ValidationAccordionsCard: React.FC<{
   const getCategoryErrorCount = useCallback(
     (cat: ErrorCategoryGroup): number => {
       if (!summary?.errorSummary) return 0;
-      return summary.errorSummary
-        .filter((e) => cat.errorIds.includes(e.errorId))
+      return getItemsForCategory(cat, summary.errorSummary)
         .reduce((sum, e) => sum + e.count, 0);
     },
     [summary]
@@ -388,7 +450,7 @@ export const Step3ValidationAccordionsCard: React.FC<{
     const cat = ERROR_CATEGORIES.find((c) => c.id === expandedCategoryId);
     if (!cat) return;
 
-    const catErrorItems = (summary?.errorSummary || []).filter((e) => cat.errorIds.includes(e.errorId));
+    const catErrorItems = getItemsForCategory(cat, summary?.errorSummary);
     const currentVal = selectedErrorIdMap[expandedCategoryId];
 
     if (catErrorItems.length > 0) {
@@ -477,21 +539,456 @@ export const Step3ValidationAccordionsCard: React.FC<{
 
   const handleRevalidateBatchAction = async () => {
     setRevalidatingBatch(true);
+    const token = typeof window !== 'undefined' ? localStorage.getItem('accessToken') || '' : '';
+    const revalUrl = `https://v2.lakeetech.com/order/staging/validate/${batchId}`;
+    console.group('%c🔄 [BATCH RE-VALIDATION] Triggering Engine & Polling', 'color: #f59e0b; font-weight: bold; font-size: 13px;');
+    console.log('%cEndpoint:', 'color: #3b82f6; font-weight: bold;', revalUrl);
+    console.log('%cMethod:', 'color: #8b5cf6; font-weight: bold;', 'POST');
+    console.log('\n%c📋 Re-validate cURL:', 'color: #10b981; font-weight: bold;');
+    console.log(`curl --location --request POST '${revalUrl}' \\\n  --header 'Authorization: Bearer ${token || '<YOUR_ACCESS_TOKEN>'}'`);
+
     try {
-      await batchOrderService.revalidateBatch(batchId);
+      const revalRes = await batchOrderService.revalidateBatch(batchId);
+      console.log('%c📥 Re-validate Batch Initial Response:', 'color: #10b981; font-weight: bold;', revalRes);
+
+      // Polling loop: Wait until backend validation finishes (status !== 'PROCESSING' && batchStatus !== 1)
+      let attempts = 0;
+      const maxAttempts = 15; // Up to 30 seconds
+      while (attempts < maxAttempts) {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        const currentSummary = await batchOrderService.getBatchSummary(batchId);
+        console.log(`[Batch Revalidation Polling #${attempts + 1}] Status:`, currentSummary?.status, 'BatchStatus:', currentSummary?.batchStatus);
+        const isProcessing = currentSummary?.status === 'PROCESSING' || currentSummary?.batchStatus === 1;
+        if (!isProcessing) {
+          setSummary(currentSummary);
+          break;
+        }
+        attempts++;
+      }
+
       await fetchSummary();
       await fetchErrorOrders();
       await fetchSplitOrders();
+      console.log('%c✅ Batch re-validation completed and refreshed.', 'color: #10b981; font-weight: bold;');
+      console.groupEnd();
       if (typeof window !== 'undefined') {
         window.dispatchEvent(
           new CustomEvent('batch-revalidated', { detail: { batchId } })
         );
       }
-    } catch (err) {
+    } catch (err: any) {
+      console.error('%c❌ Re-validate Batch Error:', 'color: #ef4444; font-weight: bold;', err);
+      if (err.response) {
+        console.log('Error Response Status:', err.response.status);
+        console.log('Error Response Data:', err.response.data);
+      }
+      console.groupEnd();
       console.warn('Revalidate batch error:', err);
     } finally {
       setRevalidatingBatch(false);
     }
+  };
+
+  // Courier Pincode Service states & actions (for Courier Validation accordion)
+  const [couriers, setCouriers] = useState<CourierPartnerOption[]>([]);
+  const [services, setServices] = useState<CourierServiceOption[]>([]);
+  const [loadingCouriersAndServices, setLoadingCouriersAndServices] = useState<boolean>(false);
+  const [selectedCourierStagingIds, setSelectedCourierStagingIds] = useState<number[]>([]);
+  const [addedCourierPincodes, setAddedCourierPincodes] = useState<Set<string>>(new Set());
+  const [addPincodeModalOpen, setAddPincodeModalOpen] = useState<boolean>(false);
+  const [pincodesToAdd, setPincodesToAdd] = useState<string[]>([]);
+  const [activeShipMode, setActiveShipMode] = useState<string>('');
+
+  useEffect(() => {
+    let isMounted = true;
+    const loadCouriersAndServices = async () => {
+      if (couriers.length > 0 && services.length > 0) return;
+      setLoadingCouriersAndServices(true);
+      try {
+        const data = await courierAssignmentService.getAllCouriersAndServices();
+        if (isMounted) {
+          setCouriers(data.couriers || []);
+          setServices(data.services || []);
+        }
+      } catch (err) {
+        console.warn('Failed to load couriers and services:', err);
+      } finally {
+        if (isMounted) {
+          setLoadingCouriersAndServices(false);
+        }
+      }
+    };
+    if (expandedCategoryId === 'courier') {
+      loadCouriersAndServices();
+    }
+    return () => {
+      isMounted = false;
+    };
+  }, [expandedCategoryId, couriers.length, services.length]);
+
+  useEffect(() => {
+    if (expandedCategoryId !== 'courier') {
+      setSelectedCourierStagingIds([]);
+    }
+    if (expandedCategoryId !== 'product') {
+      setSelectedBlockedStagingIds([]);
+    }
+  }, [expandedCategoryId]);
+
+  const getRowPincode = useCallback((row: StagingErrorOrder): string => {
+    const raw = row.pincode || (row as any).postalCode || (row as any).zip || (row as any).destinationPincode || '';
+    return String(raw).trim();
+  }, []);
+
+  const selectedUniquePincodes = Array.from(
+    new Set(
+      errorOrders
+        .filter((o) => selectedCourierStagingIds.includes(o.stagingId))
+        .map(getRowPincode)
+        .filter((pin) => /^\d{6}$/.test(pin))
+    )
+  );
+
+  const selectableCourierRows = errorOrders.filter((r) => r.stagingId);
+  const allCourierSelected =
+    selectableCourierRows.length > 0 &&
+    selectableCourierRows.every((r) => selectedCourierStagingIds.includes(r.stagingId));
+  const someCourierSelected =
+    selectableCourierRows.some((r) => selectedCourierStagingIds.includes(r.stagingId)) &&
+    !allCourierSelected;
+
+  const handleToggleSelectAllCourier = () => {
+    if (allCourierSelected) {
+      setSelectedCourierStagingIds([]);
+    } else {
+      setSelectedCourierStagingIds(selectableCourierRows.map((r) => r.stagingId));
+    }
+  };
+
+  const handleOpenBulkAddPincodes = () => {
+    if (selectedUniquePincodes.length === 0) {
+      alert('None of the selected orders have a valid 6-digit destination pincode. Please edit the order addresses.');
+      return;
+    }
+    setActiveShipMode('');
+    setPincodesToAdd(selectedUniquePincodes);
+    setAddPincodeModalOpen(true);
+  };
+
+  const handleAddPincodeSuccess = async (addedPins: string[]) => {
+    setAddedCourierPincodes((prev) => {
+      const next = new Set(prev);
+      addedPins.forEach((p) => next.add(p));
+      return next;
+    });
+    setSelectedCourierStagingIds([]);
+    setAddPincodeModalOpen(false);
+
+    // Auto-revalidate the batch so newly covered orders clear out
+    await handleRevalidateBatchAction();
+  };
+
+  // Client Product Share states & actions (for PRODUCT_NOT_SHARED error rows)
+  const [shareProductModalOpen, setShareProductModalOpen] = useState<boolean>(false);
+  const [shareProductInitialData, setShareProductInitialData] = useState<any | null>(null);
+  const [clientsList, setClientsList] = useState<any[]>([]);
+  const [batchMeta, setBatchMeta] = useState<any | null>(null);
+
+  useEffect(() => {
+    let isMounted = true;
+    axiosInstance
+      .get('/client', { headers: { Accept: 'application/x-ndjson, application/json' } })
+      .then(({ data }) => {
+        if (!isMounted) return;
+        let parsed: any[] = [];
+        if (typeof data === 'string') {
+          parsed = data
+            .split('\n')
+            .filter(Boolean)
+            .map((l) => {
+              try {
+                return JSON.parse(l);
+              } catch {
+                return null;
+              }
+            })
+            .filter(Boolean);
+        } else if (Array.isArray(data)) {
+          parsed = data;
+        } else if (data?.data && Array.isArray(data.data)) {
+          parsed = data.data;
+        }
+        setClientsList(parsed);
+      })
+      .catch((err) => console.warn('Failed to load clients list:', err));
+
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let isMounted = true;
+    if (batchId) {
+      batchOrderService
+        .getBatchList({ startDate: '2020-01-01', endDate: '2030-12-31' })
+        .then((batches) => {
+          if (!isMounted) return;
+          const found = batches.find((b) => Number(b.batchId) === Number(batchId) || Number(b.id) === Number(batchId));
+          if (found) {
+            setBatchMeta(found);
+            if (typeof window !== 'undefined') {
+              if (found.clientId) sessionStorage.setItem('activeBatchClientId', String(found.clientId));
+              if (found.businessUnitId) sessionStorage.setItem('activeBatchBusinessUnitId', String(found.businessUnitId));
+            }
+          }
+        })
+        .catch((err) => console.warn('Failed to fetch batch metadata:', err));
+    }
+    return () => {
+      isMounted = false;
+    };
+  }, [batchId]);
+
+  const handleOpenShareProduct = (row: StagingErrorOrder) => {
+    const rawCode = row.clientProductCode || row.productCode || '';
+    const rawName = row.productName || row.clientProductName || (row as any).productTitle || '';
+    const rawPrice = Number(row.clientUnitPrice ?? row.price ?? 0);
+    const sessionClientId = typeof window !== 'undefined' ? Number(sessionStorage.getItem('activeBatchClientId')) : null;
+    const sessionBuId = typeof window !== 'undefined' ? Number(sessionStorage.getItem('activeBatchBusinessUnitId')) : null;
+
+    let targetClientId =
+      Number((row as any).clientId) ||
+      Number(clientId) ||
+      Number(batchMeta?.clientId) ||
+      Number((summary as any)?.clientId) ||
+      Number((summary as any)?.data?.clientId) ||
+      (sessionClientId && sessionClientId > 0 ? sessionClientId : 0) ||
+      0;
+
+    if (!targetClientId && clientsList.length > 0) {
+      const codeToMatch = (row as any).clientCode || batchMeta?.clientCode || (summary as any)?.clientCode;
+      if (codeToMatch) {
+        const found = clientsList.find((c) => c.clientCode?.toUpperCase() === String(codeToMatch).toUpperCase());
+        if (found) targetClientId = found.id;
+      }
+    }
+
+    let targetBuId =
+      Number((row as any).businessUnitId) ||
+      Number(businessUnitId) ||
+      Number(batchMeta?.businessUnitId) ||
+      Number((summary as any)?.businessUnitId) ||
+      (sessionBuId && sessionBuId > 0 ? sessionBuId : 0) ||
+      0;
+
+    if (targetClientId && (!targetBuId || targetBuId === 0)) {
+      const matchingClient = clientsList.find((c) => Number(c.id) === Number(targetClientId));
+      if (matchingClient?.businessUnits && matchingClient.businessUnits.length > 0) {
+        targetBuId = matchingClient.businessUnits[0].id;
+      }
+    }
+
+    // Only set productId if a genuine product catalog ID exists (never use staging row ID)
+    const targetProductId = Number((row as any).productId) > 0 ? Number((row as any).productId) : 0;
+    const rawPriceTypeId = Number((row as any).priceTypeId);
+    const targetPriceTypeId = rawPriceTypeId && [1, 2, 3, 4].includes(rawPriceTypeId) ? rawPriceTypeId : 1;
+
+    console.log('[BatchOrders] Opening ClientProductShareModal with:', {
+      targetClientId,
+      targetBuId,
+      targetProductId,
+      rawCode,
+      rawName,
+      rawPrice,
+      stagingId: row.stagingId,
+    });
+
+    setShareProductInitialData({
+      stagingId: row.stagingId,
+      clientId: targetClientId,
+      businessUnitId: targetBuId,
+      productId: targetProductId,
+      priceTypeId: targetPriceTypeId,
+      clientSkuCode: rawCode,
+      productName: rawName || rawCode,
+      productCode: rawCode,
+      clientUnitPrice: rawPrice,
+      clientUnitCourierPrice: 0,
+      lakeeUnitPrice: 0,
+      lakeeCourierPrice: 0,
+      commissionPercent: 0,
+      sellingPrice: rawPrice,
+      basePrice: rawPrice,
+      transferPrice: rawPrice,
+      courierPrice: 0,
+      minQty: row.quantity ?? row.orderQuantity ?? 1,
+      bufferStock: 0,
+      leadTimeDays: 0,
+      shippingPrice: 0,
+      taxPrice: 0,
+      customerDiscount: 0,
+      lakeePrice: 0,
+      commissionDirection: 0,
+      commissionScope: 0,
+      discountPercent: 0,
+    });
+    setShareProductModalOpen(true);
+  };
+
+  const handleShareProductSuccess = async () => {
+    setShareProductModalOpen(false);
+    setShareProductInitialData(null);
+    toast.success('Product Share approved! Re-validating batch...');
+    await handleRevalidateBatchAction();
+  };
+
+  // Blocked Product Unblock states & actions (for PRODUCT_BLOCKED error rows)
+  const [unblockModalOpen, setUnblockModalOpen] = useState<boolean>(false);
+  const [productsToUnblock, setProductsToUnblock] = useState<UnblockProductItem[]>([]);
+  const [selectedBlockedStagingIds, setSelectedBlockedStagingIds] = useState<number[]>([]);
+
+  const getRowProductSku = useCallback((row: StagingErrorOrder): string => {
+    return (row.productCode || row.clientProductCode || (row as any).sku || (row as any).productSku || '').trim();
+  }, []);
+
+  const getRowProductName = useCallback((row: StagingErrorOrder): string => {
+    return (row.productName || row.clientProductName || (row as any).productTitle || '').trim();
+  }, []);
+
+  const selectedBlockedOrders = useMemo(() => {
+    return errorOrders.filter((o) => selectedBlockedStagingIds.includes(o.stagingId));
+  }, [errorOrders, selectedBlockedStagingIds]);
+
+  const selectedUniqueBlockedProducts = useMemo((): UnblockProductItem[] => {
+    const map = new Map<string, UnblockProductItem>();
+    for (const row of selectedBlockedOrders) {
+      const rawSku = getRowProductSku(row);
+      if (!rawSku) continue;
+      const clientSku = (row.clientProductCode || (row as any).sku || '').trim();
+      const existing = map.get(rawSku);
+      if (existing) {
+        existing.orderCount = (existing.orderCount || 0) + 1;
+        if (existing.stagingIds && !existing.stagingIds.includes(row.stagingId)) {
+          existing.stagingIds.push(row.stagingId);
+        }
+      } else {
+        map.set(rawSku, {
+          clientSku: clientSku || rawSku,
+          lakeeSku: row.productCode || '',
+          sku: row.productCode || rawSku,
+          productName: getRowProductName(row),
+          orderCount: 1,
+          stagingIds: [row.stagingId],
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [selectedBlockedOrders, getRowProductSku, getRowProductName]);
+
+  const allUniqueBlockedProducts = useMemo((): UnblockProductItem[] => {
+    const map = new Map<string, UnblockProductItem>();
+    for (const row of errorOrders) {
+      const rawSku = getRowProductSku(row);
+      if (!rawSku) continue;
+      const clientSku = (row.clientProductCode || (row as any).sku || '').trim();
+      const existing = map.get(rawSku);
+      if (existing) {
+        existing.orderCount = (existing.orderCount || 0) + 1;
+        if (existing.stagingIds && !existing.stagingIds.includes(row.stagingId)) {
+          existing.stagingIds.push(row.stagingId);
+        }
+      } else {
+        map.set(rawSku, {
+          clientSku: clientSku || rawSku,
+          lakeeSku: row.productCode || '',
+          sku: row.productCode || rawSku,
+          productName: getRowProductName(row),
+          orderCount: 1,
+          stagingIds: [row.stagingId],
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [errorOrders, getRowProductSku, getRowProductName]);
+
+  const allBlockedSelected =
+    errorOrders.length > 0 &&
+    errorOrders.every((row) => selectedBlockedStagingIds.includes(row.stagingId));
+
+  const someBlockedSelected =
+    selectedBlockedStagingIds.length > 0 && !allBlockedSelected;
+
+  const handleToggleSelectAllBlocked = () => {
+    if (allBlockedSelected) {
+      setSelectedBlockedStagingIds([]);
+    } else {
+      setSelectedBlockedStagingIds(errorOrders.map((r) => r.stagingId));
+    }
+  };
+
+  const handleToggleSelectBlockedRow = (stagingId: number) => {
+    setSelectedBlockedStagingIds((prev) =>
+      prev.includes(stagingId)
+        ? prev.filter((id) => id !== stagingId)
+        : [...prev, stagingId]
+    );
+  };
+
+  const handleOpenUnblockSingle = (row: StagingErrorOrder) => {
+    const rawSku = getRowProductSku(row);
+    const prodName = getRowProductName(row);
+    const clientSku = (row.clientProductCode || (row as any).sku || '').trim();
+
+    console.group('%c🔍 [UNBLOCK PRODUCT] Row Clicked', 'color: #3b82f6; font-weight: bold;');
+    console.log('Staging Order Row:', row);
+    console.log('clientProductCode:', row.clientProductCode);
+    console.log('productCode:', row.productCode);
+    console.log('productName:', prodName);
+    console.groupEnd();
+
+    if (!rawSku && !prodName) {
+      toast.error('Product SKU / Code and Product Name are missing for this order row');
+      return;
+    }
+    const matchingOrders = errorOrders.filter((r) => getRowProductSku(r) === rawSku);
+    const allStagingIds = matchingOrders.length > 0 ? matchingOrders.map((o) => o.stagingId) : [row.stagingId];
+    setProductsToUnblock([
+      {
+        clientSku: clientSku || rawSku,
+        lakeeSku: row.productCode || '',
+        sku: row.productCode || rawSku,
+        productName: prodName,
+        orderCount: matchingOrders.length || 1,
+        stagingIds: allStagingIds,
+      },
+    ]);
+    setUnblockModalOpen(true);
+  };
+
+  const handleOpenBulkUnblock = () => {
+    if (selectedUniqueBlockedProducts.length === 0) {
+      toast.error('Please select at least one blocked product order to unblock');
+      return;
+    }
+    setProductsToUnblock(selectedUniqueBlockedProducts);
+    setUnblockModalOpen(true);
+  };
+
+  const handleOpenUnblockAll = () => {
+    if (allUniqueBlockedProducts.length === 0) {
+      toast.error('No blocked products found to unblock');
+      return;
+    }
+    setProductsToUnblock(allUniqueBlockedProducts);
+    setUnblockModalOpen(true);
+  };
+
+  const handleUnblockSuccess = async () => {
+    setUnblockModalOpen(false);
+    setProductsToUnblock([]);
+    setSelectedBlockedStagingIds([]);
+    await handleRevalidateBatchAction();
   };
 
   const handleAbortAction = async () => {
@@ -605,14 +1102,18 @@ export const Step3ValidationAccordionsCard: React.FC<{
         {ERROR_CATEGORIES.map((cat) => {
           const count = getCategoryErrorCount(cat);
           const isExpanded = expandedCategoryId === cat.id;
-          const categoryErrorItems = (summary?.errorSummary || []).filter((e) =>
-            cat.errorIds.includes(e.errorId)
-          );
+          const categoryErrorItems = getItemsForCategory(cat, summary?.errorSummary);
           const currentSelectedErrorId = selectedErrorIdMap[cat.id];
           const activeErrItem = categoryErrorItems.find((e) => e.errorId === currentSelectedErrorId);
           const isCurrentSelectedWarning = activeErrItem?.blocking === false;
           const isAllWarnings = categoryErrorItems.length > 0 && categoryErrorItems.every((e) => e.blocking === false);
           const isMissingProductSelected = cat.id === 'product' && activeErrItem?.errorCode === 'MISSING_PRODUCT';
+          const isProductNotSharedSelected = cat.id === 'product' && activeErrItem?.errorCode === 'PRODUCT_NOT_SHARED';
+          const isProductBlockedSelected =
+            cat.id === 'product' &&
+            (activeErrItem?.errorCode === 'PRODUCT_BLOCKED' ||
+              activeErrItem?.errorId === 23 ||
+              activeErrItem?.errorCode?.toUpperCase().includes('BLOCK'));
 
           return (
             <div
@@ -774,44 +1275,192 @@ export const Step3ValidationAccordionsCard: React.FC<{
                           )}
                         </div>
 
-                        {activeErrItem && (
-                          <button
-                            type="button"
-                            onClick={(e) =>
-                              handleDownloadAccordionErrorData(
-                                e,
-                                cat.id,
-                                activeErrItem.errorId,
-                                activeErrItem.errorCode
-                              )
-                            }
-                            disabled={downloadingErrorId === activeErrItem.errorId}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 shadow-xs hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 transition-colors"
-                            title={`Download ${activeErrItem.errorCode} CSV`}
-                          >
-                            {downloadingErrorId === activeErrItem.errorId ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-600" />
-                            ) : (
-                              <Download className="h-3.5 w-3.5 text-slate-500" />
-                            )}
-                            <span>Download {activeErrItem.errorCode} CSV</span>
-                          </button>
-                        )}
+                        <div className="flex items-center gap-2">
+                          {cat.id === 'pincode' && (
+                            <a
+                              href="/admin/orders/master-config/pincode-registry"
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 shadow-xs hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-300 transition-colors"
+                              title="Open Pincode Registry to add new city-pincode mapping master"
+                            >
+                              <MapPin className="h-3.5 w-3.5" />
+                              <span>Pincode Registry Master</span>
+                            </a>
+                          )}
+
+                          {cat.id === 'courier' && errorOrders.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const allPins = Array.from(
+                                  new Set(
+                                    errorOrders
+                                      .map(getRowPincode)
+                                      .filter((pin) => /^\d{6}$/.test(pin))
+                                  )
+                                );
+                                if (allPins.length === 0) {
+                                  alert('No valid 6-digit destination pincodes found in this list.');
+                                  return;
+                                }
+                                setActiveShipMode('');
+                                setPincodesToAdd(allPins);
+                                setAddPincodeModalOpen(true);
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 px-2.5 py-1 text-xs font-bold text-white shadow-xs transition-colors cursor-pointer"
+                              title="Configure all unique pincodes in this list"
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                              <span className="whitespace-nowrap">
+                                Add All Pincodes ({Array.from(new Set(errorOrders.map(getRowPincode).filter((pin) => /^\d{6}$/.test(pin)))).length})
+                              </span>
+                            </button>
+                          )}
+
+                          {cat.id === 'product' && isProductBlockedSelected && errorOrders.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={handleOpenUnblockAll}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-2.5 py-1 text-xs font-bold text-white shadow-xs transition-colors cursor-pointer"
+                              title="Unblock all unique blocked products in this list"
+                            >
+                              <Unlock className="h-3.5 w-3.5" />
+                              <span className="whitespace-nowrap">
+                                Unblock All Products ({allUniqueBlockedProducts.length})
+                              </span>
+                            </button>
+                          )}
+
+                          {activeErrItem && (
+                            <button
+                              type="button"
+                              onClick={(e) =>
+                                handleDownloadAccordionErrorData(
+                                  e,
+                                  cat.id,
+                                  activeErrItem.errorId,
+                                  activeErrItem.errorCode
+                                )
+                              }
+                              disabled={downloadingErrorId === activeErrItem.errorId}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 shadow-xs hover:bg-slate-50 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 transition-colors cursor-pointer"
+                              title={`Download ${activeErrItem.errorCode} CSV`}
+                            >
+                              {downloadingErrorId === activeErrItem.errorId ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-600" />
+                              ) : (
+                                <Download className="h-3.5 w-3.5 text-slate-500" />
+                              )}
+                              <span>Download {activeErrItem.errorCode} CSV</span>
+                            </button>
+                          )}
+                        </div>
                       </div>
+
+                      {/* Product Blocked: Bulk Action Bar when orders are selected */}
+                      {cat.id === 'product' && isProductBlockedSelected && selectedBlockedStagingIds.length > 0 && (
+                        <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-emerald-50/90 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/80 px-4 py-2.5 shadow-xs animate-in fade-in slide-in-from-top-1 duration-200">
+                          <div className="flex items-center gap-2">
+                            <span className="inline-flex items-center justify-center h-6 w-6 rounded-full bg-emerald-600 text-white text-xs font-bold">
+                              {selectedBlockedStagingIds.length}
+                            </span>
+                            <span className="text-xs font-semibold text-emerald-950 dark:text-emerald-200">
+                              {selectedBlockedStagingIds.length} order{selectedBlockedStagingIds.length > 1 ? 's' : ''} selected
+                            </span>
+                            <span className="text-slate-400 text-xs">•</span>
+                            <span className="text-xs text-emerald-700 dark:text-emerald-300 font-medium">
+                              {selectedUniqueBlockedProducts.length} unique product{selectedUniqueBlockedProducts.length === 1 ? '' : 's'}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedBlockedStagingIds([])}
+                              className="rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+                            >
+                              Clear Selection
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleOpenBulkUnblock}
+                              disabled={selectedUniqueBlockedProducts.length === 0}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 px-3 py-1 text-xs font-bold text-white shadow-sm transition-all disabled:opacity-50 cursor-pointer"
+                            >
+                              <Unlock className="h-3.5 w-3.5" />
+                              <span className="whitespace-nowrap">
+                                Unblock {selectedUniqueBlockedProducts.length} Product{selectedUniqueBlockedProducts.length === 1 ? '' : 's'}
+                              </span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Courier Validation: Bulk Action Bar when orders are selected */}
+                      {cat.id === 'courier' && selectedCourierStagingIds.length > 0 && (
+                        <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-blue-50/90 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800/80 px-4 py-2.5 shadow-xs animate-in fade-in slide-in-from-top-1 duration-200">
+                          <div className="flex items-center gap-2">
+                            <span className="inline-flex items-center justify-center h-6 w-6 rounded-full bg-blue-600 text-white text-xs font-bold">
+                              {selectedCourierStagingIds.length}
+                            </span>
+                            <span className="text-xs font-semibold text-blue-950 dark:text-blue-200">
+                              {selectedCourierStagingIds.length} order{selectedCourierStagingIds.length > 1 ? 's' : ''} selected
+                            </span>
+                            <span className="text-slate-400 text-xs">•</span>
+                            <span className="text-xs text-blue-700 dark:text-blue-300 font-medium">
+                              {selectedUniquePincodes.length} unique pincode{selectedUniquePincodes.length === 1 ? '' : 's'}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedCourierStagingIds([])}
+                              className="rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+                            >
+                              Clear Selection
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleOpenBulkAddPincodes}
+                              disabled={selectedUniquePincodes.length === 0}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 active:bg-blue-800 px-3 py-1 text-xs font-bold text-white shadow-sm transition-all disabled:opacity-50 cursor-pointer"
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                              <span className="whitespace-nowrap">
+                                Configure {selectedUniquePincodes.length} Pincode{selectedUniquePincodes.length === 1 ? '' : 's'}
+                              </span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
 
                       <div className="overflow-x-auto">
                         <table className="w-full text-left text-xs border-collapse">
                           <thead>
                             <tr className="border-b border-slate-200 bg-white text-slate-600 dark:border-slate-800 dark:bg-slate-800/80 dark:text-slate-400">
                               {cat.id === 'product' ? (
-                                isMissingProductSelected ? (
+                                isProductBlockedSelected ? (
                                   <>
+                                    <th className="px-3 py-2.5 w-10 text-center">
+                                      <input
+                                        type="checkbox"
+                                        checked={allBlockedSelected}
+                                        ref={(el) => {
+                                          if (el) el.indeterminate = someBlockedSelected;
+                                        }}
+                                        onChange={handleToggleSelectAllBlocked}
+                                        className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
+                                        title={allBlockedSelected ? 'Deselect all rows' : 'Select all visible rows'}
+                                      />
+                                    </th>
                                     <th className="px-3 py-2.5 font-semibold uppercase">CLIENT ORDER NO</th>
                                     <th className="px-3 py-2.5 font-semibold uppercase">PRODUCT NAME</th>
                                     <th className="px-3 py-2.5 font-semibold uppercase">PRODUCT CODE</th>
                                     <th className="px-3 py-2.5 text-center font-semibold uppercase">QUANTITY</th>
                                     <th className="px-3 py-2.5 font-semibold uppercase">REASON</th>
-                                    <th className="px-3 py-2.5 text-center font-semibold uppercase">EDIT</th>
+                                    <th className="px-3 py-2.5 text-right font-semibold uppercase w-44 whitespace-nowrap">ACTION</th>
                                   </>
                                 ) : (
                                   <>
@@ -820,6 +1469,7 @@ export const Step3ValidationAccordionsCard: React.FC<{
                                     <th className="px-3 py-2.5 font-semibold uppercase">PRODUCT CODE</th>
                                     <th className="px-3 py-2.5 text-center font-semibold uppercase">QUANTITY</th>
                                     <th className="px-3 py-2.5 font-semibold uppercase">REASON</th>
+                                    <th className="px-3 py-2.5 text-right font-semibold uppercase w-52 whitespace-nowrap">ACTION</th>
                                   </>
                                 )
                               ) : cat.id === 'mobile' ? (
@@ -841,11 +1491,25 @@ export const Step3ValidationAccordionsCard: React.FC<{
                                 </>
                               ) : cat.id === 'courier' ? (
                                 <>
+                                  <th className="px-3 py-2.5 w-10 text-center">
+                                    <input
+                                      type="checkbox"
+                                      checked={allCourierSelected}
+                                      ref={(el) => {
+                                        if (el) el.indeterminate = someCourierSelected;
+                                      }}
+                                      onChange={handleToggleSelectAllCourier}
+                                      className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                                      title={allCourierSelected ? 'Deselect all rows' : 'Select all visible rows'}
+                                    />
+                                  </th>
                                   <th className="px-3 py-2.5 font-semibold uppercase">CLIENT ORDER NO</th>
+                                  <th className="px-3 py-2.5 font-semibold uppercase">PINCODE</th>
                                   <th className="px-3 py-2.5 font-semibold uppercase">PRODUCT CODE</th>
                                   <th className="px-3 py-2.5 font-semibold uppercase">PRODUCT NAME</th>
                                   <th className="px-3 py-2.5 text-center font-semibold uppercase">QUANTITY</th>
                                   <th className="px-3 py-2.5 font-semibold uppercase">REASON</th>
+                                  <th className="px-3 py-2.5 text-right font-semibold uppercase w-44 whitespace-nowrap">ACTION</th>
                                 </>
                               ) : cat.id === 'price' ? (
                                 <>
@@ -859,6 +1523,8 @@ export const Step3ValidationAccordionsCard: React.FC<{
                                 <>
                                   <th className="px-3 py-2.5 font-semibold uppercase">CLIENT ORDER NO</th>
                                   <th className="px-3 py-2.5 font-semibold uppercase">CUSTOMER NAME</th>
+                                  <th className="px-3 py-2.5 font-semibold uppercase">CITY - PINCODE</th>
+                                   <th className="px-3 py-2.5 font-semibold uppercase">COMPLETE ADDRESS</th>
                                   <th className="px-3 py-2.5 font-semibold uppercase">PRODUCT CODE</th>
                                   <th className="px-3 py-2.5 text-center font-semibold uppercase">QUANTITY</th>
                                   <th className="px-3 py-2.5 font-semibold uppercase">REASON</th>
@@ -896,14 +1562,14 @@ export const Step3ValidationAccordionsCard: React.FC<{
                           <tbody className="divide-y divide-slate-200/60 bg-white dark:divide-slate-800 dark:bg-slate-900">
                             {loadingOrders ? (
                               <tr>
-                                <td colSpan={6} className="py-8 text-center text-slate-500">
+                                <td colSpan={cat.id === 'courier' ? 8 : (cat.id === 'product' && isProductBlockedSelected) ? 7 : cat.id === 'pincode' ? 8 : 6} className="py-8 text-center text-slate-500">
                                   <Loader2 className="mx-auto h-6 w-6 animate-spin text-blue-600" />
                                   <span className="mt-2 block text-xs">Loading order records...</span>
                                 </td>
                               </tr>
                             ) : errorOrders.length === 0 ? (
                               <tr>
-                                <td colSpan={6} className="py-8 text-center text-slate-500">
+                                <td colSpan={cat.id === 'courier' ? 8 : (cat.id === 'product' && isProductBlockedSelected) ? 7 : cat.id === 'pincode' ? 8 : 6} className="py-8 text-center text-slate-500">
                                   No records found for selected error code.
                                 </td>
                               </tr>
@@ -914,8 +1580,16 @@ export const Step3ValidationAccordionsCard: React.FC<{
                                 return (
                                   <tr key={row.stagingId} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
                                     {cat.id === 'product' ? (
-                                      isMissingProductSelected ? (
+                                      isProductBlockedSelected || row.errorCode === 'PRODUCT_BLOCKED' || row.errorId === 23 ? (
                                         <>
+                                          <td className="px-3 py-2.5 w-10 text-center">
+                                            <input
+                                              type="checkbox"
+                                              checked={selectedBlockedStagingIds.includes(row.stagingId)}
+                                              onChange={() => handleToggleSelectBlockedRow(row.stagingId)}
+                                              className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
+                                            />
+                                          </td>
                                           <td className="px-3 py-2.5 font-mono text-slate-800 dark:text-slate-200">
                                             {row.clientOrderNo || '-'}
                                           </td>
@@ -923,7 +1597,7 @@ export const Step3ValidationAccordionsCard: React.FC<{
                                             {row.productName || row.clientProductName || (row as any).productTitle || '-'}
                                           </td>
                                           <td className="px-3 py-2.5 font-mono font-semibold text-blue-600 dark:text-blue-400">
-                                            {row.clientProductCode || '-'}
+                                            {row.clientProductCode || row.productCode || '-'}
                                           </td>
                                           <td className="px-3 py-2.5 text-center font-mono font-bold text-slate-800 dark:text-slate-200">
                                             {row.quantity ?? row.orderQuantity ?? 0}
@@ -936,17 +1610,19 @@ export const Step3ValidationAccordionsCard: React.FC<{
                                               </span>
                                             ) : (
                                               <span className="text-red-600 dark:text-red-400 font-medium">
-                                                {formatSafeText(row.remarks || row.errorMessage || (row as any).reason, 'Validation failure')}
+                                                {formatSafeText(row.remarks || row.errorMessage || (row as any).reason, 'Product Blocked')}
                                               </span>
                                             )}
                                           </td>
-                                          <td className="px-3 py-2.5 text-center">
+                                          <td className="px-3 py-2.5 text-right w-44 whitespace-nowrap">
                                             <button
-                                              onClick={() => setEditingOrder(row)}
-                                              className="inline-flex items-center gap-1 rounded-lg bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-700 hover:bg-blue-100 dark:bg-blue-950 dark:text-blue-300 transition-colors"
+                                              type="button"
+                                              onClick={() => handleOpenUnblockSingle(row)}
+                                              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/60 dark:hover:bg-emerald-900 border border-emerald-200 dark:border-emerald-800 px-3 py-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 transition-colors whitespace-nowrap cursor-pointer shadow-2xs"
+                                              title={`Unblock product ${row.clientProductCode || row.productCode || ''}`}
                                             >
-                                              <Edit3 className="h-3 w-3" />
-                                              Edit
+                                              <Unlock className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                                              <span className="whitespace-nowrap">Unblock Product</span>
                                             </button>
                                           </td>
                                         </>
@@ -959,7 +1635,7 @@ export const Step3ValidationAccordionsCard: React.FC<{
                                             {row.productName || row.clientProductName || (row as any).productTitle || '-'}
                                           </td>
                                           <td className="px-3 py-2.5 font-mono font-semibold text-blue-600 dark:text-blue-400">
-                                            {row.clientProductCode || '-'}
+                                            {row.clientProductCode || row.productCode || '-'}
                                           </td>
                                           <td className="px-3 py-2.5 text-center font-mono font-bold text-slate-800 dark:text-slate-200">
                                             {row.quantity ?? row.orderQuantity ?? 0}
@@ -972,9 +1648,31 @@ export const Step3ValidationAccordionsCard: React.FC<{
                                               </span>
                                             ) : (
                                               <span className="text-red-600 dark:text-red-400 font-medium">
-                                                {formatSafeText(row.remarks || row.errorMessage || (row as any).reason, 'Validation failure')}
+                                                {formatSafeText(row.remarks || row.errorMessage || (row as any).reason, 'Product Validation Failure')}
                                               </span>
                                             )}
+                                          </td>
+                                          <td className="px-3 py-2.5 text-right w-52 whitespace-nowrap">
+                                            <div className="flex items-center justify-end gap-1.5">
+                                              <button
+                                                type="button"
+                                                onClick={() => handleOpenShareProduct(row)}
+                                                className="inline-flex items-center gap-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 dark:bg-blue-950 dark:hover:bg-blue-900 border border-blue-200 dark:border-blue-800 px-2.5 py-1 text-[11px] font-bold text-blue-700 dark:text-blue-300 transition-colors whitespace-nowrap cursor-pointer shadow-2xs"
+                                                title={`Share product ${row.clientProductCode || row.productCode || ''} with client`}
+                                              >
+                                                <Share2 className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+                                                <span className="whitespace-nowrap">Share Product</span>
+                                              </button>
+                                              <button
+                                                type="button"
+                                                onClick={() => setEditingOrder(row)}
+                                                className="inline-flex items-center gap-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 px-2 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-300 transition-colors cursor-pointer"
+                                                title="Edit order record"
+                                              >
+                                                <Edit3 className="h-3 w-3" />
+                                                <span>Edit</span>
+                                              </button>
+                                            </div>
                                           </td>
                                         </>
                                       )
@@ -1043,13 +1741,38 @@ export const Step3ValidationAccordionsCard: React.FC<{
                                       </>
                                     ) : cat.id === 'courier' ? (
                                       <>
+                                        <td className="px-3 py-2.5 w-10 text-center" onClick={(e) => e.stopPropagation()}>
+                                          <input
+                                            type="checkbox"
+                                            checked={selectedCourierStagingIds.includes(row.stagingId)}
+                                            onChange={(e) => {
+                                              const checked = e.target.checked;
+                                              setSelectedCourierStagingIds((prev) =>
+                                                checked
+                                                  ? [...prev, row.stagingId]
+                                                  : prev.filter((id) => id !== row.stagingId)
+                                              );
+                                            }}
+                                            className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
+                                          />
+                                        </td>
                                         <td className="px-3 py-2.5 font-mono text-slate-800 dark:text-slate-200">
                                           {row.clientOrderNo || '-'}
                                         </td>
-                                        <td className="px-3 py-2.5 font-mono font-semibold text-blue-600 dark:text-blue-400">
-                                          {row.clientProductCode || '-'}
+                                        <td className="px-3 py-2.5 font-mono">
+                                          {getRowPincode(row) ? (
+                                            <span className="inline-flex items-center gap-1 font-semibold text-slate-800 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded border border-slate-200 dark:border-slate-700">
+                                              <MapPin className="h-3 w-3 text-red-500 shrink-0" />
+                                              <span>{getRowPincode(row)}</span>
+                                            </span>
+                                          ) : (
+                                            <span className="text-slate-400 italic">No PIN</span>
+                                          )}
                                         </td>
-                                        <td className="px-3 py-2.5 font-medium text-slate-900 dark:text-white max-w-[250px] truncate">
+                                        <td className="px-3 py-2.5 font-mono font-semibold text-blue-600 dark:text-blue-400">
+                                          {row.clientProductCode || row.productCode || '-'}
+                                        </td>
+                                        <td className="px-3 py-2.5 font-medium text-slate-900 dark:text-white max-w-[200px] truncate">
                                           {row.productName || row.clientProductName || (row as any).productTitle || '-'}
                                         </td>
                                         <td className="px-3 py-2.5 text-center font-mono font-bold text-slate-800 dark:text-slate-200">
@@ -1066,6 +1789,52 @@ export const Step3ValidationAccordionsCard: React.FC<{
                                               {formatSafeText(row.remarks || row.errorMessage || (row as any).reason, 'Validation failure')}
                                             </span>
                                           )}
+                                        </td>
+                                        <td className="px-3 py-2.5 text-right w-44 whitespace-nowrap">
+                                          {(() => {
+                                            const pin = getRowPincode(row);
+                                            const isAdded = pin && addedCourierPincodes.has(pin);
+                                            const rowShipMode = (row as any).shipMode || (row as any).courierCode || '';
+
+                                            if (isAdded) {
+                                              return (
+                                                <div className="inline-flex items-center justify-end gap-2">
+                                                  <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-300/60 px-2 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 whitespace-nowrap">
+                                                    <Check className="h-3 w-3 text-emerald-600" />
+                                                    Added
+                                                  </span>
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                      setActiveShipMode(rowShipMode);
+                                                      setPincodesToAdd([pin]);
+                                                      setAddPincodeModalOpen(true);
+                                                    }}
+                                                    className="text-[11px] font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 underline underline-offset-2 whitespace-nowrap cursor-pointer"
+                                                    title="Add another courier service for this pincode"
+                                                  >
+                                                    + Another
+                                                  </button>
+                                                </div>
+                                              );
+                                            }
+
+                                            return (
+                                              <button
+                                                type="button"
+                                                onClick={() => {
+                                                  setActiveShipMode(rowShipMode);
+                                                  setPincodesToAdd(pin ? [pin] : []);
+                                                  setAddPincodeModalOpen(true);
+                                                }}
+                                                className="inline-flex items-center gap-1 rounded-lg bg-blue-50 hover:bg-blue-100 dark:bg-blue-950 dark:hover:bg-blue-900 border border-blue-200 dark:border-blue-800 px-2.5 py-1 text-[11px] font-bold text-blue-700 dark:text-blue-300 transition-colors whitespace-nowrap cursor-pointer"
+                                                title={pin ? `Add serviceable courier pincode for ${pin}` : 'Add serviceable pincode'}
+                                              >
+                                                <Plus className="h-3 w-3" />
+                                                <span className="whitespace-nowrap">Add Pincode</span>
+                                              </button>
+                                            );
+                                          })()}
                                         </td>
                                       </>
                                     ) : cat.id === 'price' ? (
@@ -1103,6 +1872,38 @@ export const Step3ValidationAccordionsCard: React.FC<{
                                         <td className="px-3 py-2.5 font-medium text-slate-900 dark:text-white">
                                           {row.customerName || [row.customerFirstName, row.customerLastName].filter(Boolean).join(' ') || '-'}
                                         </td>
+                                        <td className="px-3 py-2.5 font-medium text-slate-800 dark:text-slate-200">
+                                          <div className="flex flex-col">
+                                            <span className="font-semibold text-slate-900 dark:text-white">{row.city || 'No City'}</span>
+                                            <span className="font-mono text-xs text-blue-600 dark:text-blue-400">{row.pincode || 'No Pincode'}</span>
+                                          </div>
+                                        </td>
+                                         <td className="px-3 py-2.5 text-xs text-slate-700 dark:text-slate-300 max-w-[280px]">
+                                           {(() => {
+                                             const fullAddress = [
+                                               row.addressLine1,
+                                               row.addressLine2,
+                                               row.addressLine3,
+                                               row.addressLine4,
+                                               row.landmark,
+                                               row.city,
+                                               row.pincode,
+                                             ]
+                                               .filter((p) => p && String(p).trim() !== '')
+                                               .join(', ');
+
+                                             return fullAddress ? (
+                                               <span
+                                                 className="line-clamp-2 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300 font-normal"
+                                                 title={fullAddress}
+                                               >
+                                                 {fullAddress}
+                                               </span>
+                                             ) : (
+                                               <span className="text-slate-400 italic text-[11px]">-</span>
+                                             );
+                                           })()}
+                                         </td>
                                         <td className="px-3 py-2.5 font-mono font-semibold text-blue-600 dark:text-blue-400">
                                           {row.clientProductCode || '-'}
                                         </td>
@@ -1254,10 +2055,9 @@ export const Step3ValidationAccordionsCard: React.FC<{
             }`}
         >
           {/* Accordion Header Bar */}
-          <button
-            type="button"
+          <div
             onClick={() => setIsSplitExpanded((prev) => !prev)}
-            className="flex w-full items-center justify-between p-3 text-left transition-colors bg-purple-50/40 hover:bg-purple-50/70 dark:bg-purple-950/20 dark:hover:bg-purple-950/30"
+            className="flex w-full items-center justify-between p-3 text-left transition-colors bg-purple-50/40 hover:bg-purple-50/70 dark:bg-purple-950/20 dark:hover:bg-purple-950/30 cursor-pointer select-none"
           >
             <div className="flex items-center gap-3">
               <span className="rounded-lg px-2.5 py-1 text-[11px] font-mono font-bold bg-purple-600 text-white">
@@ -1296,7 +2096,7 @@ export const Step3ValidationAccordionsCard: React.FC<{
                 <ChevronDown className="h-5 w-5 text-slate-400 shrink-0" />
               )}
             </div>
-          </button>
+          </div>
 
           {/* Accordion Expanded Content Body */}
           {isSplitExpanded && (
@@ -1416,6 +2216,48 @@ export const Step3ValidationAccordionsCard: React.FC<{
         categoryId={expandedCategoryId || undefined}
       />
 
+      {/* Add Serviceable Pincode Modal */}
+      <AddServiceablePincodeModal
+        isOpen={addPincodeModalOpen}
+        onClose={() => setAddPincodeModalOpen(false)}
+        onSuccess={handleAddPincodeSuccess}
+        pincodes={pincodesToAdd}
+        initialShipMode={activeShipMode}
+        couriers={couriers}
+        services={services}
+        loadingServices={loadingCouriersAndServices}
+      />
+
+      {/* Client Product Share Modal */}
+      <ClientProductShareModal
+        open={shareProductModalOpen}
+        onClose={() => {
+          setShareProductModalOpen(false);
+          setShareProductInitialData(null);
+        }}
+        onSuccess={handleShareProductSuccess}
+        initialData={shareProductInitialData}
+        currentClientId={
+          shareProductInitialData?.clientId ||
+          clientId ||
+          (typeof window !== 'undefined' ? Number(sessionStorage.getItem('activeBatchClientId')) : null) ||
+          null
+        }
+        clientsList={clientsList}
+      />
+
+      {/* Unblock Product Modal */}
+      <UnblockProductModal
+        isOpen={unblockModalOpen}
+        onClose={() => {
+          setUnblockModalOpen(false);
+          setProductsToUnblock([]);
+        }}
+        onSuccess={handleUnblockSuccess}
+        products={productsToUnblock}
+        batchId={batchId}
+      />
+
       {/* Centered Abort Confirmation Modal */}
       <DeleteBatchModal
         isOpen={showAbortModal}
@@ -1431,6 +2273,8 @@ export const Step3ValidationAccordionsCard: React.FC<{
 
 export const Step3ValidationWizard: React.FC<Step3ValidationWizardProps> = ({
   batchId,
+  clientId,
+  businessUnitId,
   onNext,
   onAbort,
   onSaveExit,

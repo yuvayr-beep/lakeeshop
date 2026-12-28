@@ -15,7 +15,7 @@ export default function HistoricStockStatusErrorPage({
   }, [error]);
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-955 flex items-center justify-center p-6 text-slate-800 dark:text-slate-100">
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-6 text-slate-800 dark:text-slate-100">
       <div className="max-w-md w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-8 shadow-xl text-center space-y-4">
         <div className="w-14 h-14 bg-red-50 dark:bg-red-955/50 text-red-600 dark:text-red-400 rounded-2xl flex items-center justify-center mx-auto">
           <AlertCircle size={32} />

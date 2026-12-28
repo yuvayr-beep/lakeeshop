@@ -6,7 +6,13 @@ export interface CourierService {
   serviceType: 'SURFACE' | 'DP' | 'BOTH' | string;
   description: string;
   attributes: string;
+  sequenceNumber?: number | null;
+  priorityType?: string | null;
+  maxAssignPerDay?: number | null;
+  minWeight?: number | null;
+  maxWeight?: number | null;
   status?: boolean;
+  active?: boolean;
   createdBy?: number;
   updatedBy?: number;
   createdByName?: string;
@@ -22,4 +28,11 @@ export interface CourierServiceFormData {
   serviceType: string;
   description: string;
   attributes: string;
+  sequenceNumber?: number | '' | null;
+  priorityType?: string;
+  maxAssignPerDay?: number | '' | null;
+  minWeight?: number | '' | null;
+  maxWeight?: number | '' | null;
+  status?: boolean;
+  active?: boolean;
 }

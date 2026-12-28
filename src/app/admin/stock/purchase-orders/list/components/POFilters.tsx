@@ -329,7 +329,7 @@ export default function POFilters({ filters, onChange, onReset, actionButtons }:
                       setProductSearch(p.baseProductName || p.defaultSku || '');
                       setIsProductFocused(false);
                     }}
-                    className="w-full text-left px-3 py-2 text-xs hover:bg-slate-100 dark:hover:bg-slate-750 text-slate-700 dark:text-slate-200 border-b border-slate-100 dark:border-slate-700/50 last:border-b-0 transition-colors"
+                    className="w-full text-left px-3 py-2 text-xs hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border-b border-slate-100 dark:border-slate-700/50 last:border-b-0 transition-colors"
                   >
                     <div className="font-semibold truncate">{p.baseProductName || 'Unnamed Product'}</div>
                     <div className="text-[10px] text-slate-400 font-mono mt-0.5">{p.defaultSku}</div>
@@ -385,7 +385,7 @@ export default function POFilters({ filters, onChange, onReset, actionButtons }:
                       setBrandSearch(b.brandName || '');
                       setIsBrandFocused(false);
                     }}
-                    className="w-full text-left px-3 py-2 text-xs hover:bg-slate-100 dark:hover:bg-slate-750 text-slate-700 dark:text-slate-200 border-b border-slate-100 dark:border-slate-700/50 last:border-b-0 transition-colors"
+                    className="w-full text-left px-3 py-2 text-xs hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border-b border-slate-100 dark:border-slate-700/50 last:border-b-0 transition-colors"
                   >
                     <div className="font-semibold">{b.brandName || 'Unnamed Brand'}</div>
                   </button>

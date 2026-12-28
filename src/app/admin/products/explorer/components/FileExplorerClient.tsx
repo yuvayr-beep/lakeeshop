@@ -173,10 +173,14 @@ export default function FileExplorerClient() {
   const [allServerKeys, setAllServerKeys] = useState<string[]>([]);
   const [metadataMap, setMetadataMap] = useState<Record<string, MediaMetadataRecord>>({});
   const [serverLoading, setServerLoading] = useState<boolean>(false);
+  const [hasLoadedServerList, setHasLoadedServerList] = useState<boolean>(false);
   const [selectedServerKeys, setSelectedServerKeys] = useState<Set<string>>(new Set());
   const [serverSearch, setServerSearch] = useState<string>('');
+  const [debouncedServerSearch, setDebouncedServerSearch] = useState<string>('');
   const [serverSortCol, setServerSortCol] = useState<'name' | 'type'>('name');
   const [serverSortAsc, setServerSortAsc] = useState<boolean>(true);
+  const SERVER_BATCH_SIZE = 100;
+  const [visibleServerCount, setVisibleServerCount] = useState<number>(SERVER_BATCH_SIZE);
 
   // ==========================================
   // Sync Product Images State
@@ -224,20 +228,27 @@ export default function FileExplorerClient() {
   }, []);
 
   // ==========================================
-  // Fetch Server Files & Metadata All
+  // Fetch Server Files & Metadata On Demand (Lazy Mode for 40K+ files)
   // ==========================================
   const fetchServerFiles = async () => {
     setServerLoading(true);
     try {
       const [items, meta] = await Promise.all([
-        listMediaStream(serverProvider, ''),
+        listMediaStream(serverProvider, 'products/'),
         fetchAllMediaMetadata(),
       ]);
-      // Capture all known keys, including any products metadata items
-      const metaKeys = Object.keys(meta).filter((k) => k.startsWith('products/'));
-      const combined = Array.from(new Set([...items, ...metaKeys]));
-      setAllServerKeys(combined);
+      // Capture all known keys within products/ using Set (O(N))
+      const keySet = new Set<string>();
+      for (const k of items) {
+        if (k && k.startsWith('products/')) keySet.add(k);
+      }
+      for (const k of Object.keys(meta)) {
+        if (k.startsWith('products/')) keySet.add(k);
+      }
+      setAllServerKeys(Array.from(keySet));
       setMetadataMap(meta);
+      setHasLoadedServerList(true);
+      setVisibleServerCount(SERVER_BATCH_SIZE);
     } catch (err: any) {
       console.error('Failed to stream server files or metadata:', err);
       toast.error('Could not fetch server file list');
@@ -246,9 +257,19 @@ export default function FileExplorerClient() {
     }
   };
 
+  // Debounce server search over potentially 40K entries & reset visible window
   useEffect(() => {
-    fetchServerFiles();
-  }, [serverProvider]);
+    const timer = setTimeout(() => {
+      setDebouncedServerSearch(serverSearch);
+      setVisibleServerCount(SERVER_BATCH_SIZE);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [serverSearch]);
+
+  // Reset visible window when changing folder or sort order
+  useEffect(() => {
+    setVisibleServerCount(SERVER_BATCH_SIZE);
+  }, [serverPath, serverSortAsc]);
 
   // ==========================================
   // Open Real Windows Folder using File System Access API
@@ -456,25 +477,45 @@ export default function FileExplorerClient() {
       }
     }
 
-    // Filter by search (matching BOTH originalFilename and relativeName/key)
-    const filtered = serverSearch
+    // Filter by debounced search (matching BOTH originalFilename and relativeName/key)
+    const q = debouncedServerSearch.trim().toLowerCase();
+    const filtered = q
       ? list.filter((i) => {
-          const q = serverSearch.toLowerCase();
           const orig = i.originalFilename?.toLowerCase() || '';
           const rel = i.relativeName.toLowerCase();
           return orig.includes(q) || rel.includes(q);
         })
       : list;
 
-    // Sort: Folders first, then by name
+    // Fast ASCII sort: Folders first, then by name (avoids slow localeCompare across 40K items)
     return filtered.sort((a, b) => {
       if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
-      const nameA = a.originalFilename || a.relativeName;
-      const nameB = b.originalFilename || b.relativeName;
-      const cmp = nameA.localeCompare(nameB);
+      const nameA = (a.originalFilename || a.relativeName).toLowerCase();
+      const nameB = (b.originalFilename || b.relativeName).toLowerCase();
+      const cmp = nameA < nameB ? -1 : nameA > nameB ? 1 : 0;
       return serverSortAsc ? cmp : -cmp;
     });
-  }, [allServerKeys, serverPath, serverSearch, serverSortAsc, metadataMap]);
+  }, [allServerKeys, serverPath, debouncedServerSearch, serverSortAsc, metadataMap]);
+
+  const visibleServerItems = useMemo(() => {
+    return serverDisplayItems.slice(0, visibleServerCount);
+  }, [serverDisplayItems, visibleServerCount]);
+
+  const hasMoreServerItems = visibleServerCount < serverDisplayItems.length;
+
+  const handleLoadMoreServerItems = () => {
+    setVisibleServerCount((prev) =>
+      Math.min(prev + SERVER_BATCH_SIZE, serverDisplayItems.length)
+    );
+  };
+
+  const handleServerListScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    if (!hasMoreServerItems) return;
+    const el = e.currentTarget;
+    if (el.scrollTop + el.clientHeight >= el.scrollHeight - 120) {
+      handleLoadMoreServerItems();
+    }
+  };
 
   // Navigate into server folder (strictly within products/ only)
   const handleEnterServerFolder = (folderKey: string) => {
@@ -514,6 +555,7 @@ export default function FileExplorerClient() {
     const toastId = toast.loading(`Uploading ${itemsToUpload.length} file(s) to server...`);
     let successCount = 0;
     let failCount = 0;
+    const uploadedKeys: string[] = [];
 
     for (let i = 0; i < itemsToUpload.length; i++) {
       const item = itemsToUpload[i];
@@ -531,6 +573,7 @@ export default function FileExplorerClient() {
 
         const res = await uploadMediaFile(fileToUpload, serverProvider, serverPath);
         if (res.fileKey) {
+          uploadedKeys.push(res.fileKey);
           setMetadataMap((prev) => ({
             ...prev,
             [res.fileKey]: {
@@ -562,8 +605,10 @@ export default function FileExplorerClient() {
 
     setUploadingProgress(null);
     if (successCount > 0) {
-      toast.success(`Successfully uploaded ${successCount} file(s)!`, { id: toastId });
-      fetchServerFiles();
+      if (uploadedKeys.length > 0) {
+        setAllServerKeys((prev) => Array.from(new Set([...uploadedKeys, ...prev])));
+      }
+      toast.success(`Successfully uploaded ${successCount} file(s)! Ready to Sync.`, { id: toastId });
     } else {
       toast.error(`Failed to upload ${failCount} file(s)`, { id: toastId });
     }
@@ -591,6 +636,7 @@ export default function FileExplorerClient() {
       const files = Array.from(e.dataTransfer.files);
       const toastId = toast.loading(`Uploading ${files.length} file(s) from desktop...`);
       let uploaded = 0;
+      const uploadedKeys: string[] = [];
 
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
@@ -598,6 +644,7 @@ export default function FileExplorerClient() {
         try {
           const res = await uploadMediaFile(file, serverProvider, serverPath);
           if (res.fileKey) {
+            uploadedKeys.push(res.fileKey);
             setMetadataMap((prev) => ({
               ...prev,
               [res.fileKey]: {
@@ -618,8 +665,10 @@ export default function FileExplorerClient() {
       }
 
       setUploadingProgress(null);
-      toast.success(`Uploaded ${uploaded} file(s) from desktop!`, { id: toastId });
-      fetchServerFiles();
+      if (uploadedKeys.length > 0) {
+        setAllServerKeys((prev) => Array.from(new Set([...uploadedKeys, ...prev])));
+      }
+      toast.success(`Uploaded ${uploaded} file(s) from desktop! Ready to Sync.`, { id: toastId });
       return;
     }
 
@@ -627,6 +676,7 @@ export default function FileExplorerClient() {
     if (draggedLocalItems.length > 0) {
       const toastId = toast.loading(`Uploading ${draggedLocalItems.length} file(s) to server...`);
       let uploaded = 0;
+      const uploadedKeys: string[] = [];
 
       for (let i = 0; i < draggedLocalItems.length; i++) {
         const item = draggedLocalItems[i];
@@ -639,6 +689,7 @@ export default function FileExplorerClient() {
           if (fileObj) {
             const res = await uploadMediaFile(fileObj, serverProvider, serverPath);
             if (res.fileKey) {
+              uploadedKeys.push(res.fileKey);
               setMetadataMap((prev) => ({
                 ...prev,
                 [res.fileKey]: {
@@ -661,8 +712,10 @@ export default function FileExplorerClient() {
 
       setUploadingProgress(null);
       setDraggedLocalItems([]);
-      toast.success(`Uploaded ${uploaded} file(s) to server!`, { id: toastId });
-      fetchServerFiles();
+      if (uploadedKeys.length > 0) {
+        setAllServerKeys((prev) => Array.from(new Set([...uploadedKeys, ...prev])));
+      }
+      toast.success(`Uploaded ${uploaded} file(s) to server! Ready to Sync.`, { id: toastId });
     }
   };
 
@@ -687,7 +740,9 @@ export default function FileExplorerClient() {
         `⚡ Sync Complete! Updated ${result.updatedCatalogCount} products in catalog. Deleted ${result.deletedOldFilesCount} duplicates.`,
         { id: toastId, duration: 6000 }
       );
-      await fetchServerFiles();
+      if (hasLoadedServerList) {
+        await fetchServerFiles();
+      }
     } catch (err: any) {
       console.error('Sync failed:', err);
       toast.error(`Sync failed: ${err.message || 'Server error'}`, { id: toastId });
@@ -730,16 +785,20 @@ export default function FileExplorerClient() {
 
     const toastId = toast.loading(`Deleting ${filesToDelete.length} files...`);
     let deleted = 0;
+    const deletedKeys = new Set<string>();
     for (const key of filesToDelete) {
       try {
         await deleteMediaFile(key);
         deleted++;
+        deletedKeys.add(key);
       } catch (err) {
         console.error(`Failed to delete ${key}:`, err);
       }
     }
+    if (deletedKeys.size > 0) {
+      setAllServerKeys((prev) => prev.filter((k) => !deletedKeys.has(k)));
+    }
     toast.success(`Deleted ${deleted} files`, { id: toastId });
-    fetchServerFiles();
     setSelectedServerKeys(new Set());
   };
 
@@ -763,7 +822,11 @@ export default function FileExplorerClient() {
   // Copy Key / URL to Clipboard
   const handleCopyKey = (key: string, originalName?: string) => {
     const publicUrl = getMediaViewUrl(key);
-    navigator.clipboard.writeText(publicUrl);
+    const fullUrl =
+      publicUrl.startsWith('/') && typeof window !== 'undefined'
+        ? `${window.location.origin}${publicUrl}`
+        : publicUrl;
+    navigator.clipboard.writeText(fullUrl);
     setCopiedKey(key);
     toast.success(`Copied Public URL for ${originalName || key}`);
     setTimeout(() => setCopiedKey(null), 2000);
@@ -863,11 +926,11 @@ export default function FileExplorerClient() {
           <button
             onClick={fetchServerFiles}
             disabled={serverLoading}
-            className="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded font-medium flex items-center gap-1 transition-all cursor-pointer"
-            title="Refresh server directory stream"
+            className="px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded font-medium flex items-center gap-1 transition-all cursor-pointer disabled:opacity-50"
+            title={hasLoadedServerList ? 'Refresh server directory stream' : 'Load all server files from products/'}
           >
             <RefreshCw size={12} className={serverLoading ? 'animate-spin' : ''} />
-            <span>Refresh</span>
+            <span>{hasLoadedServerList ? 'Refresh Server' : 'Load Server Files'}</span>
           </button>
 
           {selectedServerKeys.size > 1 && (
@@ -1031,7 +1094,7 @@ export default function FileExplorerClient() {
             {localHistory.length > 1 && (
               <div
                 onClick={handleLocalNavigateUp}
-                className="grid grid-cols-[30px_1fr_90px_130px_130px] px-2 py-1 hover:bg-slate-850 bg-slate-900/40 text-sky-400 font-bold cursor-pointer transition-colors"
+                className="grid grid-cols-[30px_1fr_90px_130px_130px] px-2 py-1 hover:bg-slate-800 bg-slate-900/40 text-sky-400 font-bold cursor-pointer transition-colors"
               >
                 <div className="flex items-center justify-center">📁</div>
                 <div>.. [Parent directory]</div>
@@ -1183,19 +1246,20 @@ export default function FileExplorerClient() {
               <input
                 type="checkbox"
                 checked={
-                  serverDisplayItems.length > 0 &&
-                  serverDisplayItems.filter((i) => !i.isDir).every((i) => selectedServerKeys.has(i.fullKey))
+                  visibleServerItems.some((i) => !i.isDir) &&
+                  visibleServerItems.filter((i) => !i.isDir).every((i) => selectedServerKeys.has(i.fullKey))
                 }
                 onChange={(e) => {
                   if (e.target.checked) {
                     setSelectedServerKeys(
-                      new Set(serverDisplayItems.filter((i) => !i.isDir).map((i) => i.fullKey))
+                      new Set(visibleServerItems.filter((i) => !i.isDir).map((i) => i.fullKey))
                     );
                   } else {
                     setSelectedServerKeys(new Set());
                   }
                 }}
                 className="rounded border-slate-700 bg-slate-800 text-emerald-500 focus:ring-0 cursor-pointer"
+                title="Select currently loaded visible files"
               />
             </div>
             <div
@@ -1214,7 +1278,10 @@ export default function FileExplorerClient() {
           </div>
 
           {/* Server Files Table Body */}
-          <div className="flex-1 overflow-y-auto font-mono text-[11px] divide-y divide-slate-900/60 relative">
+          <div
+            onScroll={handleServerListScroll}
+            className="flex-1 overflow-y-auto font-mono text-[11px] divide-y divide-slate-900/60 relative"
+          >
             {/* Drag & Drop Visual Overlay */}
             {isOverRightPane && (
               <div className="absolute inset-0 bg-emerald-950/80 backdrop-blur-xs flex flex-col items-center justify-center z-20 pointer-events-none border-2 border-dashed border-emerald-400 text-emerald-300">
@@ -1228,7 +1295,7 @@ export default function FileExplorerClient() {
             {serverPath !== 'products/' && serverPath.startsWith('products/') && (
               <div
                 onClick={handleServerNavigateUp}
-                className="grid grid-cols-[30px_1fr_80px_110px_90px] px-2 py-1 hover:bg-slate-850 bg-slate-900/40 text-emerald-400 font-bold cursor-pointer transition-colors"
+                className="grid grid-cols-[30px_1fr_80px_110px_90px] px-2 py-1 hover:bg-slate-800 bg-slate-900/40 text-emerald-400 font-bold cursor-pointer transition-colors"
               >
                 <div className="flex items-center justify-center">📁</div>
                 <div>.. [Parent Directory]</div>
@@ -1243,6 +1310,26 @@ export default function FileExplorerClient() {
                 <Loader2 className="w-6 h-6 mx-auto mb-2 animate-spin text-emerald-400" />
                 <p>Streaming server storage items & metadata…</p>
               </div>
+            ) : serverDisplayItems.length === 0 && !hasLoadedServerList ? (
+              <div className="py-12 px-4 text-center text-slate-400 space-y-3">
+                <Cloud className="w-9 h-9 mx-auto opacity-50 text-emerald-400" />
+                <div className="space-y-1">
+                  <p className="font-sans text-xs font-semibold text-slate-200">
+                    Fast Mode Active — Server list deferred
+                  </p>
+                  <p className="font-sans text-[11px] text-slate-500 max-w-sm mx-auto">
+                    Drag &amp; drop files from the left pane or click <strong>Upload to Server</strong>, then run <strong>⚡ Sync Product Images</strong> without waiting to load all 40K+ server images.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={fetchServerFiles}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-emerald-400 text-[11px] font-sans font-semibold transition-colors cursor-pointer"
+                >
+                  <RefreshCw size={12} />
+                  <span>Load Server Files (On Demand)</span>
+                </button>
+              </div>
             ) : serverDisplayItems.length === 0 ? (
               <div className="py-12 text-center text-slate-500">
                 <Cloud className="w-8 h-8 mx-auto mb-2 opacity-30 text-emerald-400" />
@@ -1250,7 +1337,8 @@ export default function FileExplorerClient() {
                 <p className="text-[10px] text-slate-600 mt-1">Drag and drop files from the left pane to upload</p>
               </div>
             ) : (
-              serverDisplayItems.map((item) => {
+              <>
+                {visibleServerItems.map((item) => {
                 const isSelected = selectedServerKeys.has(item.fullKey);
                 return (
                   <div
@@ -1378,16 +1466,37 @@ export default function FileExplorerClient() {
                     </div>
                   </div>
                 );
-              })
+              })}
+
+              {hasMoreServerItems && (
+                <div className="py-3 px-3 flex items-center justify-center bg-slate-900/60">
+                  <button
+                    type="button"
+                    onClick={handleLoadMoreServerItems}
+                    className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-emerald-400 text-[11px] font-sans font-semibold transition-colors cursor-pointer"
+                  >
+                    Load More ({visibleServerItems.length.toLocaleString()} of{' '}
+                    {serverDisplayItems.length.toLocaleString()} shown)
+                  </button>
+                </div>
+              )}
+              </>
             )}
           </div>
 
           {/* Server Status Bar */}
           <div className="bg-slate-900 px-3 py-1.5 border-t border-slate-800 text-[11px] font-mono text-slate-400 flex items-center justify-between">
             <div>
-              <span className="text-emerald-400 font-semibold">{selectedServerKeys.size}</span> selected of{' '}
-              <span className="text-slate-300">{serverDisplayItems.length} items</span> in{' '}
-              <span className="text-emerald-400">/opt/lakee/{serverPath}</span>
+              <span className="text-emerald-400 font-semibold">{selectedServerKeys.size}</span> selected
+              {' • '}Showing{' '}
+              <span className="text-slate-200 font-semibold">
+                {visibleServerItems.length.toLocaleString()}
+              </span>{' '}
+              of{' '}
+              <span className="text-slate-300">
+                {serverDisplayItems.length.toLocaleString()} items
+              </span>{' '}
+              in <span className="text-emerald-400">/opt/lakee/{serverPath}</span>
             </div>
             <div className="text-[10px] text-slate-500">
               Provider: <span className="text-slate-300 font-semibold">{serverProvider}</span>
@@ -1403,7 +1512,7 @@ export default function FileExplorerClient() {
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-slate-700 rounded-xl max-w-2xl w-full overflow-hidden shadow-2xl flex flex-col">
             {/* Modal Header */}
-            <div className="px-4 py-3 bg-slate-850 border-b border-slate-750 flex items-center justify-between">
+            <div className="px-4 py-3 bg-slate-800 border-b border-slate-700 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Eye size={16} className="text-sky-400" />
                 <div className="min-w-0">
@@ -1443,13 +1552,17 @@ export default function FileExplorerClient() {
             </div>
 
             {/* Modal Footer & Product Copy Helper */}
-            <div className="px-4 py-3 bg-slate-850 border-t border-slate-750 flex items-center justify-between gap-3 text-xs">
+            <div className="px-4 py-3 bg-slate-800 border-t border-slate-700 flex items-center justify-between gap-3 text-xs">
               <div className="flex-1 min-w-0">
                 <span className="text-slate-400 block text-[10px] mb-0.5">Public URL / Key:</span>
                 <input
                   type="text"
                   readOnly
-                  value={previewItem.publicUrl}
+                  value={
+                    previewItem.publicUrl.startsWith('/') && typeof window !== 'undefined'
+                      ? `${window.location.origin}${previewItem.publicUrl}`
+                      : previewItem.publicUrl
+                  }
                   className="w-full bg-slate-950 border border-slate-800 px-2 py-1 rounded text-slate-300 font-mono text-[10px] select-all"
                 />
               </div>

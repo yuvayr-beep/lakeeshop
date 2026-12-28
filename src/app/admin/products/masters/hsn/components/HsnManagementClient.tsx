@@ -575,7 +575,7 @@ export default function HsnManagementClient() {
                   setShowUploadArea(false);
                   setSelectedFile(null);
                 }}
-                className="px-2.5 py-1 text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-850 rounded-lg transition-all"
+                className="px-2.5 py-1 text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-all"
               >
                 Close
               </button>
@@ -633,7 +633,7 @@ export default function HsnManagementClient() {
               </div>
 
               {/* Filter Sub-Tabs */}
-              <div className="px-3.5 py-2 bg-slate-100/70 dark:bg-slate-850/60 border-b border-slate-200 dark:border-slate-800 flex items-center gap-2 text-xs">
+              <div className="px-3.5 py-2 bg-slate-100/70 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 flex items-center gap-2 text-xs">
                 <span className="text-slate-500 font-medium text-[11px] mr-1">Filter View:</span>
                 <button
                   type="button"
@@ -770,7 +770,7 @@ export default function HsnManagementClient() {
             <div className="flex items-center gap-3 mt-5">
               <button
                 onClick={handleDownloadTemplate}
-                className="flex items-center gap-1.5 px-4 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-750 text-slate-650 dark:text-slate-300 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-750 transition-colors shadow-sm"
+                className="flex items-center gap-1.5 px-4 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs font-bold rounded-xl border border-slate-200 dark:border-slate-700 transition-colors shadow-sm"
               >
                 <Upload size={12} className="rotate-180" />
                 Download Sample Excel
@@ -815,7 +815,7 @@ export default function HsnManagementClient() {
           </div>
         ) : paginated.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-24 text-slate-400 px-4">
-            <FolderOpen size={44} className="text-slate-300 dark:text-slate-750 mb-3" />
+            <FolderOpen size={44} className="text-slate-300 dark:text-slate-700 mb-3" />
             <p className="text-sm font-medium">No HSN records found</p>
             <p className="text-xs text-slate-500 mt-1">Try relaxing your search terms above.</p>
           </div>
@@ -823,7 +823,7 @@ export default function HsnManagementClient() {
           <div className="flex-1 overflow-auto scrollbar-thin">
             <table className="w-full text-left border-collapse table-fixed min-w-[900px]">
               <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-950">
-                <tr className="border-b border-slate-150 dark:border-slate-800/80">
+                <tr className="border-b border-slate-200 dark:border-slate-800/80">
                   <th className="w-12 py-2 px-4 text-center"></th>
                   <th className="w-16 py-2 px-4 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 text-center select-none">#</th>
                   <th className="w-36 py-2 px-4 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 select-none">HSN Code</th>
@@ -835,7 +835,7 @@ export default function HsnManagementClient() {
                   <th className="w-24 py-2 px-4 text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 text-center select-none">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-150 dark:divide-slate-800/80">
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800/80">
                 {paginated.map((hsn, idx) => {
                   const isExpanded = expandedHsnCodes.includes(hsn.hsnCode);
                   return (
@@ -861,7 +861,7 @@ export default function HsnManagementClient() {
                         <td className="py-2 px-4 text-xs font-semibold text-slate-500 dark:text-slate-400 text-center tabular-nums">
                           {(currentPage - 1) * itemsPerPage + idx + 1}
                         </td>
-                        <td className="py-2 px-4 text-xs font-bold text-slate-880 dark:text-slate-200 truncate">
+                        <td className="py-2 px-4 text-xs font-bold text-slate-800 dark:text-slate-200 truncate">
                           <button
                             type="button"
                             onClick={() => toggleRow(hsn.hsnCode)}
@@ -877,17 +877,17 @@ export default function HsnManagementClient() {
                         <td className="py-2 px-4 text-xs font-semibold text-slate-700 dark:text-slate-300 tabular-nums">
                           {hsn.taxPercentage}%
                         </td>
-                        <td className="py-2 px-4 text-xs font-medium text-slate-500 dark:text-slate-455 tabular-nums">
+                        <td className="py-2 px-4 text-xs font-medium text-slate-500 dark:text-slate-400 tabular-nums">
                           {hsn.effectiveFrom}
                         </td>
-                        <td className="py-2 px-4 text-xs font-medium text-slate-500 dark:text-slate-455 tabular-nums">
+                        <td className="py-2 px-4 text-xs font-medium text-slate-500 dark:text-slate-400 tabular-nums">
                           {hsn.effectiveTo ?? '-'}
                         </td>
                         <td className="py-2 px-4 text-center">
                           <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wider ${
                             hsn.status 
                               ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/20 dark:text-emerald-400' 
-                              : 'bg-slate-100 text-slate-600 dark:bg-slate-850 dark:text-slate-400'
+                              : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
                           }`}>
                             {hsn.status ? 'Active' : 'Inactive'}
                           </span>
@@ -908,18 +908,18 @@ export default function HsnManagementClient() {
                       {/* Expanded History Row */}
                       {isExpanded && (
                         <tr className="bg-slate-50/30 dark:bg-slate-950/5">
-                          <td colSpan={9} className="px-6 py-4 border-b border-slate-150 dark:border-slate-800">
+                          <td colSpan={9} className="px-6 py-4 border-b border-slate-200 dark:border-slate-800">
                             <div className="border-l-2 border-blue-550 dark:border-blue-500 ml-4 pl-6 space-y-4 py-2 relative">
                               <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-3 flex items-center gap-1.5">
                                 <Sparkles size={13} className="text-blue-600" />
                                 HSN Version History: {hsn.hsnCode}
                               </h4>
                               {loadingHistory[hsn.hsnCode] ? (
-                                <div className="text-xs text-slate-550 dark:text-slate-400 flex items-center gap-2 animate-pulse">
+                                <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-2 animate-pulse">
                                   <Loader2 size={14} className="animate-spin text-blue-500" /> Loading timeline history...
                                 </div>
                               ) : !hsnHistory[hsn.hsnCode] || hsnHistory[hsn.hsnCode].length === 0 ? (
-                                <div className="text-xs text-slate-450 italic">No history versions found.</div>
+                                <div className="text-xs text-slate-400 italic">No history versions found.</div>
                               ) : (
                                 <div className="space-y-4">
                                   {hsnHistory[hsn.hsnCode].map((version) => (
@@ -937,17 +937,17 @@ export default function HsnManagementClient() {
                                         <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full uppercase tracking-wide ${
                                           version.status 
                                             ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/20 dark:text-emerald-400' 
-                                            : 'bg-slate-100 text-slate-650 dark:bg-slate-850 dark:text-slate-400'
+                                            : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
                                         }`}>
                                           {version.status ? 'Active' : 'Inactive'}
                                         </span>
                                       </div>
                                       {version.description && (
-                                        <p className="text-xs text-slate-550 dark:text-slate-400 max-w-2xl">
+                                        <p className="text-xs text-slate-500 dark:text-slate-400 max-w-2xl">
                                           {version.description}
                                         </p>
                                       )}
-                                      <p className="text-[10px] font-mono text-slate-400 dark:text-slate-550">
+                                      <p className="text-[10px] font-mono text-slate-400 dark:text-slate-500">
                                         Effective: {version.effectiveFrom} {version.effectiveTo ? `to ${version.effectiveTo}` : 'onwards'}
                                       </p>
                                     </div>
@@ -968,7 +968,7 @@ export default function HsnManagementClient() {
 
         {/* Footer pagination info */}
         {!loading && filteredHsn.length > 0 && (
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-4 py-3 border-t border-slate-250 dark:border-slate-700/60 bg-slate-50/60 dark:bg-slate-800/30">
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-3 px-4 py-3 border-t border-slate-200 dark:border-slate-700/60 bg-slate-50/60 dark:bg-slate-800/30">
             <div className="flex items-center gap-3">
               <span className="text-xs text-black dark:text-slate-400 tabular-nums">
                 Showing {start}–{end} of {total} HSN records

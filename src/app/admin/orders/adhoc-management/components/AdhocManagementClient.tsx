@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import {
   ShoppingCart,
@@ -25,6 +25,7 @@ import {
   Edit,
   X,
   Loader2,
+  Check,
 } from 'lucide-react';
 import {
   adhocOrderService,
@@ -32,6 +33,7 @@ import {
   ChildAdhocOrderItem,
   AssignStockItemPayload,
 } from '@/services/adhocOrder.service';
+import { singleOrderService, ClientItem } from '@/services/singleOrder.service';
 import { ProcessOrderModal } from './ProcessOrderModal';
 import { SupplierInvoiceModal } from './SupplierInvoiceModal';
 import AdhocPOClient from '@/app/admin/orders/adhoc-po/components/AdhocPOClient';
@@ -49,8 +51,97 @@ export const AdhocManagementClient: React.FC = () => {
 
   const [orderDateFrom, setOrderDateFrom] = useState<string>(defaultStartDate);
   const [orderDateTo, setOrderDateTo] = useState<string>(defaultEndDate);
-  const [selectedClientId, setSelectedClientId] = useState<string>('ALL');
+  const defaultClientOptions = [
+    { id: '6', name: 'AXIS BANK (AXIS)' },
+    { id: '34', name: 'EARNEST' },
+    { id: '35', name: 'XOXODAY' },
+    { id: '36', name: 'HDFC BANK' },
+    { id: '37', name: 'ICICI BANK' },
+  ];
+
+  const [clients, setClients] = useState<ClientItem[]>([]);
+  const [loadingClients, setLoadingClients] = useState<boolean>(true);
+  const [selectedClientId, setSelectedClientId] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState<string>('');
+
+  // Searchable Client Dropdown States
+  const [clientSearchQuery, setClientSearchQuery] = useState<string>('');
+  const [isClientDropdownOpen, setIsClientDropdownOpen] = useState<boolean>(false);
+  const [highlightedClientIndex, setHighlightedClientIndex] = useState<number>(0);
+  const clientDropdownRef = useRef<HTMLDivElement>(null);
+  const clientSearchInputRef = useRef<HTMLInputElement>(null);
+
+  // Fetch real clients dynamically from /client API (Batch Orders pattern)
+  useEffect(() => {
+    let isMounted = true;
+    const fetchClients = async () => {
+      try {
+        setLoadingClients(true);
+        const data = await singleOrderService.getClients();
+        if (isMounted && Array.isArray(data) && data.length > 0) {
+          setClients(data);
+        }
+      } catch (err) {
+        console.warn('Failed to load dynamic clients for adhoc management, using defaults:', err);
+      } finally {
+        if (isMounted) setLoadingClients(false);
+      }
+    };
+    fetchClients();
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  // Close dropdown on outside click
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (clientDropdownRef.current && !clientDropdownRef.current.contains(e.target as Node)) {
+        setIsClientDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
+  const clientOptions = useMemo(() => {
+    return clients.length > 0
+      ? clients.map((c) => ({
+          id: c.id.toString(),
+          name: `${c.clientName || c.clientCode}${c.clientCode ? ` (${c.clientCode})` : ''}`,
+        }))
+      : defaultClientOptions;
+  }, [clients]);
+
+  const filteredClientOptions = useMemo(() => {
+    if (!clientSearchQuery.trim()) return clientOptions;
+    const q = clientSearchQuery.toLowerCase();
+    return clientOptions.filter((c) => c.name.toLowerCase().includes(q));
+  }, [clientOptions, clientSearchQuery]);
+
+  // Combined options including default "Select" for keyboard navigation
+  const selectableOptions = useMemo(() => {
+    const list: Array<{ id: string; name: string }> = [];
+    if (!clientSearchQuery || 'select'.includes(clientSearchQuery.toLowerCase())) {
+      list.push({ id: '', name: 'Select' });
+    }
+    list.push(...filteredClientOptions);
+    return list;
+  }, [clientSearchQuery, filteredClientOptions]);
+
+  // Reset highlighted index when search query or dropdown open state changes
+  useEffect(() => {
+    setHighlightedClientIndex(0);
+  }, [clientSearchQuery, isClientDropdownOpen]);
+
+  const handleSelectClient = (clientIdStr: string) => {
+    setSelectedClientId(clientIdStr);
+    setIsClientDropdownOpen(false);
+    setClientSearchQuery('');
+    setHighlightedClientIndex(0);
+  };
+
+  const selectedClientObj = clientOptions.find((c) => c.id === selectedClientId);
 
   // Data & Accordion State
   const [orders, setOrders] = useState<ParentAdhocOrderResponse[]>([]);
@@ -69,16 +160,6 @@ export const AdhocManagementClient: React.FC = () => {
   const [assigningCourierOrderId, setAssigningCourierOrderId] = useState<number | null>(null);
   const [supplierInvoiceOrder, setSupplierInvoiceOrder] = useState<ParentAdhocOrderResponse | null>(null);
   const [showSupplierInvoiceModal, setShowSupplierInvoiceModal] = useState<boolean>(false);
-
-  const clientOptions = [
-    { id: 'ALL', name: 'All Clients' },
-    { id: '10', name: 'Amazon India' },
-    { id: '33', name: 'AXIS BANK' },
-    { id: '34', name: 'EARNEST' },
-    { id: '35', name: 'XOXODAY' },
-    { id: '36', name: 'HDFC BANK' },
-    { id: '37', name: 'ICICI BANK' },
-  ];
 
   // Fetch Parent Adhoc Orders List
   const fetchOrders = useCallback(async () => {
@@ -284,22 +365,118 @@ export const AdhocManagementClient: React.FC = () => {
               />
             </div>
 
-            {/* Client */}
-            <div className="w-full sm:w-[140px]">
-              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1">
-                Client
+            {/* Client (Searchable Dropdown) */}
+            <div className="w-full sm:w-[180px] lg:w-[220px] relative" ref={clientDropdownRef}>
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 mb-1 flex items-center justify-between">
+                <span>Client</span>
+                {loadingClients && <span className="text-[10px] text-slate-400 font-normal">Loading...</span>}
               </label>
-              <select
-                value={selectedClientId}
-                onChange={(e) => setSelectedClientId(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+              <button
+                type="button"
+                disabled={loadingClients}
+                onClick={() => {
+                  setIsClientDropdownOpen((prev) => !prev);
+                  setTimeout(() => clientSearchInputRef.current?.focus(), 50);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter') {
+                    e.preventDefault();
+                    setIsClientDropdownOpen(true);
+                    setTimeout(() => clientSearchInputRef.current?.focus(), 50);
+                  }
+                }}
+                className="w-full h-[34px] rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-white flex items-center justify-between text-left transition-colors cursor-pointer"
               >
-                {clientOptions.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
+                <span className={`truncate mr-1.5 ${selectedClientId ? 'text-slate-900 dark:text-white font-semibold' : 'text-slate-400 dark:text-slate-500 font-normal'}`}>
+                  {selectedClientObj ? selectedClientObj.name : 'Select'}
+                </span>
+                <ChevronDown size={14} className={`text-slate-400 shrink-0 transition-transform duration-150 ${isClientDropdownOpen ? 'rotate-180 text-blue-600' : ''}`} />
+              </button>
+
+              {/* Dropdown with search in list */}
+              {isClientDropdownOpen && (
+                <div className="absolute left-0 top-full mt-1 w-full min-w-[240px] bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl z-50 overflow-hidden animate-in fade-in zoom-in-95 duration-100">
+                  {/* Search Input */}
+                  <div className="p-2 border-b border-slate-100 dark:border-slate-700/60 bg-slate-50/60 dark:bg-slate-900/40">
+                    <div className="relative flex items-center">
+                      <Search size={13} className="absolute left-2.5 text-slate-400 pointer-events-none" />
+                      <input
+                        ref={clientSearchInputRef}
+                        type="text"
+                        value={clientSearchQuery}
+                        onChange={(e) => setClientSearchQuery(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'ArrowDown') {
+                            e.preventDefault();
+                            setHighlightedClientIndex((prev) => (prev < selectableOptions.length - 1 ? prev + 1 : 0));
+                          } else if (e.key === 'ArrowUp') {
+                            e.preventDefault();
+                            setHighlightedClientIndex((prev) => (prev > 0 ? prev - 1 : selectableOptions.length - 1));
+                          } else if (e.key === 'Enter') {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            const target = selectableOptions[highlightedClientIndex] || selectableOptions[0];
+                            if (target) {
+                              handleSelectClient(target.id);
+                            }
+                          } else if (e.key === 'Escape') {
+                            e.preventDefault();
+                            setIsClientDropdownOpen(false);
+                          }
+                        }}
+                        placeholder="Search client (or use ↑↓)..."
+                        className="w-full h-7 pl-8 pr-7 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                      />
+                      {clientSearchQuery && (
+                        <button
+                          type="button"
+                          onClick={() => setClientSearchQuery('')}
+                          className="absolute right-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                        >
+                          <X size={12} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Options List */}
+                  <div className="max-h-56 overflow-y-auto p-1 space-y-0.5 scrollbar-thin">
+                    {selectableOptions.length === 0 ? (
+                      <div className="p-3 text-center text-xs text-slate-400">
+                        No clients found
+                      </div>
+                    ) : (
+                      selectableOptions.map((opt, idx) => {
+                        const isSelected = selectedClientId === opt.id;
+                        const isHighlighted = idx === highlightedClientIndex;
+                        return (
+                          <button
+                            key={opt.id || 'select-default'}
+                            type="button"
+                            ref={(el) => {
+                              if (isHighlighted && el) {
+                                el.scrollIntoView({ block: 'nearest' });
+                              }
+                            }}
+                            onMouseEnter={() => setHighlightedClientIndex(idx)}
+                            onClick={() => handleSelectClient(opt.id)}
+                            className={`w-full px-2.5 py-1.5 text-xs text-left rounded-lg flex items-center justify-between transition-colors ${
+                              isHighlighted
+                                ? 'bg-blue-100 dark:bg-blue-900/60 text-blue-900 dark:text-blue-100 font-bold ring-1 ring-blue-500/30'
+                                : isSelected
+                                ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 font-semibold'
+                                : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700/50'
+                            }`}
+                          >
+                            <span className="truncate mr-2">{opt.name}</span>
+                            {isSelected && <Check size={13} className="text-blue-600 dark:text-blue-400 shrink-0" />}
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Search Orders */}

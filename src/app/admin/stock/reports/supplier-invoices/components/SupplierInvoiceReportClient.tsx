@@ -4,48 +4,37 @@ import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { 
   FileText, RefreshCw, Download, Search, X, Loader2, 
   ChevronLeft, ChevronRight, Filter, AlertCircle, 
-  Boxes, Package, ArrowDownLeft, Tag, CheckCircle2, ArrowUpDown, Calendar, DollarSign, Building2, ChevronDown, ChevronUp, Edit3, Save, Warehouse
+  Package, Tag, Check, CheckCircle2, Calendar, DollarSign, ChevronDown, ChevronUp, Edit3, Warehouse, Barcode,
+  Plus, GitMerge, Lock, Unlock, Ban, ArrowUp, ArrowDown, Building2, Trash2
 } from 'lucide-react';
 import axiosInstance from '@/lib/axios';
+import { downloadStockReportExcel } from '@/lib/stockReportExport';
 import { toast } from 'sonner';
-
-// Supplier Invoice GRN Item Interface
-interface SupplierInvoiceGrnItem {
-  id: number;
-  grnId: number;
-  grnNumber: string;
-  grnDate: string;
-  warehouseId: number;
-  warehouseName: string;
-  invoiceNumber: string;
-  invoiceDate: string;
-  productId: number;
-  productCode: string;
-  productName: string;
-  brand: string;
-  hsnCode: string;
-  taxPercentage: number;
-  invoiceQty: number;
-  receivedQty: number;
-  unitPrice: number;
-  totalValue: number;
-  shortSupply: number;
-}
-
-// Grouped Invoice Interface for Accordion
-interface GroupedInvoice {
-  invoiceNumber: string;
-  invoiceDate: string;
-  grnNumber: string;
-  grnDate: string;
-  warehouseName: string;
-  warehouseId: number;
-  items: SupplierInvoiceGrnItem[];
-  totalQty: number;
-  totalReceivedQty: number;
-  totalValue: number;
-  itemCount: number;
-}
+import { useAppSelector } from '@/redux/hooks';
+import { getLoggedInUserId } from '@/constants/menuData';
+import {
+  ensureProductCatalogLoaded,
+  searchCatalogProductsFlexible,
+} from '@/lib/productCatalogSearch';
+import BarcodePrintModal, { BarcodeInvoiceContext } from './BarcodePrintModal';
+import EditGrnHeaderModal from './EditGrnHeaderModal';
+import MergeGrnModal from './MergeGrnModal';
+import AddGrnItemsModal from './AddGrnItemsModal';
+import EditGrnLineItemModal from './EditGrnLineItemModal';
+import DeleteGrnLineItemModal from './DeleteGrnLineItemModal';
+import {
+  SupplierInvoiceGrnItem,
+  GroupedInvoice,
+  PendingMergeContext,
+  GrnDetailDto,
+  WarehouseOption,
+  round2,
+  resolveGrnStatus,
+  getXUserValue,
+  computeDiscountedUnitPrice,
+  computeDiscountedCostPriceInclTax,
+  computeInvoiceTotals,
+} from './grnTypes';
 
 // Product Option Interface
 interface ProductOption {
@@ -67,15 +56,26 @@ interface BrandOption {
   code?: string;
 }
 
-// Warehouse Option Interface
-interface WarehouseOption {
-  id: number;
-  name: string;
-  type?: string;
-  address?: string;
-  city?: string;
-  status?: boolean;
+// Supplier Option Interface
+interface SupplierFilterOption {
+  id?: number;
+  supplierId?: number;
+  name?: string;
+  legalName?: string;
+  supplierName?: string;
+  supplierCode?: string;
+  status?: number;
 }
+
+const getSupplierId = (s: SupplierFilterOption): number | null => {
+  const id = s.id ?? s.supplierId;
+  return typeof id === 'number' && !Number.isNaN(id) ? id : null;
+};
+
+const getSupplierLabel = (s: SupplierFilterOption): string => {
+  const id = getSupplierId(s);
+  return (s.name || s.supplierName || s.legalName || (id !== null ? `Supplier #${id}` : '')).trim();
+};
 
 // Default Date Range (Last 30 days)
 const getDefaultDateRange = () => {
@@ -158,7 +158,35 @@ const formatDateOnly = (dateStr: string | undefined | null) => {
   }
 };
 
+const formatGstType = (gstType: string | number | null | undefined): string => {
+  if (gstType === null || gstType === undefined || gstType === '') return '—';
+  if (gstType === 1 || gstType === '1') return 'O';
+  if (gstType === 0 || gstType === '0') return 'L';
+  return String(gstType);
+};
+
+const formatNullableCurrency = (amount: number | null | undefined): string => {
+  if (amount === null || amount === undefined || isNaN(amount)) return '—';
+  return formatCurrency(amount);
+};
+
 export default function SupplierInvoiceReportClient() {
+  const userProfile = useAppSelector((s) => s.user.profile);
+  const authToken = useAppSelector((s) => s.auth.token);
+  const xUser = useMemo(() => getXUserValue(userProfile), [userProfile]);
+  const [isMounted, setIsMounted] = useState(false);
+
+  useEffect(() => {
+    setIsMounted(true);
+  }, []);
+
+  const currentUserId = useMemo(
+    () => (isMounted ? getLoggedInUserId(userProfile?.id, authToken) : null),
+    [isMounted, userProfile?.id, authToken]
+  );
+  const canForceDeleteItem =
+    currentUserId !== null && [5, 39, 38].includes(currentUserId);
+
   // Date Range Filters (Required)
   const defaultDates = useMemo(() => getDefaultDateRange(), []);
   const [startDate, setStartDate] = useState<string>(defaultDates.startDate);
@@ -181,10 +209,12 @@ export default function SupplierInvoiceReportClient() {
   const [viewAll, setViewAll] = useState<boolean>(false);
   const [hasNextPage, setHasNextPage] = useState<boolean>(false);
 
-  // Product & Brand Filter States
+  // Product, Brand & Supplier Filter States
   const [selectedProductId, setSelectedProductId] = useState<number | null>(null);
   const [selectedProduct, setSelectedProduct] = useState<ProductOption | null>(null);
   const [selectedBrand, setSelectedBrand] = useState<string>('');
+  const [selectedSupplierId, setSelectedSupplierId] = useState<number | null>(null);
+  const [selectedSupplier, setSelectedSupplier] = useState<SupplierFilterOption | null>(null);
 
   // Product Search Dropdown States
   const [productSearchQuery, setProductSearchQuery] = useState<string>('');
@@ -198,16 +228,31 @@ export default function SupplierInvoiceReportClient() {
   const [loadingBrands, setLoadingBrands] = useState<boolean>(false);
   const [showBrandDropdown, setShowBrandDropdown] = useState<boolean>(false);
 
-  // Accordion Expanded State (Set of invoice keys)
-  const [expandedInvoices, setExpandedInvoices] = useState<Record<string, boolean>>({});
+  // Supplier Search Dropdown States
+  const [supplierSearchQuery, setSupplierSearchQuery] = useState<string>('');
+  const [supplierOptions, setSupplierOptions] = useState<SupplierFilterOption[]>([]);
+  const [loadingSuppliers, setLoadingSuppliers] = useState<boolean>(false);
+  const [showSupplierDropdown, setShowSupplierDropdown] = useState<boolean>(false);
 
-  // Edit Modal State
-  const [editingItem, setEditingItem] = useState<SupplierInvoiceGrnItem | null>(null);
-  const [editInvoiceNo, setEditInvoiceNo] = useState<string>('');
-  const [editInvoiceDate, setEditInvoiceDate] = useState<string>('');
-  const [editUnitPrice, setEditUnitPrice] = useState<number>(0);
-  const [editInvoiceQty, setEditInvoiceQty] = useState<number>(0);
-  const [savingEdit, setSavingEdit] = useState<boolean>(false);
+  // Accordion Expanded State (Set of GRN groupKeys)
+  const [expandedInvoices, setExpandedInvoices] = useState<Record<string, boolean>>({});
+  const [productNameSortOrder, setProductNameSortOrder] = useState<'asc' | 'desc'>('asc');
+  const autoExpandGroupKeyRef = useRef<string | null>(null);
+
+  // Barcode & GRN Edit / Add Item / Merge Modal States
+  const [barcodeModalInvoice, setBarcodeModalInvoice] = useState<BarcodeInvoiceContext | null>(null);
+  const [editingHeaderGrn, setEditingHeaderGrn] = useState<GroupedInvoice | null>(null);
+  const [editingLineItem, setEditingLineItem] = useState<SupplierInvoiceGrnItem | null>(null);
+  const [deletingLineItem, setDeletingLineItem] = useState<SupplierInvoiceGrnItem | null>(null);
+  const [deletingLineItemForce, setDeletingLineItemForce] = useState<boolean>(false);
+  const [addingItemsGrn, setAddingItemsGrn] = useState<GroupedInvoice | null>(null);
+  const [pendingMerge, setPendingMerge] = useState<PendingMergeContext | null>(null);
+  const [manualMergeGrn, setManualMergeGrn] = useState<GroupedInvoice | null>(null);
+
+  // GRN Verification State
+  const [verifyingGrnId, setVerifyingGrnId] = useState<number | null>(null);
+  const [unverifyingGrnId, setUnverifyingGrnId] = useState<number | null>(null);
+  const [verifiedGrnIds, setVerifiedGrnIds] = useState<Record<number, boolean>>({});
 
   // Export State
   const [exporting, setExporting] = useState<boolean>(false);
@@ -215,6 +260,7 @@ export default function SupplierInvoiceReportClient() {
   // Refs
   const productDropdownRef = useRef<HTMLDivElement>(null);
   const brandDropdownRef = useRef<HTMLDivElement>(null);
+  const supplierDropdownRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -223,6 +269,9 @@ export default function SupplierInvoiceReportClient() {
       }
       if (brandDropdownRef.current && !brandDropdownRef.current.contains(event.target as Node)) {
         setShowBrandDropdown(false);
+      }
+      if (supplierDropdownRef.current && !supplierDropdownRef.current.contains(event.target as Node)) {
+        setShowSupplierDropdown(false);
       }
     };
     document.addEventListener('mousedown', handleClickOutside);
@@ -248,36 +297,43 @@ export default function SupplierInvoiceReportClient() {
     fetchActiveWarehouses();
   }, []);
 
-  // Product Search API (/prod/products)
+  // Product Search API (min 3 chars, case-insensitive, multi-keyword)
   useEffect(() => {
-    if (!productSearchQuery.trim() || productSearchQuery.trim().length < 2) {
+    ensureProductCatalogLoaded().catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    const queryStr = productSearchQuery.trim();
+    if (!queryStr || queryStr.length < 3) {
       setProductOptions([]);
+      setLoadingProducts(false);
       return;
     }
 
-    const timer = setTimeout(() => {
+    let cancelled = false;
+    const timer = setTimeout(async () => {
       setLoadingProducts(true);
-      const queryStr = productSearchQuery.trim();
-      const isSku = /^[A-Z0-9]+-[A-Z0-9]+-[A-Z0-9]+-[A-Z0-9]+$/i.test(queryStr);
-      const url = isSku 
-        ? `/prod/products?sku=${encodeURIComponent(queryStr)}` 
-        : `/prod/products?name=${encodeURIComponent(queryStr)}`;
-
-      axiosInstance
-        .get(url, { headers: { Accept: 'application/x-ndjson, application/json, */*' } })
-        .then(({ data }) => {
-          const parsed = parseNdjson(data) as ProductOption[];
+      try {
+        const parsed = (await searchCatalogProductsFlexible(queryStr, {
+          minLength: 3,
+          limit: 150,
+        })) as ProductOption[];
+        if (!cancelled) {
           setProductOptions(parsed);
           setShowProductDropdown(true);
-        })
-        .catch((err) => {
-          console.error('Failed to search products:', err);
-          setProductOptions([]);
-        })
-        .finally(() => setLoadingProducts(false));
-    }, 350);
+        }
+      } catch (err) {
+        console.error('Failed to search products:', err);
+        if (!cancelled) setProductOptions([]);
+      } finally {
+        if (!cancelled) setLoadingProducts(false);
+      }
+    }, 250);
 
-    return () => clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
   }, [productSearchQuery]);
 
   // Brand List API (/prod/brands)
@@ -310,6 +366,47 @@ export default function SupplierInvoiceReportClient() {
     });
   }, [brandOptions, brandSearchQuery]);
 
+  // Supplier List API (/vendor/suppliers)
+  useEffect(() => {
+    const fetchSuppliers = async () => {
+      setLoadingSuppliers(true);
+      try {
+        const res = await axiosInstance.get('/vendor/suppliers', {
+          headers: { Accept: 'application/x-ndjson, application/json, */*' },
+        });
+        const parsed = parseNdjson(res.data) as SupplierFilterOption[];
+        const sorted = [...parsed]
+          .filter((s) => getSupplierId(s) !== null)
+          .sort((a, b) =>
+            getSupplierLabel(a).localeCompare(getSupplierLabel(b), undefined, {
+              sensitivity: 'base',
+              numeric: true,
+            })
+          );
+        setSupplierOptions(sorted);
+      } catch (err) {
+        console.warn('Failed to fetch suppliers list:', err);
+        setSupplierOptions([]);
+      } finally {
+        setLoadingSuppliers(false);
+      }
+    };
+    fetchSuppliers();
+  }, []);
+
+  // Filtered Suppliers
+  const filteredSuppliers = useMemo(() => {
+    if (!supplierSearchQuery.trim()) return supplierOptions;
+    const q = supplierSearchQuery.trim().toLowerCase();
+    return supplierOptions.filter((s) => {
+      const label = getSupplierLabel(s).toLowerCase();
+      const legal = (s.legalName || '').toLowerCase();
+      const code = (s.supplierCode || '').toLowerCase();
+      const idStr = String(getSupplierId(s) ?? '');
+      return label.includes(q) || legal.includes(q) || code.includes(q) || idStr.includes(q);
+    });
+  }, [supplierOptions, supplierSearchQuery]);
+
   // Fetch Report Data
   const fetchReportData = useCallback(async () => {
     setLoading(true);
@@ -331,6 +428,7 @@ export default function SupplierInvoiceReportClient() {
 
       if (selectedProductId) params.productId = selectedProductId;
       if (selectedBrand) params.brand = selectedBrand;
+      if (selectedSupplierId) params.supplierId = selectedSupplierId;
       if (invoiceNumberInput.trim()) params.invoiceNumber = invoiceNumberInput.trim();
       if (selectedWarehouseId) params.warehouseId = selectedWarehouseId;
 
@@ -344,8 +442,14 @@ export default function SupplierInvoiceReportClient() {
       setReportItems(parsed);
       setHasNextPage(!viewAll && parsed.length >= size);
 
-      // Always keep collapsed by default; user can expand manually
-      setExpandedInvoices({});
+      // Keep collapsed by default unless returning from a merge targeting a specific GRN
+      if (autoExpandGroupKeyRef.current) {
+        const keyToExpand = autoExpandGroupKeyRef.current;
+        autoExpandGroupKeyRef.current = null;
+        setExpandedInvoices({ [keyToExpand]: true });
+      } else {
+        setExpandedInvoices({});
+      }
 
     } catch (err: any) {
       console.error('Error fetching Supplier Invoice GRN Report:', err);
@@ -356,27 +460,46 @@ export default function SupplierInvoiceReportClient() {
     } finally {
       setLoading(false);
     }
-  }, [startDate, endDate, page, size, viewAll, selectedProductId, selectedBrand, invoiceNumberInput, selectedWarehouseId]);
+  }, [startDate, endDate, page, size, viewAll, selectedProductId, selectedBrand, selectedSupplierId, invoiceNumberInput, selectedWarehouseId]);
 
   useEffect(() => {
     fetchReportData();
   }, [fetchReportData]);
 
-  // Group Data by invoiceNumber for Accordion Model
+  // Group Data by GRN ID (fallback to invoiceNumber) for Accordion Model
   const groupedInvoices = useMemo(() => {
     const groupsMap: Record<string, GroupedInvoice> = {};
 
     reportItems.forEach((item) => {
-      const invKey = item.invoiceNumber || `NO_INV_${item.grnNumber || item.id}`;
+      const groupKey = item.grnId
+        ? `GRN_${item.grnId}`
+        : `INV_${item.invoiceNumber || item.grnNumber || item.id}`;
+      const itemStatus = resolveGrnStatus(item, Boolean(verifiedGrnIds[item.grnId]));
 
-      if (!groupsMap[invKey]) {
-        groupsMap[invKey] = {
+      if (!groupsMap[groupKey]) {
+        groupsMap[groupKey] = {
+          groupKey,
           invoiceNumber: item.invoiceNumber || 'N/A',
           invoiceDate: item.invoiceDate || item.grnDate || '',
+          grnId: item.grnId,
           grnNumber: item.grnNumber || 'N/A',
           grnDate: item.grnDate || '',
           warehouseName: item.warehouseName || 'Warehouse',
           warehouseId: item.warehouseId,
+          supplierId: item.supplierId ?? null,
+          supplierName: item.supplierName || '—',
+          gstType: item.gstType ?? null,
+          grandTotal: item.grandTotal ?? 0,
+          invoiceDiscountAmount: item.invoiceDiscountAmount ?? null,
+          invoiceDiscountType: item.invoiceDiscountType ?? null,
+          remarks: item.remarks ?? null,
+          createdBy: item.createdBy || '—',
+          updatedBy: item.updatedBy || '—',
+          invoiceStatus: itemStatus,
+          verified: itemStatus === 1,
+          verifiedBy: item.verifiedBy ?? null,
+          verifiedAt: item.verifiedAt ?? item.verifiedDate ?? null,
+          verifiedDate: item.verifiedDate ?? item.verifiedAt ?? null,
           items: [],
           totalQty: 0,
           totalReceivedQty: 0,
@@ -385,16 +508,69 @@ export default function SupplierInvoiceReportClient() {
         };
       }
 
-      const grp = groupsMap[invKey];
+      const grp = groupsMap[groupKey];
       grp.items.push(item);
       grp.totalQty += item.invoiceQty || 0;
       grp.totalReceivedQty += item.receivedQty || 0;
       grp.totalValue += item.totalValue || 0;
       grp.itemCount += 1;
+      if (itemStatus === 2) {
+        grp.invoiceStatus = 2;
+        grp.verified = false;
+      } else if (itemStatus === 1 && grp.invoiceStatus !== 2) {
+        grp.invoiceStatus = 1;
+        grp.verified = true;
+      }
+      if (!grp.supplierId && item.supplierId) {
+        grp.supplierId = item.supplierId;
+      }
+      if (!grp.verifiedBy && item.verifiedBy !== null && item.verifiedBy !== undefined) {
+        grp.verifiedBy = item.verifiedBy;
+      }
+      if (!grp.verifiedAt && (item.verifiedAt || item.verifiedDate)) {
+        grp.verifiedAt = item.verifiedAt ?? item.verifiedDate ?? null;
+      }
+      if (!grp.verifiedDate && (item.verifiedDate || item.verifiedAt)) {
+        grp.verifiedDate = item.verifiedDate ?? item.verifiedAt ?? null;
+      }
+      if (grp.supplierName === '—' && item.supplierName) {
+        grp.supplierName = item.supplierName;
+      }
+      if (grp.gstType === null && item.gstType !== null && item.gstType !== undefined) {
+        grp.gstType = item.gstType;
+      }
     });
 
-    return Object.values(groupsMap);
-  }, [reportItems]);
+    return Object.values(groupsMap).map((grp) => {
+      const summedTotal = round2(grp.totalValue);
+      const invTotals = computeInvoiceTotals({
+        itemsTotalValue: summedTotal,
+        invoiceDiscountAmount: grp.invoiceDiscountAmount,
+        invoiceDiscountType: grp.invoiceDiscountType,
+      });
+      const backendGrandTotal = grp.grandTotal && grp.grandTotal > 0 ? round2(grp.grandTotal) : 0;
+      const backendMissedInvDisc =
+        invTotals.discountValue >= 1 &&
+        backendGrandTotal > 0 &&
+        Math.abs(backendGrandTotal - summedTotal) <= 1;
+      const resolvedGrandTotal =
+        backendGrandTotal > 0 && !backendMissedInvDisc
+          ? backendGrandTotal
+          : invTotals.roundedTotal;
+      const sortedItems = [...grp.items].sort((a, b) => {
+        const nameA = (a.productName || '').trim();
+        const nameB = (b.productName || '').trim();
+        const cmp = nameA.localeCompare(nameB, undefined, { sensitivity: 'base', numeric: true });
+        return productNameSortOrder === 'asc' ? cmp : -cmp;
+      });
+      return {
+        ...grp,
+        items: sortedItems,
+        totalValue: summedTotal,
+        grandTotal: resolvedGrandTotal,
+      };
+    });
+  }, [reportItems, verifiedGrnIds, productNameSortOrder]);
 
   // Summary Metrics
   const stats = useMemo(() => {
@@ -405,22 +581,30 @@ export default function SupplierInvoiceReportClient() {
 
     reportItems.forEach((row) => {
       totalQty += row.invoiceQty || 0;
-      totalValue += row.totalValue || 0;
+      if (selectedProductId || selectedBrand) {
+        totalValue += row.totalValue || 0;
+      }
     });
+
+    if (!selectedProductId && !selectedBrand) {
+      groupedInvoices.forEach((grp) => {
+        totalValue += grp.grandTotal || grp.totalValue || 0;
+      });
+    }
 
     return {
       totalInvoices,
       totalLineItems,
       totalQty,
-      totalValue,
+      totalValue: round2(totalValue),
     };
-  }, [reportItems, groupedInvoices]);
+  }, [reportItems, groupedInvoices, selectedProductId, selectedBrand]);
 
   // Toggle Accordion Group
-  const toggleAccordion = (invKey: string) => {
+  const toggleAccordion = (groupKey: string) => {
     setExpandedInvoices((prev) => ({
       ...prev,
-      [invKey]: !prev[invKey],
+      [groupKey]: !prev[groupKey],
     }));
   };
 
@@ -428,68 +612,110 @@ export default function SupplierInvoiceReportClient() {
   const toggleAllAccordions = (expand: boolean) => {
     const updated: Record<string, boolean> = {};
     groupedInvoices.forEach((grp) => {
-      updated[grp.invoiceNumber] = expand;
+      updated[grp.groupKey] = expand;
     });
     setExpandedInvoices(updated);
   };
 
-  // Open Edit Modal for GRN Item
-  const handleOpenEdit = (item: SupplierInvoiceGrnItem) => {
-    setEditingItem(item);
-    setEditInvoiceNo(item.invoiceNumber || '');
-    setEditInvoiceDate(item.invoiceDate ? item.invoiceDate.split('T')[0] : '');
-    setEditUnitPrice(item.unitPrice || 0);
-    setEditInvoiceQty(item.invoiceQty || 0);
-  };
+  // Verify GRN by separate team (PUT /stock/grn/{grnId}/verify)
+  const handleVerifyGrn = async (grp: GroupedInvoice) => {
+    if (!grp.grnId) {
+      toast.error(`Missing GRN ID for invoice ${grp.invoiceNumber}`);
+      return;
+    }
 
-  // Save Edit (PUT /stock/reports/supplier-invoices/{id})
-  const handleSaveEdit = async () => {
-    if (!editingItem) return;
-    setSavingEdit(true);
-    const toastId = toast.loading('Updating GRN item invoice details...');
+    setVerifyingGrnId(grp.grnId);
+    const toastId = toast.loading(`Verifying invoice ${grp.invoiceNumber} (GRN #${grp.grnId})...`);
 
     try {
-      const calculatedTotal = Number(editUnitPrice) * Number(editInvoiceQty) * (1 + (editingItem.taxPercentage || 0) / 100);
-
-      const payload = {
-        id: editingItem.id,
-        grnId: editingItem.grnId || 0,
-        grnNumber: editingItem.grnNumber || '',
-        grnDate: editingItem.grnDate || '',
-        warehouseId: editingItem.warehouseId || 0,
-        warehouseName: editingItem.warehouseName || '',
-        invoiceNumber: editInvoiceNo,
-        invoiceDate: editInvoiceDate,
-        productId: editingItem.productId || 0,
-        productCode: editingItem.productCode || '',
-        productName: editingItem.productName || '',
-        brand: editingItem.brand || '',
-        hsnCode: editingItem.hsnCode || '',
-        taxPercentage: editingItem.taxPercentage || 0,
-        invoiceQty: Number(editInvoiceQty),
-        receivedQty: editingItem.receivedQty || 0,
-        unitPrice: Number(editUnitPrice),
-        totalValue: calculatedTotal || editingItem.totalValue || 0,
-        shortSupply: editingItem.shortSupply || 0,
-      };
-
-      await axiosInstance.put(`/stock/reports/supplier-invoices/${editingItem.id}`, payload);
-      toast.success('Supplier invoice item updated successfully!', { id: toastId });
-      setEditingItem(null);
-      fetchReportData();
+      const res = await axiosInstance.put(`/stock/grn/${grp.grnId}/verify`, null);
+      const nowIso = new Date().toISOString();
+      setVerifiedGrnIds((prev) => ({ ...prev, [grp.grnId]: true }));
+      setReportItems((prev) =>
+        prev.map((item) =>
+          item.grnId === grp.grnId
+            ? {
+                ...item,
+                invoiceStatus: 1,
+                verified: true,
+                isVerified: true,
+                verifiedAt: item.verifiedAt || nowIso,
+              }
+            : item
+        )
+      );
+      const apiMsg = res.data?.message;
+      toast.success(
+        apiMsg && apiMsg !== 'Success'
+          ? apiMsg
+          : `Invoice ${grp.invoiceNumber} verified successfully!`,
+        { id: toastId }
+      );
     } catch (err: any) {
-      console.error('Failed to update supplier invoice item:', err);
-      toast.error(err?.response?.data?.message || 'Failed to update invoice item', { id: toastId });
+      console.error('Failed to verify GRN:', err);
+      toast.error(
+        err?.response?.data?.message || err?.message || 'Failed to verify invoice.',
+        { id: toastId }
+      );
     } finally {
-      setSavingEdit(false);
+      setVerifyingGrnId(null);
     }
   };
 
-  // Handle Excel Export (Large job workflow)
+  // Unverify GRN (PUT /stock/grn/{grnId}/unverify)
+  const handleUnverifyGrn = async (grp: GroupedInvoice) => {
+    if (!grp.grnId) {
+      toast.error(`Missing GRN ID for invoice ${grp.invoiceNumber}`);
+      return;
+    }
+
+    setUnverifyingGrnId(grp.grnId);
+    const toastId = toast.loading(`Unverifying invoice ${grp.invoiceNumber} (GRN #${grp.grnId})...`);
+
+    try {
+      const res = await axiosInstance.put(`/stock/grn/${grp.grnId}/unverify`, null);
+      setVerifiedGrnIds((prev) => {
+        const next = { ...prev };
+        delete next[grp.grnId];
+        return next;
+      });
+      setReportItems((prev) =>
+        prev.map((item) =>
+          item.grnId === grp.grnId
+            ? {
+                ...item,
+                invoiceStatus: 0,
+                verified: false,
+                isVerified: false,
+                grnVerified: false,
+                verifiedBy: null,
+                verifiedAt: null,
+                verifiedDate: null,
+              }
+            : item
+        )
+      );
+      const apiMsg = res.data?.message;
+      toast.success(
+        apiMsg && apiMsg !== 'Success'
+          ? apiMsg
+          : `Invoice ${grp.invoiceNumber} unverified successfully!`,
+        { id: toastId }
+      );
+    } catch (err: any) {
+      console.error('Failed to unverify GRN:', err);
+      toast.error(
+        err?.response?.data?.message || err?.message || 'Failed to unverify invoice.',
+        { id: toastId }
+      );
+    } finally {
+      setUnverifyingGrnId(null);
+    }
+  };
+
+  // Handle Excel Export (supports both direct binary download and async export job polling)
   const handleExportExcel = async () => {
     setExporting(true);
-    toast.info('Initializing Supplier Invoice Excel export job...');
-
     try {
       const params: Record<string, any> = {
         startDate,
@@ -497,57 +723,17 @@ export default function SupplierInvoiceReportClient() {
       };
       if (selectedProductId) params.productId = selectedProductId;
       if (selectedBrand) params.brand = selectedBrand;
+      if (selectedSupplierId) params.supplierId = selectedSupplierId;
       if (invoiceNumberInput.trim()) params.invoiceNumber = invoiceNumberInput.trim();
       if (selectedWarehouseId) params.warehouseId = selectedWarehouseId;
 
-      const initRes = await axiosInstance.get('/stock/reports/supplier-invoices/excel', { params });
-      const jobData = initRes.data?.data || initRes.data;
-      const jobId = jobData?.jobId;
-
-      if (!jobId) {
-        toast.error('Failed to receive Export Job ID.');
-        setExporting(false);
-        return;
-      }
-
-      // Poll for job completion
-      const pollInterval = setInterval(async () => {
-        try {
-          const statusRes = await axiosInstance.get(`/stock/reports/export-jobs/${jobId}`);
-          const currentJob = statusRes.data?.data || statusRes.data;
-          const status = currentJob?.status;
-
-          if (status === 'SUCCESS' || status === 'COMPLETED') {
-            clearInterval(pollInterval);
-            toast.success('Supplier Invoice Excel generated! Downloading...');
-
-            const downloadPath = currentJob?.downloadUrl || `/stock/reports/download/${jobId}`;
-            const fileRes = await axiosInstance.get(downloadPath, { responseType: 'blob' });
-
-            const blob = new Blob([fileRes.data], {
-              type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-            });
-            const url = window.URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = currentJob?.fileName || `SUPPLIER_INVOICE_REPORT_${startDate}_${endDate}.xlsx`;
-            document.body.appendChild(a);
-            a.click();
-            a.remove();
-            window.URL.revokeObjectURL(url);
-            setExporting(false);
-          } else if (status === 'FAILED' || status === 'ERROR') {
-            clearInterval(pollInterval);
-            toast.error(`Excel Export failed: ${currentJob?.errorMessage || 'Unknown error'}`);
-            setExporting(false);
-          }
-        } catch (pollErr) {
-          console.error('Error polling export job status:', pollErr);
-        }
-      }, 2000);
-    } catch (err: any) {
-      console.error('Error initiating Excel export:', err);
-      toast.error(err?.response?.data?.message || 'Failed to start Excel export job');
+      await downloadStockReportExcel({
+        endpoint: '/stock/reports/supplier-invoices/excel',
+        params,
+        defaultFilename: `SUPPLIER_INVOICE_REPORT_${startDate}_${endDate}.xlsx`,
+        reportName: 'Supplier Invoice',
+      });
+    } finally {
       setExporting(false);
     }
   };
@@ -557,10 +743,13 @@ export default function SupplierInvoiceReportClient() {
     setSelectedProductId(null);
     setSelectedProduct(null);
     setSelectedBrand('');
+    setSelectedSupplierId(null);
+    setSelectedSupplier(null);
     setSelectedWarehouseId('');
     setInvoiceNumberInput('');
     setProductSearchQuery('');
     setBrandSearchQuery('');
+    setSupplierSearchQuery('');
     setStartDate(defaultDates.startDate);
     setEndDate(defaultDates.endDate);
     setPage(0);
@@ -615,7 +804,7 @@ export default function SupplierInvoiceReportClient() {
               </div>
 
               {/* Clear Filters Button (Inlined as last item) */}
-              {(selectedProductId || selectedBrand || selectedWarehouseId || invoiceNumberInput || viewAll) && (
+              {(selectedProductId || selectedBrand || selectedSupplierId || selectedWarehouseId || invoiceNumberInput || viewAll) && (
                 <>
                   <div className="h-3.5 w-px bg-slate-200 dark:bg-slate-800 shrink-0" />
                   <button
@@ -630,7 +819,7 @@ export default function SupplierInvoiceReportClient() {
           </div>
 
           {/* SINGLE-LINE FILTER CONTROL GRID */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-7 gap-2.5 items-end">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-2.5 items-end">
             
             {/* 1. START DATE (REQUIRED) */}
             <div className="space-y-1.5">
@@ -868,7 +1057,93 @@ export default function SupplierInvoiceReportClient() {
               )}
             </div>
 
-            {/* 7. ACTIONS: REFRESH & EXPORT EXCEL */}
+            {/* 7. SUPPLIER SEARCH & SELECT */}
+            <div className="space-y-1.5 relative" ref={supplierDropdownRef}>
+              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center justify-between">
+                <span>Supplier Filter</span>
+                {selectedSupplierId && (
+                  <span className="text-[10px] text-indigo-600 dark:text-indigo-400 font-mono">
+                    ID: {selectedSupplierId}
+                  </span>
+                )}
+              </label>
+
+              {selectedSupplier ? (
+                <div className="h-10 px-3 bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-300 dark:border-indigo-700 rounded-xl flex items-center justify-between text-xs">
+                  <div className="truncate font-semibold text-indigo-950 dark:text-indigo-100 pr-2">
+                    <span className="font-bold">{getSupplierLabel(selectedSupplier)}</span>
+                  </div>
+                  <button
+                    onClick={() => {
+                      setSelectedSupplier(null);
+                      setSelectedSupplierId(null);
+                      setSupplierSearchQuery('');
+                      setPage(0);
+                    }}
+                    className="p-1 hover:bg-indigo-200/50 dark:hover:bg-indigo-900/50 rounded-lg text-indigo-700 dark:text-indigo-300 transition-colors"
+                  >
+                    <X size={14} />
+                  </button>
+                </div>
+              ) : (
+                <div className="relative">
+                  <Building2 size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={supplierSearchQuery}
+                    onChange={(e) => {
+                      setSupplierSearchQuery(e.target.value);
+                      setShowSupplierDropdown(true);
+                    }}
+                    onFocus={() => setShowSupplierDropdown(true)}
+                    placeholder="Search supplier..."
+                    className="w-full h-10 pl-9 pr-9 text-xs bg-slate-50/60 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 text-slate-800 dark:text-slate-100 transition-all"
+                  />
+                  {loadingSuppliers && (
+                    <Loader2 size={14} className="absolute right-3 top-1/2 -translate-y-1/2 animate-spin text-indigo-600" />
+                  )}
+                </div>
+              )}
+
+              {/* Supplier Dropdown Popup */}
+              {showSupplierDropdown && !selectedSupplier && filteredSuppliers.length > 0 && (
+                <div className="absolute left-0 right-0 top-full mt-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl z-50 max-h-60 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/60 scrollbar-thin">
+                  {filteredSuppliers.map((sup, idx) => {
+                    const supId = getSupplierId(sup);
+                    const supLabel = getSupplierLabel(sup);
+                    if (!supId) return null;
+                    return (
+                      <div
+                        key={supId || idx}
+                        onClick={() => {
+                          setSelectedSupplier(sup);
+                          setSelectedSupplierId(supId);
+                          setShowSupplierDropdown(false);
+                          setPage(0);
+                        }}
+                        className="p-2.5 hover:bg-indigo-50/60 dark:hover:bg-indigo-950/40 cursor-pointer transition-colors flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
+                            {supLabel}
+                          </p>
+                          {(sup.supplierCode || sup.legalName) && (
+                            <span className="inline-block text-[10px] font-mono text-slate-500 dark:text-slate-400 mt-0.5 truncate max-w-full">
+                              {sup.supplierCode ? `Code: ${sup.supplierCode}` : sup.legalName}
+                            </span>
+                          )}
+                        </div>
+                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 shrink-0">
+                          ID: {supId}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* 8. ACTIONS: REFRESH & EXPORT EXCEL */}
             <div className="space-y-1.5">
               <label className="text-[11px] font-bold uppercase tracking-wider text-transparent select-none hidden xl:block">
                 Actions
@@ -905,11 +1180,11 @@ export default function SupplierInvoiceReportClient() {
         <div className="flex-1 min-h-0 bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-3xl shadow-2xs overflow-hidden flex flex-col">
           
           {/* Accordion Controls Bar */}
-          <div className="px-4 py-2.5 bg-slate-50/80 dark:bg-slate-955 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs shrink-0">
+          <div className="px-4 py-2.5 bg-slate-50/80 dark:bg-slate-950 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs shrink-0">
             <div className="flex items-center gap-2 text-slate-600 dark:text-slate-400 font-semibold">
-              <span>Grouped by <strong className="text-slate-900 dark:text-white">Invoice Number</strong></span>
+              <span>Grouped by <strong className="text-slate-900 dark:text-white">GRN / Invoice</strong></span>
               <span className="px-2 py-0.5 bg-blue-100 dark:bg-blue-900/60 text-blue-700 dark:text-blue-300 rounded-full font-bold text-[10px]">
-                {groupedInvoices.length} Invoices
+                {groupedInvoices.length} GRNs
               </span>
             </div>
 
@@ -961,28 +1236,39 @@ export default function SupplierInvoiceReportClient() {
           ) : (
             <div className="flex-1 overflow-x-auto overflow-y-auto scrollbar-thin">
               <table className="w-full text-left border-collapse text-xs min-w-full whitespace-nowrap">
-                <thead className="sticky top-0 z-10 bg-slate-100 dark:bg-slate-955 border-b border-slate-200 dark:border-slate-800 shadow-2xs">
+                <thead className="sticky top-0 z-10 bg-slate-100 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 shadow-2xs">
                   <tr className="text-[11px] font-extrabold uppercase tracking-wider text-slate-600 dark:text-slate-400 whitespace-nowrap">
                     <th className="py-2.5 px-3 w-8"></th>
                     <th className="py-2.5 px-3 whitespace-nowrap">Invoice Details</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">Vendor / Supplier</th>
                     <th className="py-2.5 px-3 whitespace-nowrap">GRN Ref & Date</th>
                     <th className="py-2.5 px-3 whitespace-nowrap">Warehouse</th>
                     <th className="py-2.5 px-3 whitespace-nowrap text-center">Items</th>
-                    <th className="py-2.5 px-3 whitespace-nowrap text-right">Invoice Qty</th>
-                    <th className="py-2.5 px-3 whitespace-nowrap text-right">Received Qty</th>
-                    <th className="py-2.5 px-3 whitespace-nowrap text-right">Total Invoice Value</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap text-right">Inv Qty</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap text-right">Rec Qty</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap text-right">Grd Total</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap text-center">GRN Status</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap text-center">GRN Actions</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap text-center">Barcode</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200/80 dark:divide-slate-800 font-medium whitespace-nowrap">
                   {groupedInvoices.map((grp) => {
-                    const isExpanded = !!expandedInvoices[grp.invoiceNumber];
+                    const isExpanded = !!expandedInvoices[grp.groupKey];
+                    const isGrnVerified = grp.invoiceStatus === 1 || grp.verified || !!verifiedGrnIds[grp.grnId];
+                    const isGrnCancelled = grp.invoiceStatus === 2;
+                    const isEditable = !isGrnVerified && !isGrnCancelled;
+                    const isVerifying = verifyingGrnId === grp.grnId;
+                    const isUnverifying = unverifyingGrnId === grp.grnId;
 
                     return (
-                      <React.Fragment key={grp.invoiceNumber}>
+                      <React.Fragment key={grp.groupKey}>
                         {/* PARENT ACCORDION ROW */}
                         <tr
-                          onClick={() => toggleAccordion(grp.invoiceNumber)}
-                          className="bg-slate-50/80 hover:bg-blue-50/60 dark:bg-slate-850 dark:hover:bg-slate-800/80 cursor-pointer transition-colors text-slate-900 dark:text-white font-bold border-t border-slate-200/60 dark:border-slate-800 whitespace-nowrap"
+                          onClick={() => toggleAccordion(grp.groupKey)}
+                          className={`bg-slate-50/80 hover:bg-blue-50/60 dark:bg-slate-800 dark:hover:bg-slate-800/80 cursor-pointer transition-colors text-slate-900 dark:text-white font-bold border-t border-slate-200/60 dark:border-slate-800 whitespace-nowrap ${
+                            isGrnCancelled ? 'opacity-65' : ''
+                          }`}
                         >
                           <td className="py-3 px-3 text-center text-slate-400">
                             {isExpanded ? <ChevronUp size={16} className="text-blue-600" /> : <ChevronDown size={16} />}
@@ -996,6 +1282,20 @@ export default function SupplierInvoiceReportClient() {
                               <span className="text-[11px] text-slate-500 dark:text-slate-400 font-normal">
                                 Date: {formatDateOnly(grp.invoiceDate)}
                               </span>
+                              {grp.gstType !== null && grp.gstType !== undefined && grp.gstType !== '' && (
+                                <span className="px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 text-[10px] font-bold text-slate-600 dark:text-slate-300">
+                                  GST: {formatGstType(grp.gstType)}
+                                </span>
+                              )}
+                            </div>
+                          </td>
+
+                          <td className="py-3 px-3 whitespace-nowrap">
+                            <div className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                              {grp.supplierName}
+                            </div>
+                            <div className="text-[10px] font-normal text-slate-500 dark:text-slate-400">
+                              By: {grp.createdBy}
                             </div>
                           </td>
 
@@ -1027,93 +1327,502 @@ export default function SupplierInvoiceReportClient() {
                           </td>
 
                           <td className="py-3 px-3 text-right font-mono text-xs font-bold text-emerald-700 dark:text-emerald-300 whitespace-nowrap">
-                            {formatCurrency(grp.totalValue)}
+                            <div>{formatCurrency(grp.grandTotal || grp.totalValue)}</div>
+                            {(grp.invoiceDiscountAmount || 0) > 0 && (() => {
+                              const invTotals = computeInvoiceTotals({
+                                itemsTotalValue: grp.totalValue,
+                                invoiceDiscountAmount: grp.invoiceDiscountAmount,
+                                invoiceDiscountType: grp.invoiceDiscountType,
+                              });
+                              return (
+                                <div className="text-[10px] font-semibold text-rose-600 dark:text-rose-400 mt-0.5">
+                                  Disc: -{formatCurrency(invTotals.discountValue)} (
+                                  {invTotals.discountType === 'FIXED'
+                                    ? 'FIXED'
+                                    : `${round2(invTotals.discountAmount)}%`}
+                                  )
+                                </div>
+                              );
+                            })()}
+                          </td>
+
+                          <td className="py-3 px-3 text-center whitespace-nowrap">
+                            {isGrnCancelled ? (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-300 dark:border-slate-700">
+                                <Ban size={12} className="text-slate-500" />
+                                <span>Cancelled / Merged</span>
+                              </span>
+                            ) : isGrnVerified ? (
+                              <span
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800"
+                                title={
+                                  grp.verifiedBy !== null && grp.verifiedBy !== undefined
+                                    ? `Verified by ${grp.verifiedBy}${grp.verifiedAt ? ` on ${formatDateOnly(grp.verifiedAt)}` : ''}`
+                                    : `GRN #${grp.grnId} Verified & Locked`
+                                }
+                              >
+                                <Lock size={11} className="text-emerald-600 dark:text-emerald-400" />
+                                <span>Verified / Locked</span>
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                                <AlertCircle size={12} className="text-amber-600 dark:text-amber-400" />
+                                <span>Not Verified</span>
+                              </span>
+                            )}
+                          </td>
+
+                          {/* GRN ACTIONS (Icon-only with hover tooltips) */}
+                          <td className="py-3 px-3 text-center whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                            {isGrnCancelled ? (
+                              <span className="relative group/tip inline-flex">
+                                <span
+                                  aria-label="Merged / Void"
+                                  className="w-8 h-8 inline-flex items-center justify-center rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-200 dark:border-slate-700"
+                                >
+                                  <Ban size={14} />
+                                </span>
+                                <span className="pointer-events-none opacity-0 group-hover/tip:opacity-100 transition-opacity duration-150 absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 px-2 py-1 rounded-lg bg-slate-900 text-white text-[10px] font-semibold whitespace-nowrap shadow-lg z-30">
+                                  Merged / Void
+                                </span>
+                              </span>
+                            ) : isGrnVerified ? (
+                              <div className="inline-flex items-center gap-1.5">
+                                <span className="relative group/tip inline-flex">
+                                  <span
+                                    aria-label="Locked"
+                                    className="w-8 h-8 inline-flex items-center justify-center rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800"
+                                  >
+                                    <Lock size={14} className="text-emerald-600 dark:text-emerald-400" />
+                                  </span>
+                                  <span className="pointer-events-none opacity-0 group-hover/tip:opacity-100 transition-opacity duration-150 absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 px-2 py-1 rounded-lg bg-slate-900 text-white text-[10px] font-semibold whitespace-nowrap shadow-lg z-30">
+                                    {grp.verifiedBy !== null && grp.verifiedBy !== undefined
+                                      ? `Locked (Verified by ${grp.verifiedBy}${grp.verifiedAt ? ` on ${formatDateOnly(grp.verifiedAt)}` : ''})`
+                                      : `Locked (GRN #${grp.grnId})`}
+                                  </span>
+                                </span>
+
+                                <span className="relative group/tip inline-flex">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleUnverifyGrn(grp)}
+                                    disabled={isUnverifying || !grp.grnId}
+                                    aria-label={isUnverifying ? 'Unverifying...' : 'Unverify'}
+                                    className="w-8 h-8 inline-flex items-center justify-center rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-amber-700 dark:text-amber-300 transition-all active:scale-95 disabled:opacity-50 cursor-pointer"
+                                  >
+                                    {isUnverifying ? (
+                                      <Loader2 size={14} className="animate-spin text-amber-600 dark:text-amber-400" />
+                                    ) : (
+                                      <Unlock size={14} className="text-amber-600 dark:text-amber-400" />
+                                    )}
+                                  </button>
+                                  <span className="pointer-events-none opacity-0 group-hover/tip:opacity-100 transition-opacity duration-150 absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 px-2 py-1 rounded-lg bg-slate-900 text-white text-[10px] font-semibold whitespace-nowrap shadow-lg z-30">
+                                    {isUnverifying ? 'Unverifying...' : `Unverify (${grp.invoiceNumber})`}
+                                  </span>
+                                </span>
+                              </div>
+                            ) : (
+                              <div className="inline-flex items-center gap-1.5">
+                                <span className="relative group/tip inline-flex">
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingHeaderGrn(grp)}
+                                    disabled={!grp.grnId}
+                                    aria-label="Edit Header"
+                                    className="w-8 h-8 inline-flex items-center justify-center rounded-xl border border-blue-200 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-900/50 text-blue-700 dark:text-blue-300 transition-all cursor-pointer disabled:opacity-40"
+                                  >
+                                    <Edit3 size={14} />
+                                  </button>
+                                  <span className="pointer-events-none opacity-0 group-hover/tip:opacity-100 transition-opacity duration-150 absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 px-2 py-1 rounded-lg bg-slate-900 text-white text-[10px] font-semibold whitespace-nowrap shadow-lg z-30">
+                                    Edit Header ({grp.grnNumber})
+                                  </span>
+                                </span>
+
+                                <span className="relative group/tip inline-flex">
+                                  <button
+                                    type="button"
+                                    onClick={() => setManualMergeGrn(grp)}
+                                    disabled={!grp.grnId}
+                                    aria-label="Merge"
+                                    className="w-8 h-8 inline-flex items-center justify-center rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-amber-700 dark:text-amber-300 transition-all cursor-pointer disabled:opacity-40"
+                                  >
+                                    <GitMerge size={14} />
+                                  </button>
+                                  <span className="pointer-events-none opacity-0 group-hover/tip:opacity-100 transition-opacity duration-150 absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 px-2 py-1 rounded-lg bg-slate-900 text-white text-[10px] font-semibold whitespace-nowrap shadow-lg z-30">
+                                    Merge GRN ({grp.grnNumber})
+                                  </span>
+                                </span>
+
+                                <span className="relative group/tip inline-flex">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleVerifyGrn(grp)}
+                                    disabled={isVerifying || !grp.grnId}
+                                    aria-label={isVerifying ? 'Verifying...' : 'Verify'}
+                                    className="group w-8 h-8 inline-flex items-center justify-center rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-emerald-50 dark:hover:bg-emerald-950/40 hover:border-emerald-400 dark:hover:border-emerald-700 text-slate-700 dark:text-slate-200 hover:text-emerald-700 dark:hover:text-emerald-300 shadow-2xs transition-all active:scale-95 disabled:opacity-50 cursor-pointer"
+                                  >
+                                    {isVerifying ? (
+                                      <Loader2 size={14} className="animate-spin text-emerald-600" />
+                                    ) : (
+                                      <span className="w-4 h-4 rounded border border-slate-400 dark:border-slate-500 group-hover:border-emerald-500 flex items-center justify-center bg-slate-50 dark:bg-slate-800 group-hover:bg-emerald-100 dark:group-hover:bg-emerald-900/50 transition-colors">
+                                        <Check size={11} className="text-slate-500 group-hover:text-emerald-600 dark:group-hover:text-emerald-400" />
+                                      </span>
+                                    )}
+                                  </button>
+                                  <span className="pointer-events-none opacity-0 group-hover/tip:opacity-100 transition-opacity duration-150 absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 px-2 py-1 rounded-lg bg-slate-900 text-white text-[10px] font-semibold whitespace-nowrap shadow-lg z-30">
+                                    {isVerifying ? 'Verifying...' : `Verify (${grp.invoiceNumber})`}
+                                  </span>
+                                </span>
+                              </div>
+                            )}
+                          </td>
+
+                          {/* BARCODE (Last Column, Icon-only with hover tooltip) */}
+                          <td className="py-3 px-3 text-center whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                            <span className="relative group/tip inline-flex">
+                              <button
+                                type="button"
+                                onClick={() => setBarcodeModalInvoice({
+                                  invoiceNumber: grp.invoiceNumber,
+                                  invoiceDate: grp.invoiceDate,
+                                  grnNumber: grp.grnNumber,
+                                  grnDate: grp.grnDate,
+                                  warehouseName: grp.warehouseName,
+                                  supplierName: grp.supplierName,
+                                  totalQty: grp.totalQty,
+                                  totalReceivedQty: grp.totalReceivedQty,
+                                  totalValue: grp.totalValue,
+                                })}
+                                aria-label="Print Barcode"
+                                className="w-8 h-8 inline-flex items-center justify-center bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl shadow-2xs hover:shadow-xs transition-all active:scale-95 cursor-pointer"
+                              >
+                                <Barcode size={15} className="stroke-[2.2]" />
+                              </button>
+                              <span className="pointer-events-none opacity-0 group-hover/tip:opacity-100 transition-opacity duration-150 absolute bottom-full right-0 mb-1.5 px-2 py-1 rounded-lg bg-slate-900 text-white text-[10px] font-semibold whitespace-nowrap shadow-lg z-30">
+                                Print Barcode ({grp.invoiceNumber})
+                              </span>
+                            </span>
                           </td>
                         </tr>
 
                         {/* EXPANDED CHILD ITEMS TABLE */}
                         {isExpanded && (
                           <tr>
-                            <td colSpan={8} className="p-0 bg-slate-50/30 dark:bg-slate-950/40">
+                            <td colSpan={12} className="p-0 bg-slate-50/30 dark:bg-slate-950/40">
                               <div className="p-3 pl-8 pr-4 border-b border-slate-200/60 dark:border-slate-800">
                                 <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden shadow-2xs">
-                                  <table className="w-full text-left text-xs border-collapse">
-                                    <thead>
-                                      <tr className="bg-slate-100/70 dark:bg-slate-800/60 text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
-                                        <th className="py-2 px-3">Product SKU & Code</th>
-                                        <th className="py-2 px-3">Product Name</th>
-                                        <th className="py-2 px-3">Brand</th>
-                                        <th className="py-2 px-3">HSN Code</th>
-                                        <th className="py-2 px-3 text-right">Tax %</th>
-                                        <th className="py-2 px-3 text-right">Unit Price</th>
-                                        <th className="py-2 px-3 text-right">Invoice Qty</th>
-                                        <th className="py-2 px-3 text-right">Received Qty</th>
-                                        <th className="py-2 px-3 text-right">Short Supply</th>
-                                        <th className="py-2 px-3 text-right">Total Value</th>
-                                        <th className="py-2 px-3 text-center">Action</th>
-                                      </tr>
-                                    </thead>
-                                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 text-slate-800 dark:text-slate-200">
-                                      {grp.items.map((item) => (
-                                        <tr key={item.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
-                                          <td className="py-2 px-3 font-mono text-[11px] font-bold text-slate-700 dark:text-slate-300">
-                                            {item.productCode || 'N/A'}
-                                          </td>
-                                          <td className="py-2 px-3 font-bold text-slate-900 dark:text-slate-100" title={item.productName}>
-                                            {item.productName}
-                                          </td>
-                                          <td className="py-2 px-3">
-                                            {item.brand ? (
-                                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200/60">
-                                                {item.brand}
-                                              </span>
-                                            ) : (
-                                              <span className="text-slate-400 italic">Unbranded</span>
-                                            )}
-                                          </td>
-                                          <td className="py-2 px-3 font-mono text-[11px] text-slate-500">
-                                            {item.hsnCode || '—'}
-                                          </td>
-                                          <td className="py-2 px-3 text-right font-mono text-slate-600 dark:text-slate-400">
-                                            {item.taxPercentage ? `${item.taxPercentage}%` : '0%'}
-                                          </td>
-                                          <td className="py-2 px-3 text-right font-mono text-slate-800 dark:text-slate-200">
-                                            {formatCurrency(item.unitPrice)}
-                                          </td>
-                                          <td className="py-2 px-3 text-right font-mono font-bold text-slate-900 dark:text-slate-100">
-                                            {item.invoiceQty}
-                                          </td>
-                                          <td className="py-2 px-3 text-right font-mono font-bold text-emerald-600 dark:text-emerald-400">
-                                            {item.receivedQty}
-                                          </td>
-                                          <td className="py-2 px-3 text-right font-mono">
-                                            {item.shortSupply > 0 ? (
-                                              <span className="px-2 py-0.5 rounded-full font-bold text-[10px] bg-red-50 dark:bg-red-950/40 text-red-600 border border-red-200">
-                                                -{item.shortSupply}
-                                              </span>
-                                            ) : (
-                                              <span className="text-slate-400">0</span>
-                                            )}
-                                          </td>
-                                          <td className="py-2 px-3 text-right font-mono font-bold text-emerald-700 dark:text-emerald-300">
-                                            {formatCurrency(item.totalValue)}
-                                          </td>
-                                          <td className="py-2 px-3 text-center">
+                                  <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 bg-slate-50/90 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800">
+                                    <div className="flex flex-wrap items-center gap-3 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                                      <span>
+                                        Inwarded Products for Invoice: <strong className="text-slate-800 dark:text-slate-200 font-mono">{grp.invoiceNumber}</strong>
+                                      </span>
+                                      <span className="text-slate-400 font-normal normal-case">
+                                        Supplier: <strong className="text-slate-700 dark:text-slate-200">{grp.supplierName}</strong>
+                                      </span>
+                                      {grp.grnId ? (
+                                        <span className="text-slate-400 font-mono font-normal normal-case">
+                                          GRN ID: #{grp.grnId}
+                                        </span>
+                                      ) : null}
+                                      {(grp.invoiceDiscountAmount || 0) > 0 && (() => {
+                                        const invTotals = computeInvoiceTotals({
+                                          itemsTotalValue: grp.totalValue,
+                                          invoiceDiscountAmount: grp.invoiceDiscountAmount,
+                                          invoiceDiscountType: grp.invoiceDiscountType,
+                                        });
+                                        return (
+                                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200/60 dark:border-rose-800/60 normal-case">
+                                            Items: {formatCurrency(invTotals.subtotal)} &bull; Inv Disc: -{formatCurrency(invTotals.discountValue)} (
+                                            {invTotals.discountType === 'FIXED'
+                                              ? 'FIXED'
+                                              : `${round2(invTotals.discountAmount)}%`}
+                                            ) &bull; Net: {formatCurrency(grp.grandTotal)}
+                                          </span>
+                                        );
+                                      })()}
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      {isEditable && (
+                                        <>
+                                          <button
+                                            type="button"
+                                            onClick={() => setAddingItemsGrn(grp)}
+                                            className="inline-flex items-center gap-1 px-3 py-1 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-[11px] font-bold shadow-2xs transition-all active:scale-95 cursor-pointer"
+                                          >
+                                            <Plus size={13} />
+                                            <span>Add Line Item</span>
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => setEditingHeaderGrn(grp)}
+                                            className="inline-flex items-center gap-1 px-2.5 py-1 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 rounded-lg text-[11px] font-bold transition-all cursor-pointer"
+                                          >
+                                            <Edit3 size={12} />
+                                            <span>Edit Header</span>
+                                          </button>
+                                        </>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={() => setBarcodeModalInvoice({
+                                          invoiceNumber: grp.invoiceNumber,
+                                          invoiceDate: grp.invoiceDate,
+                                          grnNumber: grp.grnNumber,
+                                          grnDate: grp.grnDate,
+                                          warehouseName: grp.warehouseName,
+                                          supplierName: grp.supplierName,
+                                          totalQty: grp.totalQty,
+                                          totalReceivedQty: grp.totalReceivedQty,
+                                          totalValue: grp.totalValue,
+                                        })}
+                                        className="inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-bold shadow-2xs transition-all active:scale-95 cursor-pointer"
+                                      >
+                                        <Barcode size={13} className="stroke-[2.2]" />
+                                        <span>Barcode Summary & Print</span>
+                                      </button>
+                                    </div>
+                                  </div>
+                                  <div className="overflow-x-auto scrollbar-thin">
+                                    <table className="w-full text-left text-xs border-collapse whitespace-nowrap">
+                                      <thead>
+                                        <tr className="bg-slate-100/70 dark:bg-slate-800/60 text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
+                                          <th className="py-2 px-3 text-right">Prev Price</th>
+                                          <th className="py-2 px-3">
                                             <button
-                                              onClick={(e) => {
-                                                e.stopPropagation();
-                                                handleOpenEdit(item);
-                                              }}
-                                              className="p-1.5 hover:bg-blue-100 dark:hover:bg-blue-900/50 rounded-lg text-blue-600 dark:text-blue-400 transition-colors inline-flex items-center gap-1 text-[11px] font-bold"
-                                              title="Edit GRN Item Details (Price, Qty, Invoice No)"
+                                              type="button"
+                                              onClick={() => setProductNameSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'))}
+                                              className="inline-flex items-center gap-1 uppercase hover:text-slate-800 dark:hover:text-slate-200 transition-colors cursor-pointer"
+                                              title={`Sorted by Product Name (${productNameSortOrder.toUpperCase()}). Click to toggle.`}
                                             >
-                                              <Edit3 size={13} /> Edit
+                                              <span>Product</span>
+                                              {productNameSortOrder === 'asc' ? (
+                                                <ArrowUp size={12} className="text-blue-600 dark:text-blue-400" />
+                                              ) : (
+                                                <ArrowDown size={12} className="text-blue-600 dark:text-blue-400" />
+                                              )}
                                             </button>
-                                          </td>
+                                          </th>
+                                          <th className="py-2 px-3 text-right">Cost Pr In Tax</th>
+                                          <th className="py-2 px-3">HSN Code</th>
+                                          <th className="py-2 px-3 text-right">Inv Qty</th>
+                                          <th className="py-2 px-3 text-right">Rec Qty</th>
+                                          <th className="py-2 px-3 text-right">Sht Sup</th>
+                                          <th className="py-2 px-3 text-right">Txbl Val/Pc</th>
+                                          <th className="py-2 px-3 text-right">Txbl Val/Pc (Disc)</th>
+                                          <th className="py-2 px-3 text-right">Crtd Txbl/Pc</th>
+                                          <th className="py-2 px-3 text-right">Txbl Value*Qty</th>
+                                          <th className="py-2 px-3 text-right">Tax %</th>
+                                          <th className="py-2 px-3 text-right">Tax Amt</th>
+                                          <th className="py-2 px-3 text-right">Total</th>
+                                          <th className="py-2 px-3 text-right">Grd Total</th>
+                                          <th className="py-2 px-3">Created</th>
+                                          <th className="py-2 px-3">Updated</th>
+                                          <th className="py-2 px-3 text-center">Action</th>
                                         </tr>
-                                      ))}
-                                    </tbody>
-                                  </table>
+                                      </thead>
+                                      <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60 text-slate-800 dark:text-slate-200">
+                                        {grp.items.map((item) => (
+                                          <tr key={item.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
+                                            <td className="py-2 px-3 text-right font-mono text-slate-600 dark:text-slate-400">
+                                              {formatNullableCurrency(item.previousPrice)}
+                                            </td>
+                                            <td className="py-2 px-3">
+                                              <div className="font-bold text-slate-900 dark:text-slate-100" title={item.productName}>
+                                                {item.productName}
+                                              </div>
+                                              <div className="font-mono text-[11px] font-semibold text-slate-500 dark:text-slate-400 mt-0.5">
+                                                {item.productCode || 'N/A'}
+                                              </div>
+                                            </td>
+                                            <td className="py-2 px-3 text-right font-mono font-semibold text-slate-800 dark:text-slate-200">
+                                              {formatNullableCurrency(
+                                                computeDiscountedCostPriceInclTax({
+                                                  costPriceInclTax: item.costPriceInclTax,
+                                                  invoiceQty: item.invoiceQty,
+                                                  taxPercentage: item.taxPercentage,
+                                                  discountAmount: item.discountAmount,
+                                                  discountType: item.discountType,
+                                                })
+                                              )}
+                                            </td>
+                                            <td className="py-2 px-3 font-mono text-[11px] text-slate-500">
+                                              {item.hsnCode || '—'}
+                                            </td>
+                                            <td className="py-2 px-3 text-right font-mono font-bold text-slate-900 dark:text-slate-100">
+                                              {item.invoiceQty}
+                                            </td>
+                                            <td className="py-2 px-3 text-right font-mono font-bold text-emerald-600 dark:text-emerald-400">
+                                              {item.receivedQty}
+                                            </td>
+                                            <td className="py-2 px-3 text-right font-mono">
+                                              {item.shortSupply > 0 ? (
+                                                <span className="px-2 py-0.5 rounded-full font-bold text-[10px] bg-red-50 dark:bg-red-950/40 text-red-600 border border-red-200">
+                                                  -{item.shortSupply}
+                                                </span>
+                                              ) : (
+                                                <span className="text-slate-400">0</span>
+                                              )}
+                                            </td>
+                                            <td className="py-2 px-3 text-right font-mono text-slate-800 dark:text-slate-200">
+                                              {formatCurrency(item.unitPrice)}
+                                            </td>
+                                            <td className="py-2 px-3 text-right">
+                                              {(() => {
+                                                const discAmt = Math.max(0, Number(item.discountAmount) || 0);
+                                                const discType = item.discountType || 'PERCENTAGE';
+                                                const netUnitPrice = computeDiscountedUnitPrice({
+                                                  unitPrice: item.unitPrice,
+                                                  invoiceQty: item.invoiceQty,
+                                                  discountAmount: discAmt,
+                                                  discountType: discType,
+                                                });
+                                                return (
+                                                  <div>
+                                                    <div className="font-mono font-bold text-slate-900 dark:text-slate-100">
+                                                      {formatCurrency(netUnitPrice)}
+                                                    </div>
+                                                    {discAmt > 0 ? (
+                                                      <span className="inline-block px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200/60 dark:border-amber-800/60 mt-0.5">
+                                                        {discType === 'FIXED'
+                                                          ? `${formatCurrency(discAmt)} (${discType})`
+                                                          : `${round2(discAmt)}% (${discType})`}
+                                                      </span>
+                                                    ) : (
+                                                      <div className="text-[10px] font-mono text-slate-400 dark:text-slate-500 mt-0.5">
+                                                        {discType === 'FIXED'
+                                                          ? `₹0.00 (${discType})`
+                                                          : `0% (${discType})`}
+                                                      </div>
+                                                    )}
+                                                  </div>
+                                                );
+                                              })()}
+                                            </td>
+                                            <td className="py-2 px-3 text-right font-mono text-slate-600 dark:text-slate-400">
+                                              {formatNullableCurrency(item.correctedUnitPrice)}
+                                            </td>
+                                            <td className="py-2 px-3 text-right font-mono text-slate-800 dark:text-slate-200">
+                                              {formatNullableCurrency(item.taxableValueWithQty)}
+                                            </td>
+                                            <td className="py-2 px-3 text-right font-mono text-slate-600 dark:text-slate-400">
+                                              {item.taxPercentage !== null && item.taxPercentage !== undefined ? `${item.taxPercentage}%` : '0%'}
+                                            </td>
+                                            <td className="py-2 px-3 text-right font-mono text-slate-700 dark:text-slate-300">
+                                              {formatNullableCurrency(item.taxAmount)}
+                                            </td>
+                                            <td className="py-2 px-3 text-right font-mono font-bold text-emerald-700 dark:text-emerald-300">
+                                              {formatCurrency(item.totalValue)}
+                                            </td>
+                                            <td className="py-2 px-3 text-right font-mono font-bold text-slate-900 dark:text-slate-100">
+                                              {formatCurrency(grp.grandTotal)}
+                                            </td>
+                                            <td className="py-2 px-3 text-slate-600 dark:text-slate-300 text-[11px]">
+                                              {item.createdBy || '—'}
+                                            </td>
+                                            <td className="py-2 px-3 text-slate-600 dark:text-slate-300 text-[11px]">
+                                              {item.updatedBy || '—'}
+                                            </td>
+                                            <td className="py-2 px-3 text-center">
+                                              <div className="inline-flex items-center gap-1 justify-center">
+                                                {isEditable ? (
+                                                  <>
+                                                    <span className="relative group/tip inline-flex">
+                                                      <button
+                                                        type="button"
+                                                        onClick={(e) => {
+                                                          e.stopPropagation();
+                                                          setEditingLineItem(item);
+                                                        }}
+                                                        aria-label="Edit Item"
+                                                        className="w-7 h-7 inline-flex items-center justify-center hover:bg-blue-100 dark:hover:bg-blue-900/50 rounded-lg text-blue-600 dark:text-blue-400 transition-colors cursor-pointer"
+                                                      >
+                                                        <Edit3 size={14} />
+                                                      </button>
+                                                      <span className="pointer-events-none opacity-0 group-hover/tip:opacity-100 transition-opacity duration-150 absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 px-2 py-1 rounded-lg bg-slate-900 text-white text-[10px] font-semibold whitespace-nowrap shadow-lg z-30">
+                                                        Edit Item
+                                                      </span>
+                                                    </span>
+
+                                                    <span className="relative group/tip inline-flex">
+                                                      <button
+                                                        type="button"
+                                                        onClick={(e) => {
+                                                          e.stopPropagation();
+                                                          setDeletingLineItemForce(false);
+                                                          setDeletingLineItem(item);
+                                                        }}
+                                                        aria-label="Delete Item"
+                                                        className="w-7 h-7 inline-flex items-center justify-center hover:bg-red-100 dark:hover:bg-red-900/50 rounded-lg text-red-600 dark:text-red-400 transition-colors cursor-pointer"
+                                                      >
+                                                        <Trash2 size={14} />
+                                                      </button>
+                                                      <span className="pointer-events-none opacity-0 group-hover/tip:opacity-100 transition-opacity duration-150 absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 px-2 py-1 rounded-lg bg-slate-900 text-white text-[10px] font-semibold whitespace-nowrap shadow-lg z-30">
+                                                        Delete Item
+                                                      </span>
+                                                    </span>
+                                                  </>
+                                                ) : (
+                                                  <span className="relative group/tip inline-flex">
+                                                    <span
+                                                      aria-label="Locked"
+                                                      className="w-7 h-7 inline-flex items-center justify-center rounded-lg text-slate-400 dark:text-slate-500 bg-slate-100 dark:bg-slate-800/60"
+                                                    >
+                                                      <Lock size={13} />
+                                                    </span>
+                                                    <span className="pointer-events-none opacity-0 group-hover/tip:opacity-100 transition-opacity duration-150 absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 px-2 py-1 rounded-lg bg-slate-900 text-white text-[10px] font-semibold whitespace-nowrap shadow-lg z-30">
+                                                      Locked
+                                                    </span>
+                                                  </span>
+                                                )}
+
+                                                <span className="relative group/tip inline-flex">
+                                                  <button
+                                                    type="button"
+                                                    onClick={(e) => {
+                                                      e.stopPropagation();
+                                                      setBarcodeModalInvoice({
+                                                        invoiceNumber: grp.invoiceNumber,
+                                                        invoiceDate: grp.invoiceDate,
+                                                        grnNumber: grp.grnNumber,
+                                                        grnDate: grp.grnDate,
+                                                        warehouseName: grp.warehouseName,
+                                                        supplierName: grp.supplierName,
+                                                        totalQty: grp.totalQty,
+                                                        totalReceivedQty: grp.totalReceivedQty,
+                                                        totalValue: grp.totalValue,
+                                                        initialProductId: item.productId,
+                                                      });
+                                                    }}
+                                                    aria-label="Print Barcode"
+                                                    className="w-7 h-7 inline-flex items-center justify-center hover:bg-emerald-100 dark:hover:bg-emerald-950/50 rounded-lg text-emerald-700 dark:text-emerald-400 transition-colors cursor-pointer"
+                                                  >
+                                                    <Barcode size={14} />
+                                                  </button>
+                                                  <span className="pointer-events-none opacity-0 group-hover/tip:opacity-100 transition-opacity duration-150 absolute bottom-full right-0 mb-1.5 px-2 py-1 rounded-lg bg-slate-900 text-white text-[10px] font-semibold whitespace-nowrap shadow-lg z-30">
+                                                    Print Barcode
+                                                  </span>
+                                                </span>
+
+                                                {canForceDeleteItem && (
+                                                  <button
+                                                    type="button"
+                                                    onClick={(e) => {
+                                                      e.stopPropagation();
+                                                      setDeletingLineItemForce(true);
+                                                      setDeletingLineItem(item);
+                                                    }}
+                                                    className="px-2 py-1 rounded-lg text-[11px] font-bold text-rose-700 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-950/50 border border-rose-200 dark:border-rose-800/60 transition-colors cursor-pointer whitespace-nowrap"
+                                                  >
+                                                    Delete
+                                                  </button>
+                                                )}
+                                              </div>
+                                            </td>
+                                          </tr>
+                                        ))}
+                                      </tbody>
+                                    </table>
+                                  </div>
                                 </div>
                               </div>
                             </td>
@@ -1130,7 +1839,7 @@ export default function SupplierInvoiceReportClient() {
           {/* =================================================================== */}
           {/* FOOTER BAR */}
           {/* =================================================================== */}
-          <div className="p-3.5 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs bg-slate-50/50 dark:bg-slate-955/20 shrink-0">
+          <div className="p-3.5 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs bg-slate-50/50 dark:bg-slate-950/20 shrink-0">
             <div className="text-slate-500 dark:text-slate-400 font-medium">
               {viewAll ? (
                 <span>Showing <span className="font-bold text-blue-600 dark:text-blue-400">All {reportItems.length} Supplier Invoice GRN Items</span></span>
@@ -1193,111 +1902,112 @@ export default function SupplierInvoiceReportClient() {
         </div>
 
         {/* =================================================================== */}
-        {/* EDIT GRN ITEM INVOICE DETAILS MODAL (PUT /stock/reports/supplier-invoices/{id}) */}
+        {/* BARCODE PRINTING MODAL */}
         {/* =================================================================== */}
-        {editingItem && (
-          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-50 flex items-center justify-center p-4">
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl p-6 max-w-lg w-full shadow-2xl space-y-5 animate-in fade-in zoom-in duration-150">
-              <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
-                <div className="flex items-center gap-2">
-                  <Edit3 size={18} className="text-blue-600 dark:text-blue-400" />
-                  <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                    Edit GRN Item Invoice Details
-                  </h3>
-                </div>
-                <button
-                  onClick={() => setEditingItem(null)}
-                  className="p-1 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
-                >
-                  <X size={18} />
-                </button>
-              </div>
+        <BarcodePrintModal
+          open={!!barcodeModalInvoice}
+          onClose={() => setBarcodeModalInvoice(null)}
+          invoice={barcodeModalInvoice}
+        />
 
-              <div className="p-3 bg-slate-50 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-800 rounded-2xl space-y-1 text-xs">
-                <p className="font-bold text-slate-900 dark:text-white">{editingItem.productName}</p>
-                <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-500 font-mono">
-                  <span>SKU: {editingItem.productCode}</span>
-                  <span>GRN: {editingItem.grnNumber}</span>
-                  <span>ID: #{editingItem.id}</span>
-                </div>
-              </div>
+        {/* =================================================================== */}
+        {/* EDIT GRN HEADER MODAL (PUT /stock/grn/{id}) */}
+        {/* =================================================================== */}
+        <EditGrnHeaderModal
+          grn={editingHeaderGrn}
+          xUser={xUser}
+          warehouses={warehouseOptions}
+          suppliers={supplierOptions}
+          onClose={() => setEditingHeaderGrn(null)}
+          onSuccess={() => {
+            if (editingHeaderGrn?.grnId) {
+              autoExpandGroupKeyRef.current = `GRN_${editingHeaderGrn.grnId}`;
+            }
+            setEditingHeaderGrn(null);
+            fetchReportData();
+          }}
+          onDuplicateConflict={(conflictCtx) => {
+            setEditingHeaderGrn(null);
+            setPendingMerge(conflictCtx);
+          }}
+        />
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-                {/* 1. INVOICE NUMBER */}
-                <div className="space-y-1.5">
-                  <label className="font-bold uppercase tracking-wider text-[11px] text-slate-700 dark:text-slate-300">
-                    Invoice Number
-                  </label>
-                  <input
-                    type="text"
-                    value={editInvoiceNo}
-                    onChange={(e) => setEditInvoiceNo(e.target.value)}
-                    className="w-full h-10 px-3 bg-slate-50/60 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 text-slate-800 dark:text-slate-100 font-mono font-bold"
-                  />
-                </div>
+        {/* =================================================================== */}
+        {/* MERGE GRN MODAL (POST /stock/grn/merge) */}
+        {/* =================================================================== */}
+        <MergeGrnModal
+          pendingMerge={pendingMerge}
+          manualSourceGrn={manualMergeGrn}
+          allGrns={groupedInvoices}
+          xUser={xUser}
+          onClose={() => {
+            setPendingMerge(null);
+            setManualMergeGrn(null);
+          }}
+          onMerged={(mergedGrn?: GrnDetailDto | null) => {
+            if (mergedGrn?.id) {
+              autoExpandGroupKeyRef.current = `GRN_${mergedGrn.id}`;
+            } else if (pendingMerge?.targetGrn?.id) {
+              autoExpandGroupKeyRef.current = `GRN_${pendingMerge.targetGrn.id}`;
+            }
+            setPendingMerge(null);
+            setManualMergeGrn(null);
+            fetchReportData();
+          }}
+        />
 
-                {/* 2. INVOICE DATE */}
-                <div className="space-y-1.5">
-                  <label className="font-bold uppercase tracking-wider text-[11px] text-slate-700 dark:text-slate-300">
-                    Invoice Date
-                  </label>
-                  <input
-                    type="date"
-                    value={editInvoiceDate}
-                    onChange={(e) => setEditInvoiceDate(e.target.value)}
-                    className="w-full h-10 px-3 bg-slate-50/60 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 text-slate-800 dark:text-slate-100 font-medium"
-                  />
-                </div>
+        {/* =================================================================== */}
+        {/* ADD LINE ITEMS MODAL (POST /stock/grn/{id}/items) */}
+        {/* =================================================================== */}
+        <AddGrnItemsModal
+          grn={addingItemsGrn}
+          xUser={xUser}
+          onClose={() => setAddingItemsGrn(null)}
+          onSuccess={() => {
+            if (addingItemsGrn?.grnId) {
+              autoExpandGroupKeyRef.current = `GRN_${addingItemsGrn.grnId}`;
+            }
+            setAddingItemsGrn(null);
+            fetchReportData();
+          }}
+        />
 
-                {/* 3. UNIT PRICE */}
-                <div className="space-y-1.5">
-                  <label className="font-bold uppercase tracking-wider text-[11px] text-slate-700 dark:text-slate-300">
-                    Unit Price (₹)
-                  </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    value={editUnitPrice}
-                    onChange={(e) => setEditUnitPrice(Number(e.target.value))}
-                    className="w-full h-10 px-3 bg-slate-50/60 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 text-slate-800 dark:text-slate-100 font-mono font-bold"
-                  />
-                </div>
+        {/* =================================================================== */}
+        {/* EDIT GRN LINE ITEM MODAL (PUT /stock/grn/{id}/items/{itemId}) */}
+        {/* =================================================================== */}
+        <EditGrnLineItemModal
+          item={editingLineItem}
+          xUser={xUser}
+          onClose={() => setEditingLineItem(null)}
+          onSuccess={() => {
+            if (editingLineItem?.grnId) {
+              autoExpandGroupKeyRef.current = `GRN_${editingLineItem.grnId}`;
+            }
+            setEditingLineItem(null);
+            fetchReportData();
+          }}
+        />
 
-                {/* 4. INVOICE QTY */}
-                <div className="space-y-1.5">
-                  <label className="font-bold uppercase tracking-wider text-[11px] text-slate-700 dark:text-slate-300">
-                    Invoice Qty
-                  </label>
-                  <input
-                    type="number"
-                    value={editInvoiceQty}
-                    onChange={(e) => setEditInvoiceQty(Number(e.target.value))}
-                    className="w-full h-10 px-3 bg-slate-50/60 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-500 text-slate-800 dark:text-slate-100 font-mono font-bold"
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setEditingItem(null)}
-                  className="px-4 py-2.5 border border-slate-200 dark:border-slate-700 rounded-xl font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs transition-all"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSaveEdit}
-                  disabled={savingEdit}
-                  className="flex items-center gap-1.5 px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl text-xs transition-all shadow-2xs disabled:opacity-50"
-                >
-                  {savingEdit ? <Loader2 size={15} className="animate-spin" /> : <Save size={15} />}
-                  <span>Save Changes</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
+        {/* =================================================================== */}
+        {/* DELETE GRN LINE ITEM MODAL (DELETE /stock/grn/{id}/items/{itemId}) */}
+        {/* =================================================================== */}
+        <DeleteGrnLineItemModal
+          item={deletingLineItem}
+          xUser={xUser}
+          force={deletingLineItemForce}
+          onClose={() => {
+            setDeletingLineItem(null);
+            setDeletingLineItemForce(false);
+          }}
+          onSuccess={() => {
+            if (deletingLineItem?.grnId) {
+              autoExpandGroupKeyRef.current = `GRN_${deletingLineItem.grnId}`;
+            }
+            setDeletingLineItem(null);
+            setDeletingLineItemForce(false);
+            fetchReportData();
+          }}
+        />
 
       </div>
   );

@@ -1,7 +1,7 @@
 'use client';
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { useRouter } from 'next/navigation';
-import { Plus, Search, Filter, Download, Upload, RefreshCw, Package, AlertCircle, Zap, ChevronDown, LayoutGrid, List } from 'lucide-react';
+import { Plus, Search, X, Filter, Download, Upload, RefreshCw, Package, AlertCircle, Zap, ChevronDown, LayoutGrid, List, Sparkles } from 'lucide-react';
 import ProductTable, { HierarchicalStockBreakdownDto } from './ProductTable';
 import ProductGrid from './ProductGrid';
 import ProductFilters from './ProductFilters';
@@ -12,8 +12,14 @@ import { toast } from 'sonner';
 import QuickProductModal from './QuickProductModal';
 import ProductImportModal from './ProductImportModal';
 import ProductExportModal from './ProductExportModal';
+import BulkDescriptionFormatModal from './BulkDescriptionFormatModal';
 import AdminLayout from '@/app/admin/components/AdminLayout';
 import { getMediaViewUrl } from '@/services/mediaApi';
+import { prepareProductSearch, scorePreparedProductMatch } from '@/lib/productCatalogSearch';
+import {
+  formatProductDescriptionPair,
+  canAccessDescriptionFormatter,
+} from '@/lib/descriptionFormatter';
 
 type ApiProductImage = ProductImage & { priority?: number; fileKey?: string; key?: string };
 
@@ -56,6 +62,7 @@ interface ApiProduct {
   isExternal?: boolean;
   isSplit?: boolean;
   eanCode?: string | null;
+  countryOfOrigin?: string | null;
   variant?: string | null;
   size?: string | null;
   capacity?: string | null;
@@ -79,17 +86,21 @@ const getCategoryLeaf = (categoryPath?: string) => {
 
 const normalizeImages = (images: ApiProduct['images']): ProductImage[] => {
   if (!images) return [];
-  if (typeof images === 'string') {
-    const viewUrl = getMediaViewUrl(images);
-    return viewUrl ? [{ url: viewUrl, alt: 'Product image' }] : [];
-  }
-  return [...images]
-    .sort((a, b) => (a.priority ?? 0) - (b.priority ?? 0))
-    .filter((image) => Boolean(image && (image.url || image.fileKey || image.key)))
-    .map((image) => ({
-      url: getMediaViewUrl(image.url || image.fileKey || image.key || image),
-      alt: image.alt || 'Product image',
-    }))
+  const list = Array.isArray(images) ? images : [images];
+  return [...list]
+    .sort(
+      (a: any, b: any) =>
+        ((typeof a === 'object' && a?.priority) || 0) -
+        ((typeof b === 'object' && b?.priority) || 0)
+    )
+    .map((image: any) => {
+      const url = getMediaViewUrl(image);
+      const alt =
+        image && typeof image === 'object' && typeof image.alt === 'string' && image.alt.trim()
+          ? image.alt
+          : 'Product image';
+      return { url, alt };
+    })
     .filter((img) => Boolean(img.url));
 };
 
@@ -126,6 +137,8 @@ const toProduct = (product: ApiProduct): Product => {
     weight: product.weight !== null && product.weight !== undefined ? `${product.weight}` : undefined,
     dimensions: length || width || height ? `${length}x${width}x${height}` : undefined,
     description: product.shortDescription,
+    longDescription: product.longDescription ?? null,
+    longDescriptionHtml: product.longDescriptionHtml ?? null,
     isCombo: Boolean(product.isCombo),
     images: normalizeImages(product.images),
     createdAt: product.createdAt || '',
@@ -266,7 +279,8 @@ const fetchProductData = async (
   search: string,
   filters: any,
   pageIndex: number = 0,
-  pageSize: number = 10
+  pageSize: number = 10,
+  sortOrder: 'asc' | 'desc' = 'desc'
 ): Promise<FetchProductResult> => {
   const q = search.trim();
   let responseData = '';
@@ -281,10 +295,12 @@ const fetchProductData = async (
 
   if (!q) {
     const params = new URLSearchParams();
-    if (!hasAdvanceFilter) {
-      params.append('page', String(pageIndex));
-      params.append('size', String(pageSize));
+    if (filters.modelNumber) {
+      params.append('modelNumber', filters.modelNumber);
     }
+    params.append('sortOrder', sortOrder || 'desc');
+    params.append('page', String(pageIndex));
+    params.append('size', String(pageSize));
 
     if (filters.categoryCode) {
       params.append('sku', filters.categoryCode);
@@ -367,10 +383,12 @@ const fetchProductData = async (
       responseHeaders = response.headers;
     } else {
       const params = new URLSearchParams();
-      if (!hasAdvanceFilter) {
-        params.append('page', String(pageIndex));
-        params.append('size', String(pageSize));
+      if (filters.modelNumber) {
+        params.append('modelNumber', filters.modelNumber);
       }
+      params.append('sortOrder', sortOrder || 'desc');
+      params.append('page', String(pageIndex));
+      params.append('size', String(pageSize));
 
       const isSku = /^[A-Z0-9]+-[A-Z0-9]+-[A-Z0-9]+-[A-Z0-9]+$/i.test(q);
       if (isSku) {
@@ -439,6 +457,9 @@ const fetchProductData = async (
     }
     if (filters.productType) {
       rawProducts = rawProducts.filter(p => p.productTypeName?.toLowerCase() === filters.productType.toLowerCase());
+    }
+    if (filters.modelNumber) {
+      rawProducts = rawProducts.filter(p => p.modelNumber?.toLowerCase().includes(filters.modelNumber.toLowerCase()));
     }
     if (filters.categoryCode) {
       const cleanCode = filters.categoryCode.toLowerCase().replace(/-/g, ' ');
@@ -513,14 +534,37 @@ export default function ProductManagementClient() {
   const [stockMap, setStockMap] = useState<Record<string | number, number>>({});
   const [stockBreakdownMap, setStockBreakdownMap] = useState<Record<string | number, HierarchicalStockBreakdownDto>>({});
 
-  const parseStockData = (parsedJson: any, targetProductId: number): HierarchicalStockBreakdownDto | null => {
+  const parseStockData = useCallback((parsedJson: any, targetProductId: number): HierarchicalStockBreakdownDto | null => {
     if (parsedJson === undefined || parsedJson === null) return null;
 
-    const rawObj = (parsedJson && typeof parsedJson === 'object' && 'data' in parsedJson && typeof parsedJson.data === 'object' && parsedJson.data !== null)
-      ? parsedJson.data
-      : parsedJson;
+    const rawObj =
+      parsedJson &&
+      typeof parsedJson === 'object' &&
+      'data' in parsedJson &&
+      parsedJson.data !== undefined &&
+      parsedJson.data !== null
+        ? parsedJson.data
+        : parsedJson;
 
-    if (typeof rawObj === 'number') {
+    if (typeof rawObj === 'string') {
+      const trimmed = rawObj.trim();
+      if (!trimmed) return null;
+      try {
+        return parseStockData(JSON.parse(trimmed), targetProductId);
+      } catch {
+        const num = Number(trimmed);
+        if (!Number.isNaN(num)) {
+          return {
+            productId: targetProductId,
+            individualQty: num,
+            totalQty: num,
+          };
+        }
+        return null;
+      }
+    }
+
+    if (typeof rawObj === 'number' && !Number.isNaN(rawObj)) {
       return {
         productId: targetProductId,
         individualQty: rawObj,
@@ -528,40 +572,89 @@ export default function ProductManagementClient() {
       };
     }
 
-    if (typeof parsedJson === 'number') {
+    if (Array.isArray(rawObj)) {
+      const totalQty = rawObj.reduce((sum, item) => sum + (Number(item?.availableQty) || 0), 0);
+      const matching =
+        rawObj.find((it) => Number(it?.productId) === Number(targetProductId)) || rawObj[0];
       return {
-        productId: targetProductId,
-        individualQty: parsedJson,
-        totalQty: parsedJson,
+        productId: Number(matching?.productId || targetProductId),
+        productCode: matching?.productCode,
+        productName: matching?.productName,
+        relationRole: matching?.relationRole || 'INDEPENDENT',
+        individualQty: Number(matching?.availableQty) || totalQty,
+        totalQty,
+        breakdown: rawObj,
       };
     }
 
-    if (rawObj && typeof rawObj === 'object' && ('individualQty' in rawObj || 'totalQty' in rawObj || 'availableQty' in rawObj)) {
-      const individualQty = typeof rawObj.individualQty === 'number' ? rawObj.individualQty : (typeof rawObj.availableQty === 'number' ? rawObj.availableQty : 0);
-      const totalQty = typeof rawObj.totalQty === 'number' ? rawObj.totalQty : individualQty;
-
-      return {
-        productId: Number(rawObj.productId || targetProductId),
-        productCode: rawObj.productCode,
-        productName: rawObj.productName,
-        relationRole: rawObj.relationRole || 'INDEPENDENT',
-        individualQty,
-        totalQty,
-        breakdown: Array.isArray(rawObj.breakdown) ? rawObj.breakdown : [],
+    if (rawObj && typeof rawObj === 'object') {
+      const breakdownList = Array.isArray(rawObj.breakdown) ? rawObj.breakdown : [];
+      const toNum = (v: unknown): number | null => {
+        if (v === undefined || v === null || v === '') return null;
+        const n = Number(v);
+        return Number.isNaN(n) ? null : n;
       };
+
+      const indCandidate =
+        toNum(rawObj.individualQty) ??
+        toNum(rawObj.availableQty) ??
+        toNum(rawObj.availableStock) ??
+        toNum(rawObj.quantity) ??
+        toNum(rawObj.qty);
+
+      const totalCandidate =
+        toNum(rawObj.totalQty) ??
+        toNum(rawObj.totalHierarchicalAvailableQty) ??
+        toNum(rawObj.totalAvailableQty) ??
+        toNum(rawObj.totalStock) ??
+        indCandidate;
+
+      if (indCandidate !== null || totalCandidate !== null || breakdownList.length > 0) {
+        const breakdownTotal = breakdownList.reduce(
+          (sum: number, item: any) => sum + (Number(item?.availableQty) || 0),
+          0
+        );
+        const matchingItem =
+          breakdownList.find((it: any) => Number(it?.productId) === Number(targetProductId)) ||
+          breakdownList[0];
+        const individualQty =
+          indCandidate ?? (matchingItem ? Number(matchingItem.availableQty) || 0 : breakdownTotal);
+        const totalQty =
+          totalCandidate ?? (breakdownList.length > 0 ? breakdownTotal : individualQty);
+
+        return {
+          productId: Number(rawObj.productId || targetProductId),
+          productCode: rawObj.productCode,
+          productName: rawObj.productName,
+          relationRole: rawObj.relationRole || matchingItem?.relationRole || 'INDEPENDENT',
+          individualQty,
+          totalQty,
+          breakdown: breakdownList,
+        };
+      }
     }
 
     return null;
-  };
+  }, []);
+  const [productsVersion, setProductsVersion] = useState(0);
+  const stockResolvedCacheRef = useRef<Record<string, boolean>>({});
   const [totalServerCount, setTotalServerCount] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
   const [searchInput, setSearchInput] = useState('');
+  const [tableSearch, setTableSearch] = useState('');
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [importMode, setImportMode] = useState<'create' | 'edit' | 'status' | 'offline'>('create');
   const [exportModalOpen, setExportModalOpen] = useState(false);
+  const [descFormatModalOpen, setDescFormatModalOpen] = useState(false);
+  const [descFormatFromSelection, setDescFormatFromSelection] = useState(false);
+  const [canFormatDescriptions, setCanFormatDescriptions] = useState(false);
+
+  useEffect(() => {
+    setCanFormatDescriptions(canAccessDescriptionFormatter());
+  }, []);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [sortCol, setSortCol] = useState<keyof Product>('createdAt');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
@@ -582,6 +675,7 @@ export default function ProductManagementClient() {
     categoryCode: '',
     brand: '',
     productType: '',
+    modelNumber: '',
     minMrp: '',
     maxMrp: '',
     minCostPrice: '',
@@ -605,14 +699,18 @@ export default function ProductManagementClient() {
   const [exportingSearched, setExportingSearched] = useState(false);
   const [exportSearchedProgress, setExportSearchedProgress] = useState<number>(0);
 
-  // Debounce search input
+  // Debounce search input (minimum 3 characters required before searching)
   useEffect(() => {
+    const trimmed = searchInput.trim();
+    const nextSearch = trimmed.length >= 3 ? trimmed : '';
     const handler = setTimeout(() => {
-      setSearch(searchInput);
-      setPage(1);
+      if (nextSearch !== search) {
+        setSearch(nextSearch);
+        setPage(1);
+      }
     }, 400);
     return () => clearTimeout(handler);
-  }, [searchInput]);
+  }, [searchInput, search]);
 
   const fetchBrands = useCallback(async () => {
     try {
@@ -665,12 +763,31 @@ export default function ProductManagementClient() {
     }
   }, []);
 
+  const hasAdvanceFilter = useMemo(() => {
+    return Object.values(filters || {}).some(
+      (val) => val !== undefined && val !== null && String(val).trim() !== ''
+    );
+  }, [filters]);
+
+  const activeFilterCount = Object.values(filters).filter(Boolean).length;
+  const hasSearchOrFilter = search.trim() !== '' || activeFilterCount > 0;
+  const apiPageIndex = hasSearchOrFilter ? 0 : page - 1;
+  const apiPageSize = hasSearchOrFilter ? 10000 : perPage;
+
   const fetchProducts = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      const { products: rawProducts, totalCount } = await fetchProductData(search, filters, page - 1, perPage);
+      const { products: rawProducts, totalCount } = await fetchProductData(
+        search,
+        filters,
+        apiPageIndex,
+        apiPageSize,
+        sortDir
+      );
       setProducts(rawProducts.map(toProduct));
+      stockResolvedCacheRef.current = {};
+      setProductsVersion((v) => v + 1);
       setTotalServerCount(totalCount ?? null);
       setSelectedIds([]);
     } catch (err) {
@@ -684,7 +801,7 @@ export default function ProductManagementClient() {
     } finally {
       setLoading(false);
     }
-  }, [search, filters, page, perPage]);
+  }, [search, filters, apiPageIndex, apiPageSize, sortDir]);
 
   interface ExportJobStatus {
     jobId: string;
@@ -823,7 +940,7 @@ export default function ProductManagementClient() {
     try {
       setExportSearchedProgress(30);
 
-      const { products: rawProducts } = await fetchProductData(search, filters, 0, 10000);
+      const { products: rawProducts } = await fetchProductData(search, filters, 0, 10000, sortDir);
 
       setExportSearchedProgress(50);
 
@@ -915,6 +1032,9 @@ export default function ProductManagementClient() {
         const comboItemsStr = (p.comboItems !== null && p.comboItems !== undefined && Array.isArray(p.comboItems)) ? "yes" : "no";
 
         const categoryJsonPathStr = typeof p.categoryJsonPath === 'object' ? JSON.stringify(p.categoryJsonPath) : p.categoryJsonPath;
+        const formattedDesc = formatProductDescriptionPair(p.longDescription, p.longDescriptionHtml);
+        const exportPlainDesc = (formattedDesc.longDescription || p.longDescription || '').replace(/\r?\n/g, '\r\n');
+        const exportHtmlDesc = formattedDesc.longDescriptionHtml || p.longDescriptionHtml || '';
 
         return [
           p.baseProductName || '',
@@ -945,8 +1065,8 @@ export default function ProductManagementClient() {
           p.costPrice !== null && p.costPrice !== undefined ? Number(p.costPrice) : '',
           isComboStr,
           p.shortDescription || '',
-          p.longDescription || '',
-          p.longDescriptionHtml || '',
+          exportPlainDesc,
+          exportHtmlDesc,
           p.productStatusCode || 'TEMP_BLOCKED',
           p.offlineStatusCode || 'OFFLINE',
           firstThreeImages[0]?.url || '',
@@ -976,6 +1096,11 @@ export default function ProductManagementClient() {
 
       const worksheetData = [headers, ...rows];
       const worksheet = XLSX.utils.aoa_to_sheet(worksheetData);
+      worksheet['!cols'] = headers.map((h) => {
+        if (h === 'longDescription' || h === 'longDescriptionHtml') return { wch: 60 };
+        if (h === 'baseProductName' || h === 'shortDescription') return { wch: 40 };
+        return { wch: 18 };
+      });
       const workbook = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(workbook, worksheet, "Products");
 
@@ -1171,10 +1296,65 @@ export default function ProductManagementClient() {
     fetchCategories();
   }, [fetchProducts, fetchStatuses, fetchOfflineStatuses, fetchBrands, fetchProductTypes, fetchCategories]);
 
+  const activeStockForSortOrSearch =
+    sortCol === 'stockQty' || tableSearch.trim() !== '' ? stockMap : null;
+
   const filtered = useMemo(() => {
-    let data = [...products];
+    const preparedSearch = prepareProductSearch(tableSearch);
+    const searchScores = new Map<string, number>();
+
+    const data = preparedSearch
+      ? products.filter((p) => {
+          const avlStockVal = activeStockForSortOrSearch?.[p.id];
+          const searchableFields = [
+            p.sku,
+            p.name,
+            p.hsnCode,
+            p.brand,
+            p.productTypeName,
+            p.modelName,
+            p.modelNumber,
+            p.productStatusCode,
+            p.offlineStatusCode,
+            p.isCombo ? 'combo' : 'single',
+            p.mrp !== undefined && p.mrp !== null ? String(p.mrp) : '',
+            p.unitPrice !== undefined && p.unitPrice !== null ? String(p.unitPrice) : '',
+            avlStockVal !== undefined ? String(avlStockVal) : '',
+          ];
+          const haystack = searchableFields.filter(Boolean).join(' ');
+          const score = scorePreparedProductMatch(preparedSearch, {
+            name: String(p.name || ''),
+            sku: String(p.sku || ''),
+            haystack,
+          });
+          if (score === null) return false;
+          searchScores.set(p.id, score);
+          return true;
+        })
+      : [...products];
+
+    // If default sorting by createdAt, rank active search hits by relevance (as in /admin/stock/receive)
+    // or preserve the server-returned order when not searching.
+    if (sortCol === 'createdAt') {
+      if (preparedSearch) {
+        data.sort((a, b) => {
+          const diff = (searchScores.get(b.id) ?? 0) - (searchScores.get(a.id) ?? 0);
+          if (diff !== 0) return diff;
+          return String(a.name || '').localeCompare(String(b.name || ''), undefined, {
+            sensitivity: 'base',
+            numeric: true,
+          });
+        });
+      }
+      return data;
+    }
 
     data.sort((a, b) => {
+      if (sortCol === 'stockQty') {
+        const aStock = activeStockForSortOrSearch?.[a.id] ?? a.stockQty ?? 0;
+        const bStock = activeStockForSortOrSearch?.[b.id] ?? b.stockQty ?? 0;
+        return sortDir === 'asc' ? aStock - bStock : bStock - aStock;
+      }
       const av = a[sortCol] as string | number | boolean;
       const bv = b[sortCol] as string | number | boolean;
       const aStr = String(av);
@@ -1184,134 +1364,142 @@ export default function ProductManagementClient() {
       return 0;
     });
     return data;
-  }, [products, sortCol, sortDir]);
+  }, [products, tableSearch, sortCol, sortDir, activeStockForSortOrSearch]);
 
   const paginated = useMemo(() => {
+    if (hasSearchOrFilter) {
+      return filtered;
+    }
     if (filtered.length > perPage) {
       const start = (page - 1) * perPage;
       return filtered.slice(start, start + perPage);
     }
     return filtered;
-  }, [filtered, page, perPage]);
+  }, [filtered, page, perPage, hasSearchOrFilter]);
 
+  // Stable sorted ID key so stock updates (and stock sorting on the current page) never re-trigger stock fetches
+  const visibleProductIdsKey = useMemo(() => {
+    return Array.from(
+      new Set(
+        paginated
+          .map((p) => p.id)
+          .filter((id) => Boolean(id) && !Number.isNaN(Number(id)))
+      )
+    )
+      .sort((a, b) => String(a).localeCompare(String(b)))
+      .join(',');
+  }, [paginated]);
+
+  // Non-blocking background stock loader: visible page only, cached, 120ms debounced, max 3 concurrent, batched flushes, zero SSE
   useEffect(() => {
-    if (!paginated || paginated.length === 0) return;
+    if (!visibleProductIdsKey) return;
+
+    const idsToFetch = visibleProductIdsKey
+      .split(',')
+      .filter((idStr) => Boolean(idStr) && !stockResolvedCacheRef.current[idStr]);
+    if (idsToFetch.length === 0) return;
 
     let isSubscribed = true;
     const controller = new AbortController();
-    const retryTimers: Record<number, NodeJS.Timeout> = {};
+    let flushTimer: number | null = null;
+    const pendingBreakdown: Record<string, HierarchicalStockBreakdownDto> = {};
+    const pendingCounts: Record<string, number> = {};
 
-    const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL || 'https://v2.lakeetech.com';
-    const cleanBase = baseUrl.endsWith('/') ? baseUrl.slice(0, -1) : baseUrl;
-    const authToken = (typeof window !== 'undefined' ? localStorage.getItem('accessToken') : null) || 'erp-init-2025';
+    const flushPending = () => {
+      if (flushTimer !== null) {
+        window.clearTimeout(flushTimer);
+        flushTimer = null;
+      }
+      if (!isSubscribed || controller.signal.aborted) return;
 
-    paginated.forEach((p) => {
-      if (!p.id) return;
-      const productId = Number(p.id);
-      const targetUrl = `${cleanBase}/stock/availability/${productId}/stream`;
+      const breakdownKeys = Object.keys(pendingBreakdown);
+      if (breakdownKeys.length > 0) {
+        const snapshot = { ...pendingBreakdown };
+        breakdownKeys.forEach((k) => delete pendingBreakdown[k]);
+        setStockBreakdownMap((prev) => ({ ...prev, ...snapshot }));
+      }
 
-      async function listenStream() {
-        console.log(`[Live Stock SSE Request] Product ID ${productId} -> Connecting to: ${targetUrl}`, {
-          productId,
-          url: targetUrl,
-          headers: { Authorization: `Bearer ${authToken.substring(0, 10)}...`, Accept: 'text/event-stream' }
-        });
+      const countKeys = Object.keys(pendingCounts);
+      if (countKeys.length > 0) {
+        const snapshot = { ...pendingCounts };
+        countKeys.forEach((k) => delete pendingCounts[k]);
+        setStockMap((prev) => ({ ...prev, ...snapshot }));
+      }
+    };
 
+    const scheduleFlush = () => {
+      if (flushTimer !== null) return;
+      flushTimer = window.setTimeout(flushPending, 150);
+    };
+
+    async function fetchStockForProduct(idStr: string) {
+      const productId = Number(idStr);
+      if (!productId || Number.isNaN(productId)) return;
+
+      const endpoints = [
+        `/stock/availability/${productId}`,
+        `/stock/summary/${productId}/breakdown`,
+        `/stock/summary/${productId}`,
+      ];
+
+      for (const endpoint of endpoints) {
+        if (!isSubscribed || controller.signal.aborted) return;
         try {
-          // Initial REST endpoint GET fallback
-          try {
-            console.log(`[Live Stock REST Request] GET /stock/availability/${productId}`);
-            const res = await axiosInstance.get(`/stock/availability/${productId}`);
-            console.log(`[Live Stock REST Response] Product ID ${productId} Data:`, res.data);
-            const initialDto = parseStockData(res.data, productId);
-            if (initialDto && isSubscribed) {
-              setStockBreakdownMap((prev) => ({ ...prev, [p.id]: initialDto }));
-              setStockMap((prev) => ({ ...prev, [p.id]: initialDto.totalQty }));
-            }
-          } catch (restErr) {
-            console.warn(`[Live Stock REST Response Error] Product ID ${productId}:`, restErr);
-          }
-
-          const response = await fetch(targetUrl, {
-            headers: {
-              'Authorization': `Bearer ${authToken}`,
-              'Accept': 'text/event-stream',
-            },
+          const res = await axiosInstance.get(endpoint, {
+            headers: { Accept: 'application/json, */*' },
             signal: controller.signal,
           });
-
-          console.log(`[Live Stock SSE Connection Response] Product ID ${productId} -> Status: ${response.status} ${response.statusText}`);
-
-          if (!response.ok) {
-            if (isSubscribed) {
-              console.warn(`[Live Stock SSE Stream Error Response] Product ID ${productId} HTTP ${response.status} -> Retrying in 8s...`);
-              retryTimers[productId] = setTimeout(() => {
-                if (isSubscribed) listenStream();
-              }, 8000);
-            }
+          if (!isSubscribed || controller.signal.aborted) return;
+          const dto = parseStockData(res.data, productId);
+          if (dto) {
+            stockResolvedCacheRef.current[idStr] = true;
+            pendingBreakdown[idStr] = dto;
+            pendingCounts[idStr] = dto.totalQty;
+            scheduleFlush();
             return;
           }
-
-          if (!response.body) return;
-
-          const reader = response.body.getReader();
-          const decoder = new TextDecoder('utf-8');
-          let buffer = '';
-
-          while (isSubscribed) {
-            const { done, value } = await reader.read();
-            if (done) break;
-
-            buffer += decoder.decode(value, { stream: true });
-            const lines = buffer.split('\n');
-            buffer = lines.pop() || '';
-
-            for (const line of lines) {
-              const trimmed = line.trim();
-              if (trimmed.startsWith('data:')) {
-                const jsonStr = trimmed.substring(5).trim();
-                try {
-                  const data = JSON.parse(jsonStr);
-                  console.log(`[Live Stock SSE Stream Response Data] Product ID ${productId}:`, data);
-                  const dto = parseStockData(data, productId);
-                  if (dto && isSubscribed) {
-                    setStockBreakdownMap((prev) => ({ ...prev, [p.id]: dto }));
-                    setStockMap((prev) => ({ ...prev, [p.id]: dto.totalQty }));
-                  }
-                } catch (e) {
-                  console.log(`[Live Stock SSE Stream Raw Response String] Product ID ${productId}:`, jsonStr);
-                }
-              }
-            }
-          }
-        } catch (err: any) {
-          if (!controller.signal.aborted && isSubscribed) {
-            console.error(`[Live Stock SSE Stream Exception] Product ID ${productId}:`, err);
-            retryTimers[productId] = setTimeout(() => {
-              if (isSubscribed) listenStream();
-            }, 5000);
-          }
+        } catch {
+          if (controller.signal.aborted || !isSubscribed) return;
+          // Try next fallback endpoint
         }
       }
 
-      listenStream();
-    });
+      if (isSubscribed && !controller.signal.aborted) {
+        stockResolvedCacheRef.current[idStr] = true;
+        pendingCounts[idStr] = 0;
+        scheduleFlush();
+      }
+    }
+
+    const timer = window.setTimeout(() => {
+      if (!isSubscribed || controller.signal.aborted) return;
+
+      const MAX_CONCURRENT = 3;
+      let nextIndex = 0;
+
+      async function runWorker() {
+        while (isSubscribed && !controller.signal.aborted) {
+          const currentIndex = nextIndex++;
+          if (currentIndex >= idsToFetch.length) return;
+          await fetchStockForProduct(idsToFetch[currentIndex]);
+        }
+      }
+
+      const workerCount = Math.min(MAX_CONCURRENT, idsToFetch.length);
+      const workers = Array.from({ length: workerCount }, () => runWorker());
+      void Promise.all(workers).then(() => flushPending());
+    }, 120);
 
     return () => {
       isSubscribed = false;
-      Object.values(retryTimers).forEach((t) => clearTimeout(t));
+      window.clearTimeout(timer);
+      if (flushTimer !== null) window.clearTimeout(flushTimer);
       controller.abort();
     };
-  }, [paginated]);
-
-  const hasAdvanceFilter = useMemo(() => {
-    return Object.values(filters || {}).some(
-      (val) => val !== undefined && val !== null && String(val).trim() !== ''
-    );
-  }, [filters]);
+  }, [visibleProductIdsKey, productsVersion, parseStockData]);
 
   const total = useMemo(() => {
-    if (hasAdvanceFilter) {
+    if (hasSearchOrFilter || tableSearch.trim() !== '') {
       return filtered.length;
     }
     if (totalServerCount !== null && totalServerCount !== undefined) {
@@ -1324,11 +1512,12 @@ export default function ProductManagementClient() {
       return (page * perPage) + 1;
     }
     return Math.max(0, (page - 1) * perPage + filtered.length);
-  }, [hasAdvanceFilter, totalServerCount, filtered.length, page, perPage]);
+  }, [hasSearchOrFilter, tableSearch, totalServerCount, filtered.length, page, perPage]);
 
   const totalPages = useMemo(() => {
+    if (hasSearchOrFilter) return 1;
     return Math.max(1, Math.ceil(total / perPage));
-  }, [total, perPage]);
+  }, [hasSearchOrFilter, total, perPage]);
 
   const handleSort = (col: keyof Product) => {
     if (sortCol === col) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
@@ -1337,11 +1526,11 @@ export default function ProductManagementClient() {
   };
 
   const handleEdit = (p: Product) => {
-    router.push(`/admin/products/edit?id=${p.id}`);
+    window.open(`/admin/products/edit?id=${p.id}`, '_blank');
   };
 
   const handleView = (p: Product) => {
-    router.push(`/admin/products/view?sku=${p.sku}`);
+    window.open(`/admin/products/view?sku=${encodeURIComponent(p.sku)}`, '_blank');
   };
 
   const handleAdd = () => {
@@ -1349,8 +1538,6 @@ export default function ProductManagementClient() {
   };
 
   const activeCount = products.filter((p) => p.status === 'active').length;
-  const activeFilterCount = Object.values(filters).filter(Boolean).length;
-  const hasSearchOrFilter = search.trim() !== '' || activeFilterCount > 0;
 
   return (
     <AdminLayout
@@ -1368,11 +1555,28 @@ export default function ProductManagementClient() {
             <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
-              placeholder="Search by SKU (comma-separated for bulk), Product Name"
+              placeholder="Search by SKU (comma-separated for bulk), Product Name (min 3 chars)"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
-              className="w-full h-9 pl-8 pr-3 text-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/60 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-800 dark:text-slate-200 placeholder:text-slate-400"
+              className="w-full h-9 pl-8 pr-28 text-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/60 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 text-slate-800 dark:text-slate-200 placeholder:text-slate-400"
             />
+            <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1.5">
+              {searchInput.trim().length > 0 && searchInput.trim().length < 3 && (
+                <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/60 px-1.5 py-0.5 rounded">
+                  Min 3 chars
+                </span>
+              )}
+              {searchInput && (
+                <button
+                  type="button"
+                  onClick={() => setSearchInput('')}
+                  title="Clear search"
+                  className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 p-0.5"
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Action Buttons Group */}
@@ -1422,6 +1626,22 @@ export default function ProductManagementClient() {
               <Download size={13} />
               <span>Download</span>
             </button>
+
+            {/* Bulk Format Descriptions Button (Restricted to authorized user IDs) */}
+            {canFormatDescriptions && (
+              <button
+                type="button"
+                onClick={() => {
+                  setDescFormatFromSelection(false);
+                  setDescFormatModalOpen(true);
+                }}
+                title="Scan & convert unformatted product descriptions into structured HTML"
+                className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 active:scale-95 transition-all duration-150"
+              >
+                <Sparkles size={13} />
+                <span>Format Descriptions</span>
+              </button>
+            )}
 
             {/* Import Button */}
             <button
@@ -1491,6 +1711,7 @@ export default function ProductManagementClient() {
               categoryCode: '',
               brand: '',
               productType: '',
+              modelNumber: '',
               minMrp: '',
               maxMrp: '',
               minCostPrice: '',
@@ -1501,6 +1722,7 @@ export default function ProductManagementClient() {
               isExternal: '',
             });
             setSearchInput('');
+            setTableSearch('');
             setPage(1);
           }}
           flatCategories={flatCategories}
@@ -1579,6 +1801,22 @@ export default function ProductManagementClient() {
             >
               Delete Selected
             </button> */}
+            {canFormatDescriptions && (
+              <button
+                type="button"
+                onClick={() => {
+                  setDescFormatFromSelection(true);
+                  setDescFormatModalOpen(true);
+                }}
+                disabled={updatingStatus !== null}
+                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg transition-colors disabled:opacity-50 cursor-pointer"
+                title="Format long descriptions for selected products"
+              >
+                <Sparkles size={13} />
+                <span>Format Description ({selectedIds.length})</span>
+              </button>
+            )}
+
             <button
               onClick={() => setSelectedIds([])}
               disabled={updatingStatus !== null}
@@ -1595,6 +1833,51 @@ export default function ProductManagementClient() {
         <div className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900/40 dark:bg-red-900/20 dark:text-red-300">
           <AlertCircle size={16} />
           {error}
+        </div>
+      )}
+
+      {/* Client-side Data Table Search Box (no API call) */}
+      {!loading && (products.length > 0 || tableSearch.trim() !== '') && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/60 rounded-xl px-3 py-2">
+          <div className="relative flex-1 max-w-md">
+            <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+            <input
+              type="text"
+              value={tableSearch}
+              onChange={(e) => {
+                setTableSearch(e.target.value);
+                setPage(1);
+              }}
+              placeholder="Search in table (SKU, Name, Brand, Type, Model, HSN, Status, Stock)..."
+              className="w-full h-8 pl-8 pr-7 text-xs bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-1 focus:ring-blue-500 text-slate-800 dark:text-slate-200 placeholder:text-slate-400"
+            />
+            {tableSearch && (
+              <button
+                type="button"
+                onClick={() => {
+                  setTableSearch('');
+                  setPage(1);
+                }}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                title="Clear table search"
+              >
+                <X size={13} />
+              </button>
+            )}
+          </div>
+          <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+            {tableSearch.trim() ? (
+              <span>
+                Filtered <strong className="text-slate-800 dark:text-slate-200">{filtered.length}</strong> of {products.length} loaded rows
+              </span>
+            ) : hasSearchOrFilter ? (
+              <span className="px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 font-semibold border border-blue-200 dark:border-blue-800">
+                Showing all {filtered.length} search results
+              </span>
+            ) : (
+              <span>Table Search (client-side)</span>
+            )}
+          </div>
         </div>
       )}
 
@@ -1641,6 +1924,7 @@ export default function ProductManagementClient() {
               onPerPageChange={(n) => { setPerPage(n); setPage(1); }}
               stockMap={stockMap}
               stockBreakdownMap={stockBreakdownMap}
+              showAllActive={hasSearchOrFilter}
             />
           ) : (
             <ProductGrid
@@ -1657,6 +1941,7 @@ export default function ProductManagementClient() {
               onPerPageChange={(n) => { setPerPage(n); setPage(1); }}
               stockMap={stockMap}
               stockBreakdownMap={stockBreakdownMap}
+              showAllActive={hasSearchOrFilter}
             />
           )}
 
@@ -1699,6 +1984,29 @@ export default function ProductManagementClient() {
         exportProgress={exportProgress}
         exportDownloadUrl={exportDownloadUrl}
       />
+
+      <QuickProductModal
+        open={quickCreateOpen}
+        onClose={() => setQuickCreateOpen(false)}
+        onSuccess={fetchProducts}
+      />
+
+      {canFormatDescriptions && (
+        <BulkDescriptionFormatModal
+          open={descFormatModalOpen}
+          onClose={() => {
+            setDescFormatModalOpen(false);
+            setDescFormatFromSelection(false);
+          }}
+          initialProducts={
+            descFormatFromSelection
+              ? products.filter((p) => selectedIds.includes(p.id))
+              : products
+          }
+          preselectedOnly={descFormatFromSelection}
+          onUpdated={fetchProducts}
+        />
+      )}
     </div>
   </AdminLayout>
 );

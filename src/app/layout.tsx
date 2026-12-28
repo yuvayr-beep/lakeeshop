@@ -5,6 +5,9 @@ import '../styles/tailwind.css';
 import { Toaster } from 'sonner';
 import ReduxProvider from '@/components/providers/ReduxProvider';
 import IdleLockProvider from '@/components/providers/IdleLockProvider';
+import SnowfallOverlay from '@/components/background/SnowfallOverlay';
+// import ChristmasTreeOverlay from '@/components/background/ChristmasTreeOverlay';
+// import SantaCartOverlay from '@/components/background/SantaCartOverlay';
 
 const plusJakartaSans = Plus_Jakarta_Sans({
   subsets: ['latin'],
@@ -52,12 +55,18 @@ export default function RootLayout({
       </head>
       <body className={plusJakartaSans.className}>
         <ReduxProvider>
-          <IdleLockProvider timeoutMinutes={10}>
+          <IdleLockProvider timeoutMinutes={30}>
             {children}
           </IdleLockProvider>
+          <SnowfallOverlay />
+          {/* <SantaCartOverlay /> */}
+          {/* <ChristmasTreeOverlay /> */}
         </ReduxProvider>
         <Toaster
           position="top-right"
+          closeButton
+          offset={{ top: 120, right: 24 }}
+          mobileOffset={{ top: 116, right: 16 }}
           toastOptions={{
             style: {
               fontFamily: 'var(--font-sans)',

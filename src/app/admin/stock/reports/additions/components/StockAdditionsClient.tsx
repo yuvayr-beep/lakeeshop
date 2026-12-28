@@ -7,20 +7,34 @@ import {
   Boxes, Package, ArrowDownLeft, Tag, CheckCircle2, ArrowUpDown, Calendar, Layers, DollarSign, FileSpreadsheet, MapPin
 } from 'lucide-react';
 import axiosInstance from '@/lib/axios';
+import { downloadStockReportExcel } from '@/lib/stockReportExport';
 import { toast } from 'sonner';
+import {
+  ensureProductCatalogLoaded,
+  searchCatalogProductsFlexible,
+} from '@/lib/productCatalogSearch';
 
 // Stock Addition Item Interface
 interface StockAdditionItem {
   id: number;
+  grnId?: number | null;
+  supplierName?: string | null;
   productId: number;
   productCode: string;
   productName: string;
   brand?: string | null;
+  hsnCode?: string | null;
   inventoryUnitId?: number | null;
   referenceId?: string | null;
   additionType: string;
   qty: number;
   purchaseCost?: number | null;
+  grossAmount?: number | null;
+  taxPercentage?: number | null;
+  taxAmount?: number | null;
+  netAmount?: number | null;
+  invoiceAmount?: number | null;
+  processedBy?: string | null;
   remarks?: string | null;
   transactionDate: string;
 }
@@ -294,36 +308,43 @@ export default function StockAdditionsClient() {
     fetchActiveLocations();
   }, []);
 
-  // Product Search API (/prod/products)
+  // Product Search API (min 3 chars, case-insensitive, multi-keyword)
   useEffect(() => {
-    if (!productSearchQuery.trim() || productSearchQuery.trim().length < 2) {
+    ensureProductCatalogLoaded().catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    const queryStr = productSearchQuery.trim();
+    if (!queryStr || queryStr.length < 3) {
       setProductOptions([]);
+      setLoadingProducts(false);
       return;
     }
 
-    const delayDebounce = setTimeout(() => {
+    let cancelled = false;
+    const delayDebounce = setTimeout(async () => {
       setLoadingProducts(true);
-      const queryStr = productSearchQuery.trim();
-      const isSku = /^[A-Z0-9]+-[A-Z0-9]+-[A-Z0-9]+-[A-Z0-9]+$/i.test(queryStr);
-      const url = isSku 
-        ? `/prod/products?sku=${encodeURIComponent(queryStr)}` 
-        : `/prod/products?name=${encodeURIComponent(queryStr)}`;
-
-      axiosInstance
-        .get(url, { headers: { Accept: 'application/x-ndjson, application/json, */*' } })
-        .then(({ data }) => {
-          const parsed = parseNdjson(data) as ProductOption[];
+      try {
+        const parsed = (await searchCatalogProductsFlexible(queryStr, {
+          minLength: 3,
+          limit: 150,
+        })) as ProductOption[];
+        if (!cancelled) {
           setProductOptions(parsed);
           setShowProductDropdown(true);
-        })
-        .catch((err) => {
-          console.error('Failed to load products for filter:', err);
-          setProductOptions([]);
-        })
-        .finally(() => setLoadingProducts(false));
-    }, 350);
+        }
+      } catch (err) {
+        console.error('Failed to load products for filter:', err);
+        if (!cancelled) setProductOptions([]);
+      } finally {
+        if (!cancelled) setLoadingProducts(false);
+      }
+    }, 250);
 
-    return () => clearTimeout(delayDebounce);
+    return () => {
+      cancelled = true;
+      clearTimeout(delayDebounce);
+    };
   }, [productSearchQuery]);
 
   // Brand List API (/prod/brands)
@@ -357,11 +378,9 @@ export default function StockAdditionsClient() {
     });
   }, [brandOptions, brandSearchQuery]);
 
-  // Handle Excel Export (Large job workflow)
+  // Handle Excel Export (supports both direct binary download and async export job polling)
   const handleExportExcel = async () => {
     setExporting(true);
-    toast.info('Initializing Stock Additions Excel export job...');
-
     try {
       const params: Record<string, any> = {
         startDate,
@@ -372,54 +391,13 @@ export default function StockAdditionsClient() {
       if (additionTypeFilter) params.additionType = additionTypeFilter;
       if (selectedLocationId) params.locationId = selectedLocationId;
 
-      const initRes = await axiosInstance.get('/stock/reports/additions/excel', { params });
-      const jobData = initRes.data?.data || initRes.data;
-      const jobId = jobData?.jobId;
-
-      if (!jobId) {
-        toast.error('Failed to receive Export Job ID.');
-        setExporting(false);
-        return;
-      }
-
-      // Poll for job completion
-      const pollInterval = setInterval(async () => {
-        try {
-          const statusRes = await axiosInstance.get(`/stock/reports/export-jobs/${jobId}`);
-          const currentJob = statusRes.data?.data || statusRes.data;
-          const status = currentJob?.status;
-
-          if (status === 'SUCCESS' || status === 'COMPLETED') {
-            clearInterval(pollInterval);
-            toast.success('Stock Additions Excel generated! Downloading...');
-
-            const downloadPath = currentJob?.downloadUrl || `/stock/reports/download/${jobId}`;
-            const fileRes = await axiosInstance.get(downloadPath, { responseType: 'blob' });
-
-            const blob = new Blob([fileRes.data], {
-              type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-            });
-            const url = window.URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = currentJob?.fileName || `STOCK_ADDITION_REPORT_${startDate}_${endDate}.xlsx`;
-            document.body.appendChild(a);
-            a.click();
-            a.remove();
-            window.URL.revokeObjectURL(url);
-            setExporting(false);
-          } else if (status === 'FAILED' || status === 'ERROR') {
-            clearInterval(pollInterval);
-            toast.error(`Excel Export failed: ${currentJob?.errorMessage || 'Unknown error'}`);
-            setExporting(false);
-          }
-        } catch (pollErr) {
-          console.error('Error polling export job status:', pollErr);
-        }
-      }, 2000);
-    } catch (err: any) {
-      console.error('Error initiating Excel export:', err);
-      toast.error(err?.response?.data?.message || 'Failed to start Excel export job');
+      await downloadStockReportExcel({
+        endpoint: '/stock/reports/additions/excel',
+        params,
+        defaultFilename: `STOCK_ADDITION_REPORT_${startDate}_${endDate}.xlsx`,
+        reportName: 'Stock Additions',
+      });
+    } finally {
       setExporting(false);
     }
   };
@@ -436,12 +414,16 @@ export default function StockAdditionsClient() {
 
   // Process & Sort Data
   const processedData = useMemo(() => {
-    let result = [...additionData];
+    const result = [...additionData];
 
     if (sortField) {
       result.sort((a, b) => {
         let valA: any = a[sortField];
         let valB: any = b[sortField];
+
+        if (valA === valB) return 0;
+        if (valA === null || valA === undefined) return 1;
+        if (valB === null || valB === undefined) return -1;
 
         if (typeof valA === 'string') valA = valA.toLowerCase();
         if (typeof valB === 'string') valB = valB.toLowerCase();
@@ -467,7 +449,7 @@ export default function StockAdditionsClient() {
       const qty = row.qty || 0;
       const cost = row.purchaseCost || 0;
       totalQty += qty;
-      totalVal += qty * cost;
+      totalVal += row.netAmount ?? qty * cost;
 
       if (row.additionType === 'PURCHASE') purchaseCount++;
       if (row.additionType === 'OPEN_STOCK') openStockCount++;
@@ -857,17 +839,17 @@ export default function StockAdditionsClient() {
           ) : (
             <div className="flex-1 overflow-x-auto overflow-y-auto scrollbar-thin">
               <table className="w-full text-left border-collapse text-xs min-w-full whitespace-nowrap">
-                <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-955 border-b border-slate-100 dark:border-slate-800 shadow-2xs">
-                  <tr className="bg-slate-50 dark:bg-slate-955 text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-950 border-b border-slate-100 dark:border-slate-800 shadow-2xs">
+                  <tr className="bg-slate-50 dark:bg-slate-950 text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 whitespace-nowrap">
                     <th className="py-2.5 px-3 whitespace-nowrap cursor-pointer hover:text-slate-800 dark:hover:text-white" onClick={() => handleSort('id')}>
                       <div className="flex items-center gap-1">
                         <span>Log ID</span>
                         <ArrowUpDown size={12} />
                       </div>
                     </th>
-                    <th className="py-2.5 px-3 whitespace-nowrap cursor-pointer hover:text-slate-800 dark:hover:text-white" onClick={() => handleSort('transactionDate')}>
+                    <th className="py-2.5 px-3 whitespace-nowrap cursor-pointer hover:text-slate-800 dark:hover:text-white" onClick={() => handleSort('supplierName')}>
                       <div className="flex items-center gap-1">
-                        <span>Date & Time</span>
+                        <span>Supplier</span>
                         <ArrowUpDown size={12} />
                       </div>
                     </th>
@@ -879,7 +861,7 @@ export default function StockAdditionsClient() {
                     </th>
                     <th className="py-2.5 px-3 whitespace-nowrap cursor-pointer hover:text-slate-800 dark:hover:text-white" onClick={() => handleSort('productName')}>
                       <div className="flex items-center gap-1">
-                        <span>Product Name</span>
+                        <span>Product</span>
                         <ArrowUpDown size={12} />
                       </div>
                     </th>
@@ -889,15 +871,15 @@ export default function StockAdditionsClient() {
                         <ArrowUpDown size={12} />
                       </div>
                     </th>
-                    <th className="py-2.5 px-3 whitespace-nowrap cursor-pointer hover:text-slate-800 dark:hover:text-white" onClick={() => handleSort('additionType')}>
+                    <th className="py-2.5 px-3 whitespace-nowrap cursor-pointer hover:text-slate-800 dark:hover:text-white" onClick={() => handleSort('hsnCode')}>
                       <div className="flex items-center gap-1">
-                        <span>Addition Type</span>
+                        <span>HSN Code</span>
                         <ArrowUpDown size={12} />
                       </div>
                     </th>
                     <th className="py-2.5 px-3 whitespace-nowrap cursor-pointer hover:text-slate-800 dark:hover:text-white" onClick={() => handleSort('referenceId')}>
                       <div className="flex items-center gap-1">
-                        <span>Ref / Unit ID</span>
+                        <span>Ref / GRN / Unit ID</span>
                         <ArrowUpDown size={12} />
                       </div>
                     </th>
@@ -909,13 +891,50 @@ export default function StockAdditionsClient() {
                     </th>
                     <th className="py-2.5 px-3 whitespace-nowrap text-right cursor-pointer hover:text-slate-800 dark:hover:text-white" onClick={() => handleSort('purchaseCost')}>
                       <div className="flex items-center justify-end gap-1">
-                        <span>Unit Cost</span>
+                        <span>Unit Price</span>
                         <ArrowUpDown size={12} />
                       </div>
                     </th>
-                    <th className="py-2.5 px-3 whitespace-nowrap text-right cursor-pointer hover:text-slate-800 dark:hover:text-white">
+                    <th className="py-2.5 px-3 whitespace-nowrap text-right cursor-pointer hover:text-slate-800 dark:hover:text-white" onClick={() => handleSort('grossAmount')}>
                       <div className="flex items-center justify-end gap-1">
-                        <span>Total Value</span>
+                        <span>Gross Amount</span>
+                        <ArrowUpDown size={12} />
+                      </div>
+                    </th>
+                    <th className="py-2.5 px-3 whitespace-nowrap text-right cursor-pointer hover:text-slate-800 dark:hover:text-white" onClick={() => handleSort('taxPercentage')}>
+                      <div className="flex items-center justify-end gap-1">
+                        <span>Tax</span>
+                        <ArrowUpDown size={12} />
+                      </div>
+                    </th>
+                    <th className="py-2.5 px-3 whitespace-nowrap text-right cursor-pointer hover:text-slate-800 dark:hover:text-white" onClick={() => handleSort('taxAmount')}>
+                      <div className="flex items-center justify-end gap-1">
+                        <span>Tax Amount</span>
+                        <ArrowUpDown size={12} />
+                      </div>
+                    </th>
+                    <th className="py-2.5 px-3 whitespace-nowrap text-right cursor-pointer hover:text-slate-800 dark:hover:text-white" onClick={() => handleSort('netAmount')}>
+                      <div className="flex items-center justify-end gap-1">
+                        <span>Net Amount</span>
+                        <ArrowUpDown size={12} />
+                      </div>
+                    </th>
+                    <th className="py-2.5 px-3 whitespace-nowrap text-right cursor-pointer hover:text-slate-800 dark:hover:text-white" onClick={() => handleSort('invoiceAmount')}>
+                      <div className="flex items-center justify-end gap-1">
+                        <span>Inv Amount</span>
+                        <ArrowUpDown size={12} />
+                      </div>
+                    </th>
+                    <th className="py-2.5 px-3 whitespace-nowrap cursor-pointer hover:text-slate-800 dark:hover:text-white" onClick={() => handleSort('processedBy')}>
+                      <div className="flex items-center gap-1">
+                        <span>Processed By</span>
+                        <ArrowUpDown size={12} />
+                      </div>
+                    </th>
+                    <th className="py-2.5 px-3 whitespace-nowrap cursor-pointer hover:text-slate-800 dark:hover:text-white" onClick={() => handleSort('transactionDate')}>
+                      <div className="flex items-center gap-1">
+                        <span>Processed Date</span>
+                        <ArrowUpDown size={12} />
                       </div>
                     </th>
                     <th className="py-2.5 px-3 whitespace-nowrap cursor-pointer hover:text-slate-800 dark:hover:text-white" onClick={() => handleSort('remarks')}>
@@ -938,8 +957,8 @@ export default function StockAdditionsClient() {
                           #{row.id}
                         </td>
 
-                        <td className="py-2 px-3 font-mono text-[11px] whitespace-nowrap">
-                          {formatDateTime(row.transactionDate)}
+                        <td className="py-2 px-3 font-semibold text-slate-800 dark:text-slate-200 whitespace-nowrap" title={row.supplierName || ''}>
+                          {row.supplierName || <span className="text-slate-400 italic">—</span>}
                         </td>
 
                         <td className="py-2 px-3 font-mono text-[11px] whitespace-nowrap">
@@ -966,30 +985,29 @@ export default function StockAdditionsClient() {
                           )}
                         </td>
 
-                        <td className="py-2 px-3 whitespace-nowrap">
-                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                            row.additionType === 'PURCHASE'
-                              ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200/60'
-                              : row.additionType === 'OPEN_STOCK'
-                              ? 'bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300 border border-purple-200/60'
-                              : 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300 border border-blue-200/60'
-                          } whitespace-nowrap`}>
-                            {row.additionType || 'ADDITION'}
-                          </span>
+                        <td className="py-2 px-3 font-mono text-[11px] text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                          {row.hsnCode || '—'}
                         </td>
 
                         <td className="py-2 px-3 font-mono text-[11px] whitespace-nowrap">
-                          {row.referenceId ? (
-                            <span className="px-2 py-0.5 rounded-lg bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200/60 font-bold whitespace-nowrap">
-                              {row.referenceId}
-                            </span>
-                          ) : row.inventoryUnitId ? (
-                            <span className="px-2 py-0.5 rounded-lg bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 border border-purple-200/60 font-bold whitespace-nowrap">
-                              Unit #{row.inventoryUnitId}
-                            </span>
-                          ) : (
-                            <span className="text-slate-400 italic">N/A</span>
-                          )}
+                          <div className="flex items-center gap-1.5">
+                            {row.referenceId ? (
+                              <span className="px-2 py-0.5 rounded-lg bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200/60 font-bold whitespace-nowrap">
+                                {row.referenceId}
+                              </span>
+                            ) : row.inventoryUnitId ? (
+                              <span className="px-2 py-0.5 rounded-lg bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 border border-purple-200/60 font-bold whitespace-nowrap">
+                                Unit #{row.inventoryUnitId}
+                              </span>
+                            ) : (
+                              <span className="text-slate-400 italic">N/A</span>
+                            )}
+                            {row.grnId ? (
+                              <span className="text-[10px] text-slate-400 font-normal">
+                                GRN #{row.grnId}
+                              </span>
+                            ) : null}
+                          </div>
                         </td>
 
                         <td className="py-2 px-3 text-right font-mono whitespace-nowrap">
@@ -999,11 +1017,49 @@ export default function StockAdditionsClient() {
                         </td>
 
                         <td className="py-2 px-3 text-right font-mono text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                          {row.purchaseCost ? formatCurrency(row.purchaseCost) : '—'}
+                          {row.purchaseCost !== null && row.purchaseCost !== undefined
+                            ? formatCurrency(row.purchaseCost)
+                            : '—'}
+                        </td>
+
+                        <td className="py-2 px-3 text-right font-mono text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                          {row.grossAmount !== null && row.grossAmount !== undefined
+                            ? formatCurrency(row.grossAmount)
+                            : '—'}
+                        </td>
+
+                        <td className="py-2 px-3 text-right font-mono text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                          {row.taxPercentage !== null && row.taxPercentage !== undefined
+                            ? `${row.taxPercentage}%`
+                            : '—'}
+                        </td>
+
+                        <td className="py-2 px-3 text-right font-mono text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                          {row.taxAmount !== null && row.taxAmount !== undefined
+                            ? formatCurrency(row.taxAmount)
+                            : '—'}
                         </td>
 
                         <td className="py-2 px-3 text-right font-mono font-bold text-purple-700 dark:text-purple-300 whitespace-nowrap">
-                          {rowVal > 0 ? formatCurrency(rowVal) : '—'}
+                          {row.netAmount !== null && row.netAmount !== undefined
+                            ? formatCurrency(row.netAmount)
+                            : rowVal > 0
+                            ? formatCurrency(rowVal)
+                            : '—'}
+                        </td>
+
+                        <td className="py-2 px-3 text-right font-mono font-bold text-slate-800 dark:text-slate-100 whitespace-nowrap">
+                          {row.invoiceAmount !== null && row.invoiceAmount !== undefined
+                            ? formatCurrency(row.invoiceAmount)
+                            : '—'}
+                        </td>
+
+                        <td className="py-2 px-3 text-slate-700 dark:text-slate-300 whitespace-nowrap">
+                          {row.processedBy || '—'}
+                        </td>
+
+                        <td className="py-2 px-3 font-mono text-[11px] whitespace-nowrap">
+                          {formatDateTime(row.transactionDate)}
                         </td>
 
                         <td className="py-2 px-3 text-slate-600 dark:text-slate-300 text-[11px] whitespace-nowrap" title={row.remarks || ''}>
@@ -1020,7 +1076,7 @@ export default function StockAdditionsClient() {
           {/* =================================================================== */}
           {/* FOOTER BAR */}
           {/* =================================================================== */}
-          <div className="p-3.5 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs bg-slate-50/50 dark:bg-slate-955/20 shrink-0">
+          <div className="p-3.5 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs bg-slate-50/50 dark:bg-slate-950/20 shrink-0">
             <div className="text-slate-500 dark:text-slate-400 font-medium">
               {viewAll ? (
                 <span>Showing <span className="font-bold text-blue-600 dark:text-blue-400">All {additionData.length} Stock Addition Records</span></span>
